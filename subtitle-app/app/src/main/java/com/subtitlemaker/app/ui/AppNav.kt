@@ -18,6 +18,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.subtitlemaker.app.app
 import com.subtitlemaker.app.data.Stage
+import com.subtitlemaker.app.ui.editor.EditorScreen
 import com.subtitlemaker.app.ui.home.HomeScreen
 import com.subtitlemaker.app.ui.job.JobViewModel
 import com.subtitlemaker.app.ui.job.ProgressScreen
@@ -53,7 +54,7 @@ private fun JobRoute(id: Long, onBack: () -> Unit, onOpenSettings: () -> Unit) {
     val j = job
     when {
         j == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        j.stage == Stage.DONE -> DoneRoute(j.id, onBack)
+        j.stage == Stage.DONE -> EditorScreen(j.id, onBack)
         else -> ProgressScreen(vm, j, onBack, onOpenSettings)
     }
 }

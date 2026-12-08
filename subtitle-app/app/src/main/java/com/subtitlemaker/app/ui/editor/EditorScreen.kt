@@ -1,0 +1,256 @@
+@file:OptIn(UnstableApi::class, ExperimentalMaterial3Api::class)
+
+package com.subtitlemaker.app.ui.editor
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import com.subtitlemaker.app.app
+import com.subtitlemaker.app.export.SrtFileName
+import com.subtitlemaker.app.model.Segment
+import com.subtitlemaker.app.model.SubtitleLookup
+import com.subtitlemaker.app.model.SubtitleMode
+import com.subtitlemaker.app.model.TimeText
+import com.subtitlemaker.app.model.displayText
+import kotlinx.coroutines.delay
+
+private val MODES = listOf(SubtitleMode.KOREAN to "한국어", SubtitleMode.DUAL to "원문+한국어", SubtitleMode.SOURCE to "원문")
+private val SHIFTS = listOf(-500L to "−0.5초", -100L to "−0.1초", 100L to "+0.1초", 500L to "+0.5초")
+
+/** 완성된 자막을 영상과 함께 보며 고치고, SRT나 자막 입힌 동영상으로 내보낸다. */
+@Composable
+fun EditorScreen(jobId: Long, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val vm: EditorViewModel = viewModel(key = "editor-$jobId") { EditorViewModel(context.app, jobId) }
+    val job by vm.job.collectAsStateWithLifecycle()
+    val segments by vm.segments.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val modeOverride by vm.mode.collectAsStateWithLifecycle()
+    val burnProgress by vm.burnInProgress.collectAsStateWithLifecycle()
+    val message by vm.message.collectAsStateWithLifecycle()
+    val j = job
+    if (j == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        return
+    }
+    val mode = modeOverride ?: settings.defaultMode
+    val sorted = remember(segments) { segments.sortedBy { it.startMs } }
+
+    val player = remember { ExoPlayer.Builder(context).build() }
+    DisposableEffect(player) { onDispose { player.release() } }
+    val videoUri = remember(j.videoPath, j.sourceUri) { vm.videoUri(j) }
+    LaunchedEffect(videoUri) {
+        player.setMediaItem(MediaItem.fromUri(videoUri))
+        player.prepare()
+    }
+    LifecycleStartEffect(player) { onStopOrDispose { player.pause() } }
+    var positionMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(player) {
+        while (true) {
+            positionMs = player.currentPosition
+            delay(100)
+        }
+    }
+    val current = SubtitleLookup.at(sorted, positionMs)
+
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(message) {
+        val m = message ?: return@LaunchedEffect
+        vm.message.value = null
+        snackbar.showSnackbar(m)
+    }
+    val saveSrt = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/x-subrip")) { uri ->
+        if (uri != null) vm.saveSrt(uri, mode)
+    }
+    var menuOpen by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Segment?>(null) }
+    var deleting by remember { mutableStateOf<Segment?>(null) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(j.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") } },
+                actions = {
+                    IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "내보내기") }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(text = { Text("SRT 저장") }, onClick = {
+                            menuOpen = false
+                            saveSrt.launch(SrtFileName.of(j.displayName, mode))
+                        })
+                        DropdownMenuItem(text = { Text("자막 입힌 동영상 만들기") }, onClick = {
+                            menuOpen = false
+                            player.pause()
+                            vm.burnIn(mode)
+                        })
+                    }
+                },
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)) {
+                AndroidView(
+                    factory = { ctx -> PlayerView(ctx).apply { this.player = player } },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                val text = current?.displayText(mode)?.trim().orEmpty()
+                if (text.isNotEmpty()) {
+                    Text(
+                        text,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = 28.dp)
+                            .background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 6.dp, vertical = 2.dp),
+                        style = TextStyle(
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            textAlign = TextAlign.Center,
+                            shadow = Shadow(Color.Black, Offset(2f, 2f), blurRadius = 4f),
+                        ),
+                    )
+                }
+            }
+            Text(
+                vm.costText(j, settings),
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MODES.forEach { (m, label) ->
+                    FilterChip(selected = mode == m, onClick = { vm.mode.value = m }, label = { Text(label) })
+                }
+            }
+            Text("싱크 전체 이동", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
+            Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SHIFTS.forEach { (delta, label) ->
+                    OutlinedButton(onClick = { vm.shift(delta) }, modifier = Modifier.weight(1f)) { Text(label, maxLines = 1) }
+                }
+            }
+            HorizontalDivider(Modifier.padding(top = 8.dp))
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(sorted, key = { it.index }) { seg ->
+                    SegmentRow(
+                        seg = seg,
+                        active = seg.index == current?.index,
+                        onSeek = { player.seekTo(seg.startMs) },
+                        onEdit = { editing = seg },
+                        onDelete = { deleting = seg },
+                    )
+                    HorizontalDivider()
+                }
+            }
+        }
+    }
+
+    editing?.let { seg ->
+        SegmentEditDialog(seg, onDismiss = { editing = null }) { start, end, source, korean ->
+            vm.update(seg.index, start, end, source, korean)
+            editing = null
+        }
+    }
+    deleting?.let { seg ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("이 줄을 지울까요?") },
+            text = { Text(seg.korean ?: seg.source) },
+            confirmButton = { TextButton(onClick = { vm.delete(seg.index); deleting = null }) { Text("지우기") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("취소") } },
+        )
+    }
+    burnProgress?.let { p ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("자막 입힌 동영상 만드는 중") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                    Text("${(p * 100).toInt()}% · 이 화면을 나가면 취소돼요.")
+                }
+            },
+            confirmButton = { TextButton(onClick = vm::cancelBurnIn) { Text("취소") } },
+        )
+    }
+}
+
+@Composable
+private fun SegmentRow(seg: Segment, active: Boolean, onSeek: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+    val bg = if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
+    Row(
+        Modifier.fillMaxWidth().background(bg).clickable(onClick = onSeek).padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("${TimeText.format(seg.startMs)} → ${TimeText.format(seg.endMs)}", style = MaterialTheme.typography.labelSmall)
+            Text(seg.source, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (seg.korean != null) {
+                Text(seg.korean, style = MaterialTheme.typography.bodyLarge)
+            } else {
+                Text("번역 없음", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+        }
+        IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, contentDescription = "고치기") }
+        IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, contentDescription = "지우기") }
+    }
+}
