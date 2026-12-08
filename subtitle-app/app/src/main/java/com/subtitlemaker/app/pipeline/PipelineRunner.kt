@@ -36,12 +36,12 @@ class PipelineRunner(private val store: JobStore, private val env: PipelineEnv) 
         try {
             withProgressWriter(jobId) { report -> pipeline(jobId, report) }
         } catch (e: CancellationException) {
-            withContext(NonCancellable) { store.update(jobId) { it.copy(stage = Stage.CANCELLED) } }
+            markStopped(jobId)
             throw e
         } catch (e: Exception) {
             if (!currentCoroutineContext().isActive) {
                 // 취소 중에 끊긴 입출력이 다른 예외로 올라온 경우: 실패가 아니라 취소다.
-                withContext(NonCancellable) { store.update(jobId) { it.copy(stage = Stage.CANCELLED) } }
+                markStopped(jobId)
                 throw CancellationException("cancelled").apply { initCause(e) }
             }
             store.update(jobId) { it.copy(stage = Stage.FAILED, errorKind = errorKindOf(e), errorMessage = e.message) }
@@ -113,6 +113,14 @@ class PipelineRunner(private val store: JobStore, private val env: PipelineEnv) 
 
         store.update(id) { it.copy(stage = Stage.DONE, progress = 1f) }
         env.deletePcm(current(id))
+    }
+
+    /**
+     * 멈춘 작업을 기록한다. 사용자가 취소했다면 화면 쪽이 이미 CANCELLED를 써 두었으니 그대로 둔다.
+     * 그 밖의 경우(네트워크 끊김 등으로 WorkManager가 멈춤)는 WorkManager가 나중에 다시 실행하므로 대기 중으로 둔다.
+     */
+    private suspend fun markStopped(id: Long) = withContext(NonCancellable) {
+        store.update(id) { if (it.stage == Stage.CANCELLED) it else it.copy(stage = Stage.QUEUED) }
     }
 
     private suspend fun current(id: Long): Job = store.get(id) ?: throw CancellationException("작업이 삭제되었어요.")

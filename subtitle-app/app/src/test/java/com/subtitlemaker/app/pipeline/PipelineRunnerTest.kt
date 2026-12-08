@@ -38,11 +38,16 @@ class FakeTranscriber : Transcriber, Closeable {
     val chunkStartSecs = mutableListOf<Int>()
     var calls = 0
     var closed = false
+    /** 실패하기 직전에 실행한다(예: 사용자가 취소 버튼을 눌러 저장소에 CANCELLED를 쓰는 상황). */
+    var beforeFail: (suspend () -> Unit)? = null
 
     override suspend fun transcribeChunk(pcm: ShortArray, languageHint: String?): ChunkTranscript {
         calls++
         chunkStartSecs += pcm[0] / 100
-        if (calls == failOnCall) throw failWith
+        if (calls == failOnCall) {
+            beforeFail?.invoke()
+            throw failWith
+        }
         return ChunkTranscript(listOf(TranscriptPiece(0, 1000, "t$calls"), TranscriptPiece(1000, 2000, "u$calls")), language)
     }
 
@@ -208,9 +213,22 @@ class PipelineRunnerTest {
         assertEquals(3, fakeTranscriber.calls)
     }
 
-    @Test fun cancellation_marksCancelled_andRethrows() = runTest {
+    @Test fun cancellationBySystem_marksQueued_andRethrows() = runTest {
+        // 네트워크 끊김 등으로 WorkManager가 멈춘 경우: 사용자가 취소한 게 아니고 나중에 자동으로 이어서 한다.
         fakeTranscriber.failOnCall = 1
         fakeTranscriber.failWith = CancellationException("stop")
+        try {
+            runner.run(id)
+            fail("expected CancellationException")
+        } catch (_: CancellationException) {
+        }
+        assertEquals(Stage.QUEUED, store.get(id)!!.stage)
+    }
+
+    @Test fun cancellationByUser_keepsCancelled() = runTest {
+        fakeTranscriber.failOnCall = 1
+        fakeTranscriber.failWith = CancellationException("stop")
+        fakeTranscriber.beforeFail = { store.update(id) { it.copy(stage = Stage.CANCELLED) } }
         try {
             runner.run(id)
             fail("expected CancellationException")

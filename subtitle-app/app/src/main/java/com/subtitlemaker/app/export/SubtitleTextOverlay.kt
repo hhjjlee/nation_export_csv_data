@@ -32,24 +32,36 @@ class SubtitleTextOverlay(segments: List<Segment>, private val mode: SubtitleMod
         .setBackgroundFrameAnchor(0f, -0.92f)
         .build()
 
+    // TextOverlay는 getText 결과가 직전 값과 equals일 때만 비트맵을 다시 그리지 않는다.
+    // span이 든 SpannableString은 새로 만들면 equals가 아니므로, 같은 자막이면 같은 객체를 돌려준다.
+    private var lastText: String? = null
+    private var lastSpanned: SpannableString = BLANK
+
     override fun configure(videoSize: Size) {
         super.configure(videoSize)
         textSizePx = (min(videoSize.width, videoSize.height) * 0.055f).toInt().coerceAtLeast(20)
         maxChars = ((videoSize.width * 0.9f) / textSizePx).toInt().coerceAtLeast(8)
+        lastText = null
     }
 
     override fun getText(presentationTimeUs: Long): SpannableString {
         val text = SubtitleLookup.at(sorted, presentationTimeUs / 1000)?.displayText(mode)?.trim().orEmpty()
         // 빈 문자열이면 TextOverlay가 폭 0인 비트맵을 만들다 실패하므로 공백 한 칸을 쓴다.
         if (text.isEmpty()) return BLANK
-        return SpannableString(SubtitleWrap.wrap(text, maxChars)).apply {
+        if (text == lastText) return lastSpanned
+        lastText = text
+        lastSpanned = styled(text)
+        return lastSpanned
+    }
+
+    private fun styled(text: String): SpannableString =
+        SpannableString(SubtitleWrap.wrap(text, maxChars)).apply {
             val all = Spanned.SPAN_INCLUSIVE_INCLUSIVE
             setSpan(ForegroundColorSpan(Color.WHITE), 0, length, all)
             setSpan(BackgroundColorSpan(0xAA000000.toInt()), 0, length, all)
             setSpan(AbsoluteSizeSpan(textSizePx), 0, length, all)
             setSpan(AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER), 0, length, all)
         }
-    }
 
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = settings
 
