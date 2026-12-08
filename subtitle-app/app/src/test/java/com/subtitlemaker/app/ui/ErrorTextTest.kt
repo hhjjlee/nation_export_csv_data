@@ -19,5 +19,6 @@ class ErrorTextTest {
         assertEquals("API 키가 올바르지 않아요. 설정에서 키를 확인해 주세요.", ErrorKind.AUTH.messageKo())
         assertEquals("인터넷 연결을 확인한 뒤 다시 시도해 주세요.", ErrorKind.NETWORK.messageKo())
         assertEquals("설정에서 폰 내 받아쓰기 모델을 먼저 내려받아 주세요.", ErrorKind.MODEL_MISSING.messageKo())
+        assertEquals("선택한 모델을 쓸 수 없어요. 설정에서 다른 모델을 골라 주세요.", ErrorKind.MODEL_UNAVAILABLE.messageKo())
     }
 }

@@ -55,5 +55,8 @@ class RetryTest {
         assertEquals(null, (httpError(429, "soon", "") as ApiError.RateLimited).retryAfterMs)
         assertTrue(httpError(500, null, "") is ApiError.Server)
         assertTrue(httpError(400, null, "bad") is ApiError.BadResponse)
+        val gone = httpError(404, null, """{"error":{"code":404,"message":"This model models/x is no longer available."}}""")
+        assertEquals("This model models/x is no longer available.", (gone as ApiError.ModelUnavailable).detail)
+        assertEquals("HTTP 404", (httpError(404, null, "<html>") as ApiError.ModelUnavailable).detail)
     }
 }

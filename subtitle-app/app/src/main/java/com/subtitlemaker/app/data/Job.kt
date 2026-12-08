@@ -2,7 +2,7 @@ package com.subtitlemaker.app.data
 
 enum class Stage { QUEUED, COPYING, EXTRACTING, TRANSCRIBING, TRANSLATING, DONE, FAILED, CANCELLED }
 
-enum class ErrorKind { AUTH, MISSING_KEY, QUOTA, NETWORK, NO_AUDIO, STORAGE, MODEL_MISSING, UNKNOWN }
+enum class ErrorKind { AUTH, MISSING_KEY, QUOTA, NETWORK, NO_AUDIO, STORAGE, MODEL_MISSING, MODEL_UNAVAILABLE, UNKNOWN }
 
 /** 자막 만들기 작업 하나. 단계별로 끝난 결과는 DB에 남아 있어 앱이 꺼져도 이어서 할 수 있다. */
 data class Job(

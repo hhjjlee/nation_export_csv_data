@@ -29,7 +29,7 @@ class GroqTranscriber(
     override val chunkTargetSec = 600
     override val chunkWindowSec = 30
 
-    override suspend fun transcribeChunk(pcm: ShortArray, languageHint: String?): ChunkTranscript {
+    override suspend fun transcribeChunk(pcm: ShortArray, languageHint: String?, onProgress: (Float) -> Unit): ChunkTranscript {
         val wav = Wav.wrap(pcm)
         val raw = withRetry {
             val body = MultipartBody.Builder().setType(MultipartBody.FORM)

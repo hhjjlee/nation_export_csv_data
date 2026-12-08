@@ -81,7 +81,9 @@ class PipelineRunner(private val store: JobStore, private val env: PipelineEnv) 
                 report.set(start.toFloat() / chunks.size)
                 for (i in start until chunks.size) {
                     val c = chunks[i]
-                    val result = transcriber.transcribeChunk(pcm.read(c.startSample, c.sampleCount), settings.sourceLanguage)
+                    val result = transcriber.transcribeChunk(pcm.read(c.startSample, c.sampleCount), settings.sourceLanguage) { p ->
+                        report.set((i + p) / chunks.size)
+                    }
                     val segments = TimestampMerger.offset(result.pieces, c.startMs).mapIndexed { k, p ->
                         Segment(nextIndex + k, p.startMs, p.endMs, p.text)
                     }
@@ -165,6 +167,7 @@ class PipelineRunner(private val store: JobStore, private val env: PipelineEnv) 
             is NoAudioTrackException -> ErrorKind.NO_AUDIO
             is InsufficientStorageException -> ErrorKind.STORAGE
             is LocalModelMissingException -> ErrorKind.MODEL_MISSING
+            is ApiError.ModelUnavailable -> ErrorKind.MODEL_UNAVAILABLE
             else -> ErrorKind.UNKNOWN
         }
     }

@@ -11,5 +11,6 @@ fun ErrorKind.messageKo(engine: String? = null): String = when (this) {
     ErrorKind.NO_AUDIO -> "이 동영상에는 소리가 없어요."
     ErrorKind.STORAGE -> "저장 공간이 부족해요."
     ErrorKind.MODEL_MISSING -> "설정에서 폰 내 받아쓰기 모델을 먼저 내려받아 주세요."
+    ErrorKind.MODEL_UNAVAILABLE -> "선택한 모델을 쓸 수 없어요. 설정에서 다른 모델을 골라 주세요."
     ErrorKind.UNKNOWN -> "알 수 없는 오류가 났어요."
 }

@@ -13,5 +13,5 @@ interface Transcriber {
     val chunkWindowSec: Int
 
     /** [pcm]은 16kHz mono 16비트. [languageHint]는 ISO 639-1 코드 또는 null(자동). */
-    suspend fun transcribeChunk(pcm: ShortArray, languageHint: String?): ChunkTranscript
+    suspend fun transcribeChunk(pcm: ShortArray, languageHint: String?, onProgress: (Float) -> Unit = {}): ChunkTranscript
 }

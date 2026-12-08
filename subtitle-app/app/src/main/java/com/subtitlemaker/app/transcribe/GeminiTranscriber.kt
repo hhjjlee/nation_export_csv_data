@@ -22,35 +22,72 @@ class GeminiTranscriber(private val client: GeminiClient, private val model: Str
     override val chunkTargetSec = 180
     override val chunkWindowSec = 20
 
-    override suspend fun transcribeChunk(pcm: ShortArray, languageHint: String?): ChunkTranscript {
+    override suspend fun transcribeChunk(pcm: ShortArray, languageHint: String?, onProgress: (Float) -> Unit): ChunkTranscript {
         val durationMs = pcm.size * 1000L / TARGET_RATE
+        val durationSec = pcm.size.toDouble() / TARGET_RATE
         val audio = Base64.getEncoder().encodeToString(Wav.wrap(pcm))
         val prompt = buildString {
-            append(PROMPT.replace("{DURATION}", formatSeconds(pcm.size.toDouble() / TARGET_RATE)))
+            append(PROMPT.replace("{DURATION}", formatSeconds(durationSec)))
             if (languageHint != null) append("\nThe spoken language is ").append(languageHint).append('.')
         }
+        var reported = 0f
         val result = withRetry {
-            client.generateJson(model, prompt, listOf(GeminiPart.InlineData("audio/wav", audio)), SCHEMA)
+            client.generateJson(model, prompt, listOf(GeminiPart.InlineData("audio/wav", audio)), SCHEMA) { partial ->
+                // 지금까지 받은 마지막 "end"(초)를 청크 길이로 나눠 진행률로 쓴다. 늘어날 때만 알린다.
+                val end = LAST_END.findAll(partial).lastOrNull()?.groupValues?.get(1)?.let(::secondsOf) ?: return@generateJson
+                val p = (end / durationSec).coerceIn(0.0, 1.0).toFloat()
+                if (p > reported) {
+                    reported = p
+                    onProgress(p)
+                }
+            }
         }
-        val root = runCatching { Json.parseToJsonElement(result.text).jsonObject }
-            .getOrElse { throw ApiError.BadResponse("받아쓰기 결과를 읽지 못했습니다.") }
-        val pieces = root["segments"]?.jsonArray.orEmpty().mapNotNull { el ->
-            val o = el.jsonObject
+        val (language, raw) = parse(result.text)
+        val pieces = raw.mapNotNull { o ->
             val start = seconds(o["start"]) ?: return@mapNotNull null
             val end = seconds(o["end"]) ?: start
             TranscriptPiece((start * 1000).toLong(), (end * 1000).toLong(), o["text"]?.jsonPrimitive?.contentOrNull.orEmpty())
         }
         return ChunkTranscript(
-            TimestampMerger.sanitize(pieces, durationMs),
-            LanguageCodes.normalize(root["language"]?.jsonPrimitive?.contentOrNull),
+            TimestampMerger.sanitize(collapseRepeats(pieces), durationMs),
+            LanguageCodes.normalize(language),
         )
+    }
+
+    /** 온전한 JSON이면 그대로, 출력 상한 등으로 잘렸으면 끝까지 온전한 segment 객체만 살린다. */
+    private fun parse(text: String): Pair<String?, List<JsonObject>> {
+        val root = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull()
+        if (root != null) {
+            return root["language"]?.jsonPrimitive?.contentOrNull to
+                root["segments"]?.jsonArray.orEmpty().mapNotNull { it as? JsonObject }
+        }
+        val salvaged = SEGMENT_OBJECT.findAll(text).mapNotNull { m ->
+            runCatching { Json.parseToJsonElement(m.value).jsonObject }.getOrNull()?.takeIf { "text" in it }
+        }.toList()
+        if (salvaged.isEmpty()) throw ApiError.BadResponse("받아쓰기 결과를 읽지 못했습니다.")
+        return LANGUAGE.find(text)?.groupValues?.get(1) to salvaged
+    }
+
+    /** 같은 문장이 연달아 나오면(모델이 반복 루프에 빠진 경우) [maxRun]줄까지만 남긴다. */
+    private fun collapseRepeats(pieces: List<TranscriptPiece>, maxRun: Int = 2): List<TranscriptPiece> {
+        val out = ArrayList<TranscriptPiece>(pieces.size)
+        var run = 0
+        for (p in pieces) {
+            val same = out.isNotEmpty() && out.last().text.trim() == p.text.trim()
+            run = if (same) run + 1 else 1
+            if (run <= maxRun) out += p
+        }
+        return out
     }
 
     /** 숫자(초) 또는 "MM:SS(.s)"/"HH:MM:SS" 문자열을 초로 바꾼다. */
     private fun seconds(el: JsonElement?): Double? {
         val p = el as? JsonPrimitive ?: return null
-        p.doubleOrNull?.let { return it }
-        val parts = p.contentOrNull?.split(':')?.map { it.trim().toDoubleOrNull() ?: return null } ?: return null
+        return p.doubleOrNull ?: p.contentOrNull?.let(::secondsOf)
+    }
+
+    private fun secondsOf(s: String): Double? {
+        val parts = s.split(':').map { it.trim().toDoubleOrNull() ?: return null }
         return parts.fold(0.0) { acc, v -> acc * 60 + v }
     }
 
@@ -58,6 +95,10 @@ class GeminiTranscriber(private val client: GeminiClient, private val model: Str
         if (s % 1.0 == 0.0) s.toLong().toString() else String.format(Locale.US, "%.1f", s)
 
     companion object {
+        private val LAST_END = Regex(""""end"\s*:\s*"?([0-9][0-9:.]*)""")
+        private val SEGMENT_OBJECT = Regex("""\{[^{}]*\}""")
+        private val LANGUAGE = Regex(""""language"\s*:\s*"([^"]*)"""")
+
         const val PROMPT = """Transcribe the speech in this audio clip verbatim, in the original spoken language. Do not translate.
 The clip is {DURATION} seconds long. Split the transcript into subtitle segments of one sentence or at most about 7 seconds each.
 For each segment give "start" and "end" in seconds (decimals allowed) measured from the beginning of this clip, and the "text".

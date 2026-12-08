@@ -107,7 +107,8 @@ private fun FailureCard(job: Job, onRetry: () -> Unit, onOpenSettings: () -> Uni
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
-            if (kind == ErrorKind.UNKNOWN && !job.errorMessage.isNullOrBlank()) {
+            // 알 수 없는 오류와 모델 오류는 서버가 준 설명(대신 쓸 모델 이름 등)도 보여 준다.
+            if ((kind == ErrorKind.UNKNOWN || kind == ErrorKind.MODEL_UNAVAILABLE) && !job.errorMessage.isNullOrBlank()) {
                 Text(job.errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
             }
             Text(

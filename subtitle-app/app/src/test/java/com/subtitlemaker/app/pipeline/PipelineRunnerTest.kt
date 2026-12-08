@@ -41,7 +41,7 @@ class FakeTranscriber : Transcriber, Closeable {
     /** 실패하기 직전에 실행한다(예: 사용자가 취소 버튼을 눌러 저장소에 CANCELLED를 쓰는 상황). */
     var beforeFail: (suspend () -> Unit)? = null
 
-    override suspend fun transcribeChunk(pcm: ShortArray, languageHint: String?): ChunkTranscript {
+    override suspend fun transcribeChunk(pcm: ShortArray, languageHint: String?, onProgress: (Float) -> Unit): ChunkTranscript {
         calls++
         chunkStartSecs += pcm[0] / 100
         if (calls == failOnCall) {
@@ -212,6 +212,9 @@ class PipelineRunnerTest {
         assertEquals(Stage.DONE, store.get(id)!!.stage)
         assertEquals(3, fakeTranscriber.calls)
     }
+
+    @Test fun modelUnavailable_isItsOwnErrorKind() =
+        assertEquals(ErrorKind.MODEL_UNAVAILABLE, PipelineRunner.errorKindOf(ApiError.ModelUnavailable("gone")))
 
     @Test fun cancellationBySystem_marksQueued_andRethrows() = runTest {
         // 네트워크 끊김 등으로 WorkManager가 멈춘 경우: 사용자가 취소한 게 아니고 나중에 자동으로 이어서 한다.

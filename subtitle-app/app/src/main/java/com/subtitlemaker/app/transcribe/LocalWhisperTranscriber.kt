@@ -46,7 +46,7 @@ class LocalWhisperTranscriber(modelFile: File) : Transcriber, Closeable {
         if (ctx == 0L) throw IOException("받아쓰기 모델을 불러오지 못했어요. 설정에서 모델을 지우고 다시 받아 주세요.")
     }
 
-    override suspend fun transcribeChunk(pcm: ShortArray, languageHint: String?): ChunkTranscript = coroutineScope {
+    override suspend fun transcribeChunk(pcm: ShortArray, languageHint: String?, onProgress: (Float) -> Unit): ChunkTranscript = coroutineScope {
         val handle = ctx
         check(handle != 0L) { "closed" }
         val samples = Pcm.shortToFloat(pcm)

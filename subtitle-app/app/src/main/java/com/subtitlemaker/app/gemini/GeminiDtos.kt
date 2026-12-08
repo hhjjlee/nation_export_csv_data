@@ -7,6 +7,6 @@ sealed interface GeminiPart {
     data class InlineData(val mimeType: String, val base64: String) : GeminiPart
 }
 
-data class GeminiResult(val text: String, val usage: TokenUsage)
+data class GeminiResult(val text: String, val usage: TokenUsage, val truncated: Boolean = false)
 
 data class GeminiModelInfo(val id: String, val displayName: String)
