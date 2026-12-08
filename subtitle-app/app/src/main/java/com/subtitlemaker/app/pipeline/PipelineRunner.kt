@@ -1,0 +1,163 @@
+package com.subtitlemaker.app.pipeline
+
+import com.subtitlemaker.app.audio.Chunker
+import com.subtitlemaker.app.audio.NoAudioTrackException
+import com.subtitlemaker.app.audio.TARGET_RATE
+import com.subtitlemaker.app.data.ErrorKind
+import com.subtitlemaker.app.data.Job
+import com.subtitlemaker.app.data.JobStore
+import com.subtitlemaker.app.data.Stage
+import com.subtitlemaker.app.model.Segment
+import com.subtitlemaker.app.net.ApiError
+import com.subtitlemaker.app.transcribe.LocalModelMissingException
+import com.subtitlemaker.app.transcribe.TimestampMerger
+import com.subtitlemaker.app.translate.TranslationBatcher
+import java.io.Closeable
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * 복사 → 소리 추출 → 받아쓰기(청크 단위) → 번역(묶음 단위)을 차례로 한다.
+ * 끝난 단계·청크·묶음은 저장소에 남으므로, 실패하거나 앱이 꺼져도 다시 [run]하면 이어서 한다.
+ */
+class PipelineRunner(private val store: JobStore, private val env: PipelineEnv) {
+
+    suspend fun run(jobId: Long) {
+        val job = store.get(jobId) ?: return
+        if (job.stage == Stage.DONE) return
+        store.update(jobId) { it.copy(errorKind = null, errorMessage = null) }
+        try {
+            withProgressWriter(jobId) { report -> pipeline(jobId, report) }
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) { store.update(jobId) { it.copy(stage = Stage.CANCELLED) } }
+            throw e
+        } catch (e: Exception) {
+            if (!currentCoroutineContext().isActive) {
+                // 취소 중에 끊긴 입출력이 다른 예외로 올라온 경우: 실패가 아니라 취소다.
+                withContext(NonCancellable) { store.update(jobId) { it.copy(stage = Stage.CANCELLED) } }
+                throw CancellationException("cancelled").apply { initCause(e) }
+            }
+            store.update(jobId) { it.copy(stage = Stage.FAILED, errorKind = errorKindOf(e), errorMessage = e.message) }
+        }
+    }
+
+    private suspend fun pipeline(id: Long, report: Progress) {
+        var job = current(id)
+        if (job.videoPath == null) {
+            enter(id, Stage.COPYING, report)
+            val path = env.ensureVideoCopied(job, report::set)
+            store.update(id) { it.copy(videoPath = path) }
+            job = current(id)
+        }
+
+        enter(id, Stage.EXTRACTING, report)
+        val pcm = env.ensurePcm(job, report::set)
+        if (pcm.sampleCount < TARGET_RATE / 10) throw NoAudioTrackException()
+        store.update(id) { it.copy(durationMs = pcm.sampleCount * 1000 / TARGET_RATE) }
+        val settings = env.settings()
+
+        job = current(id)
+        if (job.chunkCount == 0 || job.chunksDone < job.chunkCount) {
+            val transcriber = env.transcriber(settings)
+            try {
+                enter(id, Stage.TRANSCRIBING, report)
+                val chunks = Chunker.plan(pcm, transcriber.chunkTargetSec, transcriber.chunkWindowSec)
+                job = current(id)
+                if (job.chunkCount != 0 && job.chunkCount != chunks.size) {
+                    // 받아쓰기 엔진이 바뀌어 청크 경계가 달라졌다: 겹치거나 빠지지 않게 처음부터 다시 받아쓴다.
+                    store.replaceSegments(id, emptyList())
+                    store.update(id) { it.copy(chunksDone = 0, chunkLanguages = emptyList()) }
+                }
+                store.update(id) { it.copy(chunkCount = chunks.size) }
+                val start = current(id).chunksDone
+                var nextIndex = store.segments(id).size
+                report.set(start.toFloat() / chunks.size)
+                for (i in start until chunks.size) {
+                    val c = chunks[i]
+                    val result = transcriber.transcribeChunk(pcm.read(c.startSample, c.sampleCount), settings.sourceLanguage)
+                    val segments = TimestampMerger.offset(result.pieces, c.startMs).mapIndexed { k, p ->
+                        Segment(nextIndex + k, p.startMs, p.endMs, p.text)
+                    }
+                    store.appendChunk(id, segments, i + 1, result.language)
+                    nextIndex += segments.size
+                    report.set((i + 1).toFloat() / chunks.size)
+                }
+            } finally {
+                (transcriber as? Closeable)?.close()
+            }
+        }
+
+        job = current(id)
+        val language = settings.sourceLanguage ?: job.chunkLanguages.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+        store.update(id) { it.copy(language = language) }
+        val segments = store.segments(id)
+        val untranslated = segments.count { it.korean == null }
+        if (language != "ko" && untranslated > 0) {
+            val translator = env.translator(settings)
+            enter(id, Stage.TRANSLATING, report)
+            var done = 0
+            TranslationBatcher.translateAll(segments, translator) { byId, usage ->
+                store.setKorean(id, byId)
+                store.update(id) { it.copy(inputTokens = it.inputTokens + usage.input, outputTokens = it.outputTokens + usage.output) }
+                done += byId.size
+                report.set(done.toFloat() / untranslated)
+            }
+        }
+
+        store.update(id) { it.copy(stage = Stage.DONE, progress = 1f) }
+        env.deletePcm(current(id))
+    }
+
+    private suspend fun current(id: Long): Job = store.get(id) ?: throw CancellationException("작업이 삭제되었어요.")
+
+    private suspend fun enter(id: Long, stage: Stage, report: Progress) {
+        report.reset()
+        store.update(id) { it.copy(stage = stage, progress = 0f) }
+    }
+
+    /** 진행률 콜백은 suspend가 아니어서, 최신 값만 모아 두었다가 따로 저장한다. */
+    private class Progress {
+        val flow = MutableStateFlow(-1f)
+        fun set(p: Float) {
+            flow.value = p.coerceIn(0f, 1f)
+        }
+        fun reset() {
+            flow.value = -1f
+        }
+    }
+
+    private suspend fun withProgressWriter(id: Long, block: suspend (Progress) -> Unit) = coroutineScope {
+        val progress = Progress()
+        val writer = launch {
+            progress.flow.collect { p ->
+                if (p >= 0f) store.update(id) { j -> if (j.stage == Stage.DONE) j else j.copy(progress = p) }
+                delay(500)
+            }
+        }
+        try {
+            block(progress)
+        } finally {
+            writer.cancel()
+        }
+    }
+
+    companion object {
+        fun errorKindOf(e: Throwable): ErrorKind = when (e) {
+            is ApiError.Auth -> ErrorKind.AUTH
+            is MissingKeyException -> ErrorKind.MISSING_KEY
+            is ApiError.RateLimited -> ErrorKind.QUOTA
+            is ApiError.Network, is ApiError.Server -> ErrorKind.NETWORK
+            is NoAudioTrackException -> ErrorKind.NO_AUDIO
+            is InsufficientStorageException -> ErrorKind.STORAGE
+            is LocalModelMissingException -> ErrorKind.MODEL_MISSING
+            else -> ErrorKind.UNKNOWN
+        }
+    }
+}
