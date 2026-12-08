@@ -1,0 +1,23 @@
+package com.subtitlemaker.app.ui
+
+import com.subtitlemaker.app.data.ErrorKind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ErrorTextTest {
+    @Test fun errorMessages_allKorean_nonEmpty() = ErrorKind.entries.forEach {
+        val m = it.messageKo()
+        assertTrue(m.isNotBlank())
+        assertTrue(m.any { c -> c in '가'..'힣' })
+    }
+
+    @Test fun missingKey_namesEngine() =
+        assertEquals("설정에서 Gemini API 키를 입력해 주세요.", ErrorKind.MISSING_KEY.messageKo("Gemini"))
+
+    @Test fun exactCopy() {
+        assertEquals("API 키가 올바르지 않아요. 설정에서 키를 확인해 주세요.", ErrorKind.AUTH.messageKo())
+        assertEquals("인터넷 연결을 확인한 뒤 다시 시도해 주세요.", ErrorKind.NETWORK.messageKo())
+        assertEquals("설정에서 폰 내 받아쓰기 모델을 먼저 내려받아 주세요.", ErrorKind.MODEL_MISSING.messageKo())
+    }
+}

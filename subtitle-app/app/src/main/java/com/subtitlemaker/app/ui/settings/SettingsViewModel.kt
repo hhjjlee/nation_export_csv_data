@@ -1,0 +1,122 @@
+package com.subtitlemaker.app.ui.settings
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.subtitlemaker.app.App
+import com.subtitlemaker.app.data.Stage
+import com.subtitlemaker.app.gemini.GeminiClient
+import com.subtitlemaker.app.gemini.GeminiModelInfo
+import com.subtitlemaker.app.pipeline.AndroidPipelineEnv
+import com.subtitlemaker.app.settings.ApiKeyType
+import com.subtitlemaker.app.settings.AppSettings
+import com.subtitlemaker.app.transcribe.WhisperModel
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class SettingsViewModel(private val app: App) : ViewModel() {
+    val settings: StateFlow<AppSettings> = app.settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+
+    val storedKeys: StateFlow<Set<ApiKeyType>> = app.settings.settings
+        .map { ApiKeyType.entries.filter { t -> app.settings.apiKey(t) != null }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    val geminiModels = MutableStateFlow<List<GeminiModelInfo>>(emptyList())
+    val message = MutableStateFlow<String?>(null)
+
+    val downloaded = MutableStateFlow(WhisperModel.entries.filter { app.models.isDownloaded(it) }.toSet())
+    val download = MutableStateFlow<Pair<WhisperModel, Float>?>(null)
+    private var downloadJob: Job? = null
+
+    val copiesBytes = MutableStateFlow(0L)
+
+    init {
+        refreshCopies()
+    }
+
+    fun update(f: (AppSettings) -> AppSettings) {
+        viewModelScope.launch { app.settings.update(f) }
+    }
+
+    fun saveKey(t: ApiKeyType, value: String?) {
+        viewModelScope.launch {
+            app.settings.setApiKey(t, value)
+            message.value = if (value.isNullOrBlank()) "키를 지웠어요." else "키를 저장했어요."
+        }
+    }
+
+    fun loadGeminiModels() {
+        viewModelScope.launch {
+            val key = app.settings.apiKey(ApiKeyType.GEMINI)
+            if (key == null) {
+                message.value = "먼저 Gemini API 키를 저장해 주세요."
+                return@launch
+            }
+            try {
+                geminiModels.value = GeminiClient(key).listModels()
+                if (geminiModels.value.isEmpty()) message.value = "쓸 수 있는 모델이 없어요."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message.value = "모델 목록을 불러오지 못했어요: ${e.message}"
+            }
+        }
+    }
+
+    fun downloadModel(m: WhisperModel) {
+        if (downloadJob?.isActive == true) return
+        downloadJob = viewModelScope.launch {
+            download.value = m to 0f
+            try {
+                app.models.download(m) { p -> download.value = m to p }
+                message.value = "${m.name.lowercase()} 모델을 내려받았어요."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message.value = "모델을 내려받지 못했어요: ${e.message}"
+            } finally {
+                download.value = null
+                downloaded.value = WhisperModel.entries.filter { app.models.isDownloaded(it) }.toSet()
+            }
+        }
+    }
+
+    fun cancelDownload() {
+        downloadJob?.cancel()
+    }
+
+    fun deleteModel(m: WhisperModel) {
+        app.models.delete(m)
+        downloaded.value = WhisperModel.entries.filter { app.models.isDownloaded(it) }.toSet()
+    }
+
+    fun refreshCopies() {
+        viewModelScope.launch {
+            copiesBytes.value = withContext(Dispatchers.IO) {
+                listOf(AndroidPipelineEnv.videoDir(app), File(app.filesDir, "pcm"))
+                    .flatMap { it.listFiles()?.toList().orEmpty() }
+                    .sumOf { it.length() }
+            }
+        }
+    }
+
+    /** 끝난(완료·실패·취소) 작업의 동영상 사본과 PCM을 지운다. 다시 시도하면 원본에서 다시 복사한다. */
+    fun cleanCopies() {
+        viewModelScope.launch {
+            val finished = app.store.observeAll().first().filter { it.stage in setOf(Stage.DONE, Stage.FAILED, Stage.CANCELLED) }
+            withContext(Dispatchers.IO) { finished.forEach { AndroidPipelineEnv.deleteJobFiles(app, it.id) } }
+            finished.forEach { j -> app.store.update(j.id) { it.copy(videoPath = null) } }
+            refreshCopies()
+            message.value = "끝난 작업 ${finished.size}개의 사본을 정리했어요."
+        }
+    }
+}

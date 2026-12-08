@@ -1,0 +1,59 @@
+package com.subtitlemaker.app.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.subtitlemaker.app.app
+import com.subtitlemaker.app.data.Stage
+import com.subtitlemaker.app.ui.home.HomeScreen
+import com.subtitlemaker.app.ui.job.JobViewModel
+import com.subtitlemaker.app.ui.job.ProgressScreen
+import com.subtitlemaker.app.ui.settings.SettingsScreen
+
+/** 경로: home, job/{id}(완료면 편집기, 아니면 진행 화면), settings. */
+@Composable
+fun AppNav(openJob: Long?, onOpenJobHandled: () -> Unit) {
+    val nav = rememberNavController()
+    LaunchedEffect(openJob) {
+        if (openJob != null) {
+            nav.navigate("job/$openJob") { launchSingleTop = true }
+            onOpenJobHandled()
+        }
+    }
+    NavHost(navController = nav, startDestination = "home") {
+        composable("home") {
+            HomeScreen(onOpenJob = { nav.navigate("job/$it") }, onOpenSettings = { nav.navigate("settings") })
+        }
+        composable("job/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+            val id = entry.arguments?.getLong("id") ?: return@composable
+            JobRoute(id, onBack = { nav.popBackStack() }, onOpenSettings = { nav.navigate("settings") })
+        }
+        composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }) }
+    }
+}
+
+@Composable
+private fun JobRoute(id: Long, onBack: () -> Unit, onOpenSettings: () -> Unit) {
+    val context = LocalContext.current
+    val vm: JobViewModel = viewModel(key = "job-$id") { JobViewModel(context.app, id) }
+    val job by vm.job.collectAsStateWithLifecycle()
+    val j = job
+    when {
+        j == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        j.stage == Stage.DONE -> DoneRoute(j.id, onBack)
+        else -> ProgressScreen(vm, j, onBack, onOpenSettings)
+    }
+}

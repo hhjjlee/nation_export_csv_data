@@ -1,0 +1,15 @@
+package com.subtitlemaker.app.ui
+
+import com.subtitlemaker.app.data.ErrorKind
+
+/** 사용자에게 보여 줄 오류 문구. MISSING_KEY는 [engine](예: "Gemini")을 넣는다. */
+fun ErrorKind.messageKo(engine: String? = null): String = when (this) {
+    ErrorKind.AUTH -> "API 키가 올바르지 않아요. 설정에서 키를 확인해 주세요."
+    ErrorKind.MISSING_KEY -> "설정에서 ${engine ?: "필요한"} API 키를 입력해 주세요."
+    ErrorKind.QUOTA -> "사용량 한도를 넘었어요. 잠시 후 다시 시도해 주세요."
+    ErrorKind.NETWORK -> "인터넷 연결을 확인한 뒤 다시 시도해 주세요."
+    ErrorKind.NO_AUDIO -> "이 동영상에는 소리가 없어요."
+    ErrorKind.STORAGE -> "저장 공간이 부족해요."
+    ErrorKind.MODEL_MISSING -> "설정에서 폰 내 받아쓰기 모델을 먼저 내려받아 주세요."
+    ErrorKind.UNKNOWN -> "알 수 없는 오류가 났어요."
+}
