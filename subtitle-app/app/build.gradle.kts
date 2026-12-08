@@ -35,9 +35,23 @@ android {
         }
     }
 
+    // 서명키는 공개 저장소에 두지 않는다. ~/.gradle/gradle.properties에 아래 속성이 있을 때만 릴리스에 서명한다.
+    val keystorePath = providers.gradleProperty("subtitle.keystore").orNull
+    if (keystorePath != null) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = providers.gradleProperty("subtitle.keystore.password").get()
+                keyAlias = providers.gradleProperty("subtitle.key.alias").get()
+                keyPassword = providers.gradleProperty("subtitle.key.password").get()
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (keystorePath != null) signingConfig = signingConfigs.getByName("release")
         }
     }
 
