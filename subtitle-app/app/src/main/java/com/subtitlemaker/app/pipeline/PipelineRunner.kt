@@ -1,5 +1,6 @@
 package com.subtitlemaker.app.pipeline
 
+import com.subtitlemaker.app.audio.AudioAttempts
 import com.subtitlemaker.app.audio.Chunker
 import com.subtitlemaker.app.audio.NoAudioTrackException
 import com.subtitlemaker.app.audio.TARGET_RATE
@@ -59,7 +60,7 @@ class PipelineRunner(private val store: JobStore, private val env: PipelineEnv) 
 
         enter(id, Stage.EXTRACTING, report)
         val pcm = env.ensurePcm(job, report::set)
-        if (pcm.sampleCount < TARGET_RATE / 10) throw NoAudioTrackException()
+        if (pcm.sampleCount < AudioAttempts.MIN_SAMPLES) throw NoAudioTrackException("꺼낸 소리가 0.1초보다 짧아요.")
         store.update(id) { it.copy(durationMs = pcm.sampleCount * 1000 / TARGET_RATE) }
         val settings = env.settings()
 

@@ -17,6 +17,22 @@ class GeminiTranslatorTest {
     @Before fun setUp() = server.start()
     @After fun tearDown() = server.close()
 
+    @Test fun retiredModel_404_retriesWithDefaultModel_andReportsIt() = runTest {
+        server.enqueue(
+            mockwebserver3.MockResponse.Builder().code(404)
+                .body("""{"error":{"code":404,"message":"This model models/gemini-2.5-flash is no longer available to new users."}}""")
+                .build(),
+        )
+        server.enqueueGeminiText("""{"items":[{"id":1,"ko":"안녕"}]}""")
+        val saved = mutableListOf<String>()
+        val t = GeminiTranslator(GeminiClient("KEY", baseUrl = server.url("/")), "gemini-2.5-flash") { saved += it }
+        val r = t.translate(listOf(TranslationLine(1, "hi")), emptyList())
+        assertEquals(mapOf(1 to "안녕"), r.byId)
+        server.takeRequest()
+        assertEquals("/v1beta/models/gemini-flash-latest:streamGenerateContent", server.takeRequest().url.encodedPath)
+        assertEquals(listOf("gemini-flash-latest"), saved)
+    }
+
     @Test fun translate_parsesItemsAndUsage() = runTest {
         server.enqueueGeminiText("""{"items":[{"id":3,"ko":"안녕"},{"id":4,"ko":"잘 가"}]}""", input = 30, output = 8)
         val t = GeminiTranslator(GeminiClient("KEY", baseUrl = server.url("/")), "gemini-flash-latest")

@@ -71,6 +71,21 @@ class GeminiTranscriberTest {
         assertEquals(listOf("ah", "ah", "ok"), t.pieces.map { it.text })
     }
 
+    @Test fun retiredModel_404_retriesWithDefaultModel_andReportsIt() = runTest {
+        server.enqueue(
+            mockwebserver3.MockResponse.Builder().code(404)
+                .body("""{"error":{"code":404,"message":"This model models/gemini-2.5-flash is no longer available to new users."}}""")
+                .build(),
+        )
+        server.enqueueGeminiText("""{"language":"en","segments":[{"start":0,"end":1,"text":"hi"}]}""")
+        val saved = mutableListOf<String>()
+        val t = GeminiTranscriber(client, "gemini-2.5-flash") { saved += it }.transcribeChunk(ShortArray(16_000 * 2), null)
+        assertEquals(listOf("hi"), t.pieces.map { it.text })
+        assertEquals("/v1beta/models/gemini-2.5-flash:streamGenerateContent", server.takeRequest().url.encodedPath)
+        assertEquals("/v1beta/models/gemini-flash-latest:streamGenerateContent", server.takeRequest().url.encodedPath)
+        assertEquals(listOf("gemini-flash-latest"), saved)
+    }
+
     @Test fun usesChunkSizesFromPlan() {
         val g = GeminiTranscriber(client, "m")
         assertEquals(180, g.chunkTargetSec)

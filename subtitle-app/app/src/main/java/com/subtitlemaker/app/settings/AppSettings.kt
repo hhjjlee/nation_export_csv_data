@@ -1,5 +1,6 @@
 package com.subtitlemaker.app.settings
 
+import com.subtitlemaker.app.gemini.GeminiModelChooser
 import com.subtitlemaker.app.model.SubtitleMode
 import com.subtitlemaker.app.transcribe.TranscriberId
 import com.subtitlemaker.app.transcribe.WhisperModel
@@ -8,8 +9,8 @@ import com.subtitlemaker.app.translate.TranslatorId
 data class AppSettings(
     val transcriber: TranscriberId = TranscriberId.GEMINI,
     val translator: TranslatorId = TranslatorId.GEMINI,
-    val geminiTranscribeModel: String = "gemini-flash-latest",
-    val geminiTranslateModel: String = "gemini-flash-latest",
+    val geminiTranscribeModel: String = GeminiModelChooser.DEFAULT,
+    val geminiTranslateModel: String = GeminiModelChooser.DEFAULT,
     val claudeModel: String = "claude-opus-5-5",
     val localModel: WhisperModel = WhisperModel.BASE,
     /** ISO 639-1 코드. null이면 자동 감지. */

@@ -3,6 +3,7 @@ package com.subtitlemaker.app.transcribe
 import com.subtitlemaker.app.audio.TARGET_RATE
 import com.subtitlemaker.app.audio.Wav
 import com.subtitlemaker.app.gemini.GeminiClient
+import com.subtitlemaker.app.gemini.GeminiModelChooser
 import com.subtitlemaker.app.gemini.GeminiPart
 import com.subtitlemaker.app.net.ApiError
 import com.subtitlemaker.app.net.withRetry
@@ -18,7 +19,12 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-class GeminiTranscriber(private val client: GeminiClient, private val model: String) : Transcriber {
+class GeminiTranscriber(
+    private val client: GeminiClient,
+    model: String,
+    onModelReplaced: suspend (String) -> Unit = {},
+) : Transcriber {
+    private val chooser = GeminiModelChooser(model) { _, new -> onModelReplaced(new) }
     override val chunkTargetSec = 180
     override val chunkWindowSec = 20
 
@@ -31,7 +37,7 @@ class GeminiTranscriber(private val client: GeminiClient, private val model: Str
             if (languageHint != null) append("\nThe spoken language is ").append(languageHint).append('.')
         }
         var reported = 0f
-        val result = withRetry {
+        val result = chooser.run { model -> withRetry {
             client.generateJson(model, prompt, listOf(GeminiPart.InlineData("audio/wav", audio)), SCHEMA) { partial ->
                 // 지금까지 받은 마지막 "end"(초)를 청크 길이로 나눠 진행률로 쓴다. 늘어날 때만 알린다.
                 val end = LAST_END.findAll(partial).lastOrNull()?.groupValues?.get(1)?.let(::secondsOf) ?: return@generateJson
@@ -41,7 +47,7 @@ class GeminiTranscriber(private val client: GeminiClient, private val model: Str
                     onProgress(p)
                 }
             }
-        }
+        } }
         val (language, raw) = parse(result.text)
         val pieces = raw.mapNotNull { o ->
             val start = seconds(o["start"]) ?: return@mapNotNull null

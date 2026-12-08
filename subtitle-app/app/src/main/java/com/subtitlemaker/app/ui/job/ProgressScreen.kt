@@ -43,6 +43,7 @@ import com.subtitlemaker.app.settings.AppSettings
 import com.subtitlemaker.app.transcribe.TranscriberId
 import com.subtitlemaker.app.translate.TranslatorId
 import com.subtitlemaker.app.ui.messageKo
+import com.subtitlemaker.app.ui.showsDetail
 
 private enum class StepState { DONE, ACTIVE, PENDING, SKIPPED }
 
@@ -107,8 +108,8 @@ private fun FailureCard(job: Job, onRetry: () -> Unit, onOpenSettings: () -> Uni
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
-            // 알 수 없는 오류와 모델 오류는 서버가 준 설명(대신 쓸 모델 이름 등)도 보여 준다.
-            if ((kind == ErrorKind.UNKNOWN || kind == ErrorKind.MODEL_UNAVAILABLE) && !job.errorMessage.isNullOrBlank()) {
+            // 알 수 없는 오류·모델 오류·소리 오류는 자세한 설명(대신 쓸 모델, 찾은 트랙 등)도 보여 준다.
+            if (kind.showsDetail() && !job.errorMessage.isNullOrBlank()) {
                 Text(job.errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
             }
             Text(

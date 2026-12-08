@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.StatFs
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import com.subtitlemaker.app.audio.AudioAttempts
 import com.subtitlemaker.app.audio.AudioExtractor
 import com.subtitlemaker.app.audio.PcmFile
 import com.subtitlemaker.app.audio.PcmSource
@@ -82,7 +83,7 @@ class AndroidPipelineEnv(
 
     override suspend fun ensurePcm(job: Job, onProgress: (Float) -> Unit): PcmSource {
         val out = pcmFile(context, job.id)
-        if (out.isFile && out.length() > 0) return PcmFile(out)
+        if (AudioAttempts.isUsable(out)) return PcmFile(out)
         out.parentFile?.mkdirs()
         val video = File(job.videoPath ?: throw FileNotFoundException("동영상 사본이 없어요."))
         if (!video.isFile) throw FileNotFoundException("동영상 사본이 없어요. 작업을 지우고 다시 만들어 주세요.")
@@ -96,13 +97,18 @@ class AndroidPipelineEnv(
     override suspend fun settings(): AppSettings = settingsRepo.settings.first()
 
     override suspend fun transcriber(s: AppSettings): Transcriber = when (s.transcriber) {
-        TranscriberId.GEMINI -> GeminiTranscriber(GeminiClient(key(ApiKeyType.GEMINI)), s.geminiTranscribeModel)
+        TranscriberId.GEMINI -> GeminiTranscriber(GeminiClient(key(ApiKeyType.GEMINI)), s.geminiTranscribeModel) { m ->
+            // 설정에 남은 모델이 종료돼 자동으로 바꿨다: 다음부터 바로 쓰도록 저장한다.
+            settingsRepo.update { it.copy(geminiTranscribeModel = m) }
+        }
         TranscriberId.GROQ -> GroqTranscriber(key(ApiKeyType.GROQ), s.groqBaseUrl.trim().let { if (it.endsWith("/")) it else "$it/" }.toHttpUrl(), s.groqModel)
         TranscriberId.LOCAL -> withContext(Dispatchers.Default) { LocalWhisperTranscriber(models.file(s.localModel)) }
     }
 
     override suspend fun translator(s: AppSettings): Translator = when (s.translator) {
-        TranslatorId.GEMINI -> GeminiTranslator(GeminiClient(key(ApiKeyType.GEMINI)), s.geminiTranslateModel)
+        TranslatorId.GEMINI -> GeminiTranslator(GeminiClient(key(ApiKeyType.GEMINI)), s.geminiTranslateModel) { m ->
+            settingsRepo.update { it.copy(geminiTranslateModel = m) }
+        }
         TranslatorId.CLAUDE -> ClaudeTranslator(key(ApiKeyType.CLAUDE), s.claudeModel)
     }
 
