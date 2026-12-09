@@ -67,6 +67,19 @@ class AudioAttemptsTest {
         assertEquals(emptyList<String>(), tmp.root.list()!!.toList())
     }
 
+    // 실패 이유 전체를 보여 준다: 바깥 메시지가 "Asset loader error"처럼 뭉뚱그려 있어도,
+    // 그 안에 든 진짜 원인(cause)까지 따라가서 함께 보여 준다.
+    @Test fun allFail_showsCauseChain_notJustTopMessage() {
+        val wrapped = IOException("Asset loader error", IOException("Asset loader error", IOException("seek failed: offset 9000000000")))
+        val e = assertThrows(NoAudioTrackException::class.java) {
+            runBlocking {
+                AudioAttempts.firstUsable(listOf(AudioAttempt("Media3") { _, _ -> throw wrapped }), File(tmp.root, "1.pcm"))
+            }
+        }
+        assertTrue(e.message!!, "Asset loader error" in e.message!!)
+        assertTrue(e.message!!, "seek failed: offset 9000000000" in e.message!!)
+    }
+
     @Test fun cancellation_stopsWithoutTryingNext() {
         var secondCalled = false
         assertThrows(CancellationException::class.java) {

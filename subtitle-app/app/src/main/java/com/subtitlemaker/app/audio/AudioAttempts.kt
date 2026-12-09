@@ -51,7 +51,7 @@ object AudioAttempts {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    reasons += "${attempt.label}: ${e.message ?: e.javaClass.simpleName}"
+                    reasons += "${attempt.label}: ${describeChain(e)}"
                     continue
                 }
                 val samples = part.length() / 2
@@ -73,6 +73,23 @@ object AudioAttempts {
             best.delete()
         }
         throw NoAudioTrackException(reasons.joinToString("\n"))
+    }
+
+    /**
+     * 예외 메시지만이 아니라 원인(cause)까지 따라가며 보여 준다. Media3 같은 라이브러리는
+     * "Asset loader error"처럼 뭉뚱그린 메시지 뒤에 진짜 이유(예: 탐색 실패, 큰 파일에서 오프셋 초과)를
+     * cause로 묻어 두는 일이 많아, 꺼내지 않으면 원인을 알 수 없다. 같은 문구가 되풀이되면 한 번만 보여 준다.
+     */
+    private fun describeChain(e: Throwable, maxDepth: Int = 4): String {
+        val parts = mutableListOf(e.message ?: e.javaClass.simpleName)
+        var cause = e.cause
+        var depth = 1
+        while (cause != null && cause !== e && depth < maxDepth) {
+            parts += cause.message ?: cause.javaClass.simpleName
+            cause = cause.cause
+            depth++
+        }
+        return parts.distinct().joinToString(" ← ")
     }
 
     private fun save(from: File, out: File, onProgress: (Float) -> Unit): PcmFile {

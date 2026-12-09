@@ -52,26 +52,33 @@ class AndroidPipelineEnv(
         if (size > 0 && StatFs(dir.path).availableBytes < size + SPACE_MARGIN) throw InsufficientStorageException()
 
         val part = File(dir, out.name + ".part")
+        var copied = 0L
         try {
             val input = try {
                 resolver.openInputStream(uri)
             } catch (e: SecurityException) {
                 throw IOException("원본 동영상에 더 이상 접근할 수 없어요. 동영상을 다시 공유하거나 선택해 주세요.", e)
             } ?: throw FileNotFoundException("원본 동영상을 열 수 없어요.")
-            input.use { src ->
-                part.outputStream().use { dst ->
-                    val buf = ByteArray(256 * 1024)
-                    var copied = 0L
-                    while (true) {
-                        ensureActive()
-                        val n = src.read(buf)
-                        if (n < 0) break
-                        dst.write(buf, 0, n)
-                        copied += n
-                        if (size > 0) onProgress(copied.toFloat() / size)
+            try {
+                input.use { src ->
+                    part.outputStream().use { dst ->
+                        val buf = ByteArray(256 * 1024)
+                        while (true) {
+                            ensureActive()
+                            val n = src.read(buf)
+                            if (n < 0) break
+                            dst.write(buf, 0, n)
+                            copied += n
+                            if (size > 0) onProgress(copied.toFloat() / size)
+                        }
                     }
                 }
+            } catch (e: SecurityException) {
+                // 파일이 커서 복사가 오래 걸리면, 공유해 준 앱이 그사이 접근 권한을 거둬 가기도 한다.
+                throw IOException("동영상을 복사하는 중 접근 권한이 끊겼어요(${CopyCheck.describe(copied, size)}). 동영상을 다시 공유하거나 선택해 주세요.", e)
             }
+            // 연결이 끊겨 일부만 복사돼도 읽기 자체는 예외 없이(조용히) 끝날 수 있다: 여기서 걸러 낸다.
+            CopyCheck.require(copied, size)?.let { throw IOException(it) }
             if (!part.renameTo(out)) throw IOException("동영상 사본을 저장하지 못했어요.")
         } catch (e: IOException) {
             part.delete()
