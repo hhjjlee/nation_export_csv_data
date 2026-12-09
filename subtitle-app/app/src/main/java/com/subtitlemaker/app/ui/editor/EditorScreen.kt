@@ -23,6 +23,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -68,6 +70,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.subtitlemaker.app.app
+import com.subtitlemaker.app.audio.AudioLengthCheck
 import com.subtitlemaker.app.export.SrtFileName
 import com.subtitlemaker.app.model.Segment
 import com.subtitlemaker.app.model.SubtitleLookup
@@ -107,12 +110,16 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
     }
     LifecycleStartEffect(player) { onStopOrDispose { player.pause() } }
     var positionMs by remember { mutableLongStateOf(0L) }
+    var videoDurationMs by remember { mutableLongStateOf(0L) }
     LaunchedEffect(player) {
         while (true) {
             positionMs = player.currentPosition
+            if (player.duration > 0) videoDurationMs = player.duration
             delay(100)
         }
     }
+    // 꺼낸 소리가 영상보다 많이 짧으면(일부 손상된 동영상) 조용히 끝내지 않고 알려 준다.
+    val audioWarning = remember(j.durationMs, videoDurationMs) { AudioLengthCheck.warningFor(j.durationMs, videoDurationMs) }
     val current = SubtitleLookup.at(sorted, positionMs)
 
     val snackbar = remember { SnackbarHostState() }
@@ -182,6 +189,17 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
+            audioWarning?.let { msg ->
+                Card(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                        TextButton(onClick = { player.pause(); confirmRestart = true }) { Text("자막 처음부터 다시 만들기") }
+                    }
+                }
+            }
             Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MODES.forEach { (m, label) ->
                     FilterChip(selected = mode == m, onClick = { vm.mode.value = m }, label = { Text(label) })

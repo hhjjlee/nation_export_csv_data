@@ -5,13 +5,24 @@ import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import java.io.File
 import java.io.IOException
 import java.nio.ByteOrder
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 동영상의 소리를 16kHz mono 16비트 PCM 파일로 저장한다.
@@ -33,8 +44,44 @@ class AudioExtractor(private val context: Context) {
         val attempts = AudioTrackSelector.candidates(mimes).map { track ->
             AudioAttempt("기본 디코더(${mimes[track]})") { write, progress -> decodeWithFramework(video, track, write, progress) }
         } + AudioAttempt("Media3") { write, progress -> Media3AudioDecoder(context).decode(video, write, progress) }
-        // 꺼낸 소리가 동영상보다 훨씬 짧으면(디코더가 앞부분만 내놓는 파일) 다음 방법으로 다시 꺼낸다.
-        AudioAttempts.firstUsable(attempts, out, notes, AudioAttempts.expectedSamples(tracks.durationsUs), onProgress)
+        // 손상된(또는 재편집된) 일부 MP4는 기본 분석기가 오디오 트랙 길이를 못 읽거나 짧게 읽는다.
+        // 플레이어(ExoPlayer)가 실제로 읽는 재생 길이를 함께 후보로 줘서, 그런 파일에서도 "끝까지 꺼냈는지"를 제대로 판단한다.
+        val playerDurationUs = probeContainerDurationUs(video)
+        if (playerDurationUs != null) notes += "영상 길이(플레이어 기준): ${playerDurationUs / 1_000_000.0}초"
+        val expected = AudioAttempts.expectedSamples(tracks.durationsUs + listOfNotNull(playerDurationUs))
+        AudioAttempts.firstUsable(attempts, out, notes, expected, onProgress)
+    }
+
+    /**
+     * ExoPlayer(Media3)가 읽어 내는 실제 재생 길이(마이크로초). 편집 화면의 플레이어가 이 동영상의 길이를
+     * 정확히 보여 주는 것과 같은 길로 구하므로, 기본 분석기보다 믿을 만하다. 5초 안에 못 구하면 null.
+     */
+    @OptIn(UnstableApi::class)
+    private suspend fun probeContainerDurationUs(video: File): Long? = withTimeoutOrNull(5_000) {
+        withContext(Dispatchers.Main) {
+            suspendCancellableCoroutine<Long?> { cont ->
+                val player = ExoPlayer.Builder(context).build()
+                var finished = false
+                fun finish(value: Long?) {
+                    if (finished) return
+                    finished = true
+                    player.release()
+                    if (cont.isActive) cont.resume(value)
+                }
+                player.addListener(object : Player.Listener {
+                    override fun onPlaybackStateChanged(state: Int) {
+                        if (state == Player.STATE_READY) {
+                            val d = player.duration
+                            finish((d * 1000L).takeIf { d > 0 && d != C.TIME_UNSET })
+                        }
+                    }
+                    override fun onPlayerError(error: PlaybackException) = finish(null)
+                })
+                player.setMediaItem(MediaItem.fromUri(Uri.fromFile(video)))
+                player.prepare()
+                cont.invokeOnCancellation { player.release() }
+            }
+        }
     }
 
     private class Tracks(val mimes: List<String?>, val durationsUs: List<Long>)

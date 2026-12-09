@@ -132,6 +132,14 @@ class AudioAttemptsTest {
         assertEquals(listOf("1.pcm"), tmp.root.list()!!.toList())
     }
 
+    // 손상된 파일은 기본 분석기가 오디오 트랙 길이를 짧게(또는 0으로) 읽기도 한다.
+    // 그럴 때도 플레이어(Media3)가 읽은 더 긴 길이가 함께 주어지면 그 값을 쓴다.
+    @Test fun expectedSamples_prefersLongerSource_whenFrameworkTrackIsWrong() {
+        val frameworkTrackUs = 6_000_000L // 손상된 파일이 잘못 보고한 오디오 트랙 길이(6초)
+        val playerContainerUs = 602_000_000L // ExoPlayer가 읽은 실제 재생 길이(602초)
+        assertEquals(602L * TARGET_RATE, AudioAttempts.expectedSamples(listOf(frameworkTrackUs, playerContainerUs)))
+    }
+
     // 동영상의 트랙 길이(마이크로초) 중 가장 긴 것을 기대 길이로 쓴다.
     @Test fun expectedSamples_fromLongestTrack() {
         assertEquals(602L * TARGET_RATE, AudioAttempts.expectedSamples(listOf(601_500_000L, 602_000_000L, 0L)))
