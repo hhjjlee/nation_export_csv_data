@@ -127,6 +127,7 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Segment?>(null) }
     var deleting by remember { mutableStateOf<Segment?>(null) }
+    var confirmRestart by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -144,6 +145,10 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
                             menuOpen = false
                             player.pause()
                             vm.burnIn(mode)
+                        })
+                        DropdownMenuItem(text = { Text("자막 처음부터 다시 만들기") }, onClick = {
+                            menuOpen = false
+                            confirmRestart = true
                         })
                     }
                 },
@@ -217,6 +222,21 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
             text = { Text(seg.korean ?: seg.source) },
             confirmButton = { TextButton(onClick = { vm.delete(seg.index); deleting = null }) { Text("지우기") } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("취소") } },
+        )
+    }
+    if (confirmRestart) {
+        AlertDialog(
+            onDismissRequest = { confirmRestart = false },
+            title = { Text("자막을 처음부터 다시 만들까요?") },
+            text = { Text("지금 자막과 고친 내용은 지워지고, 소리 추출부터 다시 해요. 자막이 일부만 만들어졌을 때 쓰세요.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRestart = false
+                    player.pause()
+                    vm.restart()
+                }) { Text("다시 만들기") }
+            },
+            dismissButton = { TextButton(onClick = { confirmRestart = false }) { Text("취소") } },
         )
     }
     burnProgress?.let { p ->

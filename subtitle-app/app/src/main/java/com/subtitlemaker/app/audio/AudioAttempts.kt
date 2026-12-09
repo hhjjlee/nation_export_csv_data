@@ -14,20 +14,35 @@ object AudioAttempts {
     const val MIN_SAMPLES = TARGET_RATE / 10
 
     /** 다시 써도 되는 PCM인가. 예전 버전이 남긴 너무 짧은 결과는 버리고 새로 꺼낸다. */
+    /** 동영상 트랙 길이(마이크로초) 중 가장 긴 것을 16kHz 샘플 수로. 모르면 null. */
+    fun expectedSamples(durationsUs: List<Long>): Long? =
+        durationsUs.filter { it > 0 }.maxOrNull()?.let { it * TARGET_RATE / 1_000_000 }
+
+    /** 기대 길이의 90% 이상이거나 3초 안쪽으로 모자라면 끝까지 꺼낸 것으로 본다(오디오가 영상보다 조금 짧은 파일이 흔하다). */
+    private fun isComplete(samples: Long, expected: Long?): Boolean =
+        expected == null || samples * 10 >= expected * 9 || expected - samples <= 3L * TARGET_RATE
+
+    private fun seconds(samples: Long) = String.format(Locale.ROOT, "%.1f", samples.toDouble() / TARGET_RATE)
+
     fun isUsable(pcm: File): Boolean = pcm.isFile && pcm.length() / 2 >= MIN_SAMPLES
 
     /**
-     * [attempts]를 차례로 시도해 소리를 [MIN_SAMPLES] 이상 얻은 첫 결과를 [out]에 저장한다.
-     * 모두 실패하면 [notes]와 방법별 실패 이유를 담은 [NoAudioTrackException]을 던진다. 취소는 그대로 올려 보낸다.
+     * [attempts]를 차례로 시도해 소리를 끝까지(동영상 길이 [expectedSamples]만큼) 꺼낸 첫 결과를 [out]에 저장한다.
+     * 일부만 꺼낸 결과(예: 디코더가 앞 몇 초만 내놓음)는 다음 방법으로 넘어가고, 끝내 완전한 결과가 없으면 가장 긴 것을 쓴다.
+     * 소리를 [MIN_SAMPLES] 이상 얻은 방법이 하나도 없으면 [notes]와 방법별 실패 이유를 담은 [NoAudioTrackException]을 던진다.
+     * 취소는 그대로 올려 보낸다.
      */
     suspend fun firstUsable(
         attempts: List<AudioAttempt>,
         out: File,
         notes: List<String> = emptyList(),
+        expectedSamples: Long? = null,
         onProgress: (Float) -> Unit = {},
     ): PcmFile {
         val reasons = notes.toMutableList()
         val part = File(out.parentFile, out.name + ".part")
+        val best = File(out.parentFile, out.name + ".best")
+        var bestSamples = 0L
         try {
             for (attempt in attempts) {
                 part.delete()
@@ -40,16 +55,29 @@ object AudioAttempts {
                     continue
                 }
                 val samples = part.length() / 2
-                if (samples >= MIN_SAMPLES) {
-                    if (!part.renameTo(out)) throw IOException("PCM 파일을 저장하지 못했습니다.")
-                    onProgress(1f)
-                    return PcmFile(out)
+                if (samples < MIN_SAMPLES) {
+                    reasons += "${attempt.label}: 소리 ${seconds(samples)}초"
+                    continue
                 }
-                reasons += "${attempt.label}: 소리 ${String.format(Locale.ROOT, "%.1f", samples.toDouble() / TARGET_RATE)}초"
+                if (isComplete(samples, expectedSamples)) return save(part, out, onProgress)
+                reasons += "${attempt.label}: 소리 ${seconds(samples)}초 / 동영상 ${seconds(expectedSamples!!)}초"
+                if (samples > bestSamples) {
+                    best.delete()
+                    if (!part.renameTo(best)) throw IOException("PCM 파일을 저장하지 못했습니다.")
+                    bestSamples = samples
+                }
             }
+            if (bestSamples > 0) return save(best, out, onProgress)
         } finally {
             part.delete()
+            best.delete()
         }
         throw NoAudioTrackException(reasons.joinToString("\n"))
+    }
+
+    private fun save(from: File, out: File, onProgress: (Float) -> Unit): PcmFile {
+        if (!from.renameTo(out)) throw IOException("PCM 파일을 저장하지 못했습니다.")
+        onProgress(1f)
+        return PcmFile(out)
     }
 }

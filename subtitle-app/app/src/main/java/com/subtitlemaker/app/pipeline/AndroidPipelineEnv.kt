@@ -5,7 +5,7 @@ import android.net.Uri
 import android.os.StatFs
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
-import com.subtitlemaker.app.audio.AudioAttempts
+import com.subtitlemaker.app.audio.PcmCache
 import com.subtitlemaker.app.audio.AudioExtractor
 import com.subtitlemaker.app.audio.PcmFile
 import com.subtitlemaker.app.audio.PcmSource
@@ -83,15 +83,16 @@ class AndroidPipelineEnv(
 
     override suspend fun ensurePcm(job: Job, onProgress: (Float) -> Unit): PcmSource {
         val out = pcmFile(context, job.id)
-        if (AudioAttempts.isUsable(out)) return PcmFile(out)
+        if (PcmCache.isValid(out)) return PcmFile(out)
+        PcmCache.clear(out)
         out.parentFile?.mkdirs()
         val video = File(job.videoPath ?: throw FileNotFoundException("동영상 사본이 없어요."))
         if (!video.isFile) throw FileNotFoundException("동영상 사본이 없어요. 작업을 지우고 다시 만들어 주세요.")
-        return AudioExtractor(context).extract(video, out, onProgress)
+        return AudioExtractor(context).extract(video, out, onProgress).also { PcmCache.markComplete(out) }
     }
 
     override fun deletePcm(job: Job) {
-        pcmFile(context, job.id).delete()
+        PcmCache.clear(pcmFile(context, job.id))
     }
 
     override suspend fun settings(): AppSettings = settingsRepo.settings.first()
@@ -123,8 +124,7 @@ class AndroidPipelineEnv(
         /** 작업의 동영상 사본과 PCM을 지운다. */
         fun deleteJobFiles(context: Context, jobId: Long) {
             videoDir(context).listFiles { f -> f.name.startsWith("$jobId.") }?.forEach { it.delete() }
-            pcmFile(context, jobId).delete()
-            File(pcmFile(context, jobId).path + ".part").delete()
+            PcmCache.clear(pcmFile(context, jobId))
         }
 
         internal fun extensionFor(mime: String?, displayName: String): String {

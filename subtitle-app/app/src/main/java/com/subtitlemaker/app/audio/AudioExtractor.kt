@@ -23,23 +23,31 @@ class AudioExtractor(private val context: Context) {
 
     suspend fun extract(video: File, out: File, onProgress: (Float) -> Unit): PcmFile = withContext(Dispatchers.IO) {
         val notes = mutableListOf<String>()
-        val mimes = try {
-            trackMimes(video).also { notes += "찾은 트랙: " + it.joinToString { m -> m ?: "?" }.ifEmpty { "없음" } }
+        val tracks = try {
+            probe(video).also { t -> notes += "찾은 트랙: " + t.mimes.joinToString { m -> m ?: "?" }.ifEmpty { "없음" } }
         } catch (e: Exception) {
             notes += "기본 분석기: ${e.message ?: e.javaClass.simpleName}"
-            emptyList()
+            Tracks(emptyList(), emptyList())
         }
+        val mimes = tracks.mimes
         val attempts = AudioTrackSelector.candidates(mimes).map { track ->
             AudioAttempt("기본 디코더(${mimes[track]})") { write, progress -> decodeWithFramework(video, track, write, progress) }
         } + AudioAttempt("Media3") { write, progress -> Media3AudioDecoder(context).decode(video, write, progress) }
-        AudioAttempts.firstUsable(attempts, out, notes, onProgress)
+        // 꺼낸 소리가 동영상보다 훨씬 짧으면(디코더가 앞부분만 내놓는 파일) 다음 방법으로 다시 꺼낸다.
+        AudioAttempts.firstUsable(attempts, out, notes, AudioAttempts.expectedSamples(tracks.durationsUs), onProgress)
     }
 
-    private fun trackMimes(video: File): List<String?> {
+    private class Tracks(val mimes: List<String?>, val durationsUs: List<Long>)
+
+    private fun probe(video: File): Tracks {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(video.absolutePath)
-            return (0 until extractor.trackCount).map { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) }
+            val formats = (0 until extractor.trackCount).map { extractor.getTrackFormat(it) }
+            return Tracks(
+                formats.map { it.getString(MediaFormat.KEY_MIME) },
+                formats.map { if (it.containsKey(MediaFormat.KEY_DURATION)) it.getLong(MediaFormat.KEY_DURATION) else 0L },
+            )
         } finally {
             extractor.release()
         }

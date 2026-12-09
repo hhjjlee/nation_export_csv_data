@@ -4,6 +4,10 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.subtitlemaker.app.App
+import com.subtitlemaker.app.audio.PcmCache
+import com.subtitlemaker.app.pipeline.AndroidPipelineEnv
+import com.subtitlemaker.app.pipeline.JobRestart
+import com.subtitlemaker.app.pipeline.JobScheduler
 import com.subtitlemaker.app.data.Job
 import com.subtitlemaker.app.export.BurnInExporter
 import com.subtitlemaker.app.export.SrtExporter
@@ -16,6 +20,7 @@ import com.subtitlemaker.app.translate.Pricing
 import com.subtitlemaker.app.translate.TranslatorId
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +28,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
     val job: StateFlow<Job?> = app.store.observe(jobId).stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -89,6 +95,16 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
             } finally {
                 burnInProgress.value = null
             }
+        }
+    }
+
+    /** 자막을 처음부터 다시 만든다: 소리 추출부터 다시 하고 지금 자막은 지운다. 화면은 진행 화면으로 바뀐다. */
+    fun restart() {
+        viewModelScope.launch {
+            JobScheduler.cancel(app, jobId)
+            withContext(Dispatchers.IO) { PcmCache.clear(AndroidPipelineEnv.pcmFile(app, jobId)) }
+            JobRestart.restart(app.store, jobId)
+            JobScheduler.enqueue(app, jobId)
         }
     }
 

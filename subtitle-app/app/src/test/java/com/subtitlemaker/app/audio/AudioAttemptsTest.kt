@@ -83,6 +83,62 @@ class AudioAttemptsTest {
         assertFalse(secondCalled)
     }
 
+    // 기본 디코더가 동영상 길이보다 훨씬 짧게(앞 몇 초만) 꺼내면 다음 방법으로 다시 꺼낸다.
+    @Test fun truncatedResult_fallsBackToNextAttempt() = runTest {
+        val expected = 10L * TARGET_RATE
+        var secondCalled = false
+        val pcm = AudioAttempts.firstUsable(
+            listOf(
+                AudioAttempt("기본") { write, _ -> write(samples(TARGET_RATE, 1)) },
+                AudioAttempt("Media3") { write, _ -> secondCalled = true; write(samples(expected.toInt(), 2)) },
+            ),
+            File(tmp.root, "1.pcm"),
+            expectedSamples = expected,
+        )
+        assertTrue(secondCalled)
+        assertEquals(expected, pcm.sampleCount)
+        assertEquals(2.toShort(), pcm.read(0, 1)[0])
+    }
+
+    // 거의 다(90% 이상) 꺼냈으면 그대로 쓴다(오디오가 영상보다 조금 짧은 파일도 흔하다).
+    @Test fun nearlyComplete_isAccepted_withoutTryingNext() = runTest {
+        var secondCalled = false
+        val pcm = AudioAttempts.firstUsable(
+            listOf(
+                AudioAttempt("기본") { write, _ -> write(samples(TARGET_RATE * 19 / 2)) },
+                AudioAttempt("Media3") { _, _ -> secondCalled = true },
+            ),
+            File(tmp.root, "1.pcm"),
+            expectedSamples = 10L * TARGET_RATE,
+        )
+        assertFalse(secondCalled)
+        assertEquals(TARGET_RATE * 19L / 2, pcm.sampleCount)
+    }
+
+    // 어느 방법도 끝까지 못 꺼내면 가장 길게 꺼낸 결과를 쓴다(없는 것보다 낫다). 임시 파일은 남기지 않는다.
+    @Test fun noCompleteResult_keepsLongest() = runTest {
+        val out = File(tmp.root, "1.pcm")
+        val pcm = AudioAttempts.firstUsable(
+            listOf(
+                AudioAttempt("기본") { write, _ -> write(samples(TARGET_RATE, 1)) },
+                AudioAttempt("Media3") { write, _ -> write(samples(3 * TARGET_RATE, 2)) },
+                AudioAttempt("셋째") { write, _ -> write(samples(2 * TARGET_RATE, 3)) },
+            ),
+            out,
+            expectedSamples = 10L * TARGET_RATE,
+        )
+        assertEquals(3L * TARGET_RATE, pcm.sampleCount)
+        assertEquals(2.toShort(), pcm.read(0, 1)[0])
+        assertEquals(listOf("1.pcm"), tmp.root.list()!!.toList())
+    }
+
+    // 동영상의 트랙 길이(마이크로초) 중 가장 긴 것을 기대 길이로 쓴다.
+    @Test fun expectedSamples_fromLongestTrack() {
+        assertEquals(602L * TARGET_RATE, AudioAttempts.expectedSamples(listOf(601_500_000L, 602_000_000L, 0L)))
+        assertEquals(null, AudioAttempts.expectedSamples(emptyList()))
+        assertEquals(null, AudioAttempts.expectedSamples(listOf(0L, -1L)))
+    }
+
     // 예전 버전이 남긴 너무 짧은 PCM은 다시 쓰지 않는다(다시 시도해도 같은 오류가 되풀이되지 않게).
     @Test fun isUsable_rejectsTinyCache() {
         val f = tmp.newFile()
