@@ -2,11 +2,13 @@ package com.subtitlemaker.app.pipeline
 
 import android.content.Context
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.os.StatFs
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import com.subtitlemaker.app.audio.PcmCache
 import com.subtitlemaker.app.audio.AudioExtractor
+import com.subtitlemaker.app.audio.NoAudioTrackException
 import com.subtitlemaker.app.audio.PcmFile
 import com.subtitlemaker.app.audio.PcmSource
 import com.subtitlemaker.app.data.Job
@@ -24,6 +26,11 @@ import com.subtitlemaker.app.translate.ClaudeTranslator
 import com.subtitlemaker.app.translate.GeminiTranslator
 import com.subtitlemaker.app.translate.Translator
 import com.subtitlemaker.app.translate.TranslatorId
+import com.subtitlemaker.app.video.ChannelByteReader
+import com.subtitlemaker.app.video.Mp4Inspector
+import com.subtitlemaker.app.video.Mp4Repair
+import com.subtitlemaker.app.video.Mp4Report
+import com.subtitlemaker.app.video.Mp4Verdict
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -44,6 +51,10 @@ class AndroidPipelineEnv(
         val resolver = context.contentResolver
         val dir = videoDir(context).apply { mkdirs() }
         val out = File(dir, "${job.id}.${extensionFor(resolver.getType(uri), job.displayName)}")
+        // 새로 복사할 때는 이 작업의 예전 사본·끊긴 복사 조각을 먼저 지운다(망가진 10GB 사본이 공간을 차지한 채 남지 않게).
+        dir.listFiles { f -> f.name.startsWith("${job.id}.") }?.forEach { it.delete() }
+        // 영상 정보(moov)가 아예 없는 원본(다운로드 중이거나 저장이 끊긴 파일)은 10GB를 복사해 봐야 쓸모가 없다: 먼저 알린다.
+        inspectSource(uri)?.takeIf { it.verdict == Mp4Verdict.NoMoov }?.let { throw BrokenVideoException("원본 " + it.describe()) }
         val size = runCatching {
             resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
                 if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
@@ -79,6 +90,11 @@ class AndroidPipelineEnv(
             }
             // 연결이 끊겨 일부만 복사돼도 읽기 자체는 예외 없이(조용히) 끝날 수 있다: 여기서 걸러 낸다.
             CopyCheck.require(copied, size)?.let { throw IOException(it) }
+            // 상자 크기 칸만 틀린 MP4는 사본을 고치고, 영상 정보(moov)가 없는 사본은 남기지 않는다(다시 시도하면 새로 복사).
+            checkCopy(part)?.let { broken ->
+                part.delete()
+                throw BrokenVideoException(broken.describe())
+            }
             if (!part.renameTo(out)) throw IOException("동영상 사본을 저장하지 못했어요.")
         } catch (e: IOException) {
             part.delete()
@@ -95,8 +111,35 @@ class AndroidPipelineEnv(
         out.parentFile?.mkdirs()
         val video = File(job.videoPath ?: throw FileNotFoundException("동영상 사본이 없어요."))
         if (!video.isFile) throw FileNotFoundException("동영상 사본이 없어요. 작업을 지우고 다시 만들어 주세요.")
-        return AudioExtractor(context).extract(video, out, onProgress).also { PcmCache.markComplete(out) }
+        // 전에 만든 사본도 다시 본다. 예전 버전은 다운로드가 끝나기 전에 복사한 사본(영상 정보 없음)도 "다시 시도"할 때마다
+        // 그대로 다시 써서 같은 오류만 났다. 그런 사본이면 원본에서 새로 복사하게 한다(복사할 때 이 사본을 지운다).
+        val structure = withContext(Dispatchers.IO) { runCatching { Mp4Repair.fixInPlace(video) }.getOrNull() }
+        if (structure?.verdict == Mp4Verdict.NoMoov) throw StaleVideoCopyException(structure.describe())
+        return try {
+            AudioExtractor(context).extract(video, out, onProgress).also { PcmCache.markComplete(out) }
+        } catch (e: NoAudioTrackException) {
+            // 원인을 좁힐 수 있게 파일 구조도 함께 보여 준다.
+            if (structure == null) throw e
+            throw NoAudioTrackException(listOfNotNull(e.message, structure.describe()).joinToString("\n"))
+        }
     }
+
+    /** 사본을 검사해 상자 크기 칸만 틀렸으면 고친다. 고쳐도 영상 정보(moov)가 없으면 그 보고서(쓸 수 없는 사본). */
+    private fun checkCopy(file: File): Mp4Report? =
+        runCatching { Mp4Repair.fixInPlace(file) }.getOrNull()?.takeIf { it.verdict == Mp4Verdict.NoMoov }
+
+    /**
+     * 복사하기 전에 원본의 MP4 구조를 본다(보통 몇 KB만 읽는다). 위치를 지정해 읽을 수 없는 원본(스트림 등)이거나
+     * 읽다 실패하면 null: 그때는 복사한 사본으로 판단한다. 원본은 읽기만 한다.
+     */
+    private fun inspectSource(uri: Uri): Mp4Report? = runCatching {
+        context.contentResolver.openFileDescriptor(uri, "r")?.let { pfd ->
+            ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+                val channel = input.channel
+                if (channel.size() <= 0L) null else Mp4Inspector.inspect(ChannelByteReader(channel, onClose = {}))
+            }
+        }
+    }.getOrNull()
 
     override fun deletePcm(job: Job) {
         PcmCache.clear(pcmFile(context, job.id))

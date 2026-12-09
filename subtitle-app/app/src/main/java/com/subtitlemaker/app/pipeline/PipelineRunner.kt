@@ -14,6 +14,7 @@ import com.subtitlemaker.app.transcribe.LocalModelMissingException
 import com.subtitlemaker.app.transcribe.TimestampMerger
 import com.subtitlemaker.app.translate.TranslationBatcher
 import java.io.Closeable
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -51,15 +52,23 @@ class PipelineRunner(private val store: JobStore, private val env: PipelineEnv) 
 
     private suspend fun pipeline(id: Long, report: Progress) {
         var job = current(id)
-        if (job.videoPath == null) {
-            enter(id, Stage.COPYING, report)
-            val path = env.ensureVideoCopied(job, report::set)
-            store.update(id) { it.copy(videoPath = path) }
-            job = current(id)
-        }
+        if (job.videoPath == null) job = copyVideo(id, job, report)
 
         enter(id, Stage.EXTRACTING, report)
-        val pcm = env.ensurePcm(job, report::set)
+        val pcm = try {
+            env.ensurePcm(job, report::set)
+        } catch (stale: StaleVideoCopyException) {
+            // 전에 만든 사본이 망가져 있었다(예: 다운로드가 끝나기 전에 복사함). 원본에서 한 번만 다시 복사한다.
+            // 다시 복사한 사본도 망가졌으면 그대로 실패로 알린다(원본 자체가 불완전).
+            store.update(id) { it.copy(videoPath = null) }
+            job = try {
+                copyVideo(id, current(id), report)
+            } catch (e: IOException) {
+                throw BrokenVideoException("${stale.message}\n원본에서 다시 복사하지 못했어요: ${e.message}")
+            }
+            enter(id, Stage.EXTRACTING, report)
+            env.ensurePcm(job, report::set)
+        }
         if (pcm.sampleCount < AudioAttempts.MIN_SAMPLES) throw NoAudioTrackException("꺼낸 소리가 0.1초보다 짧아요.")
         store.update(id) { it.copy(durationMs = pcm.sampleCount * 1000 / TARGET_RATE) }
         val settings = env.settings()
@@ -118,6 +127,13 @@ class PipelineRunner(private val store: JobStore, private val env: PipelineEnv) 
         env.deletePcm(current(id))
     }
 
+    private suspend fun copyVideo(id: Long, job: Job, report: Progress): Job {
+        enter(id, Stage.COPYING, report)
+        val path = env.ensureVideoCopied(job, report::set)
+        store.update(id) { it.copy(videoPath = path) }
+        return current(id)
+    }
+
     /**
      * 멈춘 작업을 기록한다. 사용자가 취소했다면 화면 쪽이 이미 CANCELLED를 써 두었으니 그대로 둔다.
      * 그 밖의 경우(네트워크 끊김 등으로 WorkManager가 멈춤)는 WorkManager가 나중에 다시 실행하므로 대기 중으로 둔다.
@@ -167,6 +183,7 @@ class PipelineRunner(private val store: JobStore, private val env: PipelineEnv) 
             is ApiError.Network, is ApiError.Server -> ErrorKind.NETWORK
             is NoAudioTrackException -> ErrorKind.NO_AUDIO
             is InsufficientStorageException -> ErrorKind.STORAGE
+            is BrokenVideoException -> ErrorKind.BROKEN_VIDEO
             is LocalModelMissingException -> ErrorKind.MODEL_MISSING
             is ApiError.ModelUnavailable -> ErrorKind.MODEL_UNAVAILABLE
             else -> ErrorKind.UNKNOWN

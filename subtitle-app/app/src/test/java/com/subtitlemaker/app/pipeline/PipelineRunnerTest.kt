@@ -63,18 +63,23 @@ class FakeEnv(
     var appSettings: AppSettings = AppSettings(),
 ) : PipelineEnv {
     var copyError: Exception? = null
+    var copyCalls = 0
     var pcmError: Exception? = null
+    /** 차례로 한 번씩 던질 소리 추출 오류(다 쓰면 [pcmError]를 본다). */
+    val pcmErrorsOnce = ArrayDeque<Exception>()
     var transcriberError: Exception? = null
     var pcmDeleted = false
     var translatorCreated = 0
 
     override suspend fun ensureVideoCopied(job: Job, onProgress: (Float) -> Unit): String {
+        copyCalls++
         copyError?.let { throw it }
         onProgress(1f)
         return "/videos/${job.id}.mp4"
     }
 
     override suspend fun ensurePcm(job: Job, onProgress: (Float) -> Unit): PcmSource {
+        pcmErrorsOnce.removeFirstOrNull()?.let { throw it }
         pcmError?.let { throw it }
         return pcm
     }
@@ -189,6 +194,49 @@ class PipelineRunnerTest {
         env.pcmError = NoAudioTrackException()
         runner.run(id)
         assertEquals(ErrorKind.NO_AUDIO, store.get(id)!!.errorKind)
+    }
+
+    // 영상 정보(moov)가 없는 동영상(다운로드가 덜 된 파일 등)은 따로 알려 준다.
+    @Test fun brokenVideo_setsBrokenVideoKind_withStructureDetail() = runTest {
+        env.copyError = BrokenVideoException("파일 구조: ftyp · mdat. 영상 정보(moov)가 없어요.")
+        runner.run(id)
+        val j = store.get(id)!!
+        assertEquals(Stage.FAILED, j.stage)
+        assertEquals(ErrorKind.BROKEN_VIDEO, j.errorKind)
+        assertEquals("파일 구조: ftyp · mdat. 영상 정보(moov)가 없어요.", j.errorMessage)
+        assertEquals(null, j.videoPath)
+    }
+
+    // 예전 버전이 만든 사본이 망가져 있으면(예: 다운로드가 끝나기 전에 복사) "다시 시도"가 그 사본만 계속 쓰던 문제.
+    @Test fun staleCopy_isCopiedAgainOnce_andFinishes() = runTest {
+        store.update(id) { it.copy(videoPath = "/videos/old.mp4") }
+        env.pcmErrorsOnce += StaleVideoCopyException("영상 정보(moov)가 없어요.")
+        runner.run(id)
+        val j = store.get(id)!!
+        assertEquals(Stage.DONE, j.stage)
+        assertEquals(1, env.copyCalls)
+        assertEquals("/videos/$id.mp4", j.videoPath)
+    }
+
+    @Test fun staleCopyAgain_afterRecopy_failsAsBrokenVideo_withoutLooping() = runTest {
+        store.update(id) { it.copy(videoPath = "/videos/old.mp4") }
+        env.pcmError = StaleVideoCopyException("영상 정보(moov)가 없어요.")
+        runner.run(id)
+        val j = store.get(id)!!
+        assertEquals(Stage.FAILED, j.stage)
+        assertEquals(ErrorKind.BROKEN_VIDEO, j.errorKind)
+        assertEquals(1, env.copyCalls)
+    }
+
+    @Test fun staleCopy_recopyFails_saysBothWhy() = runTest {
+        store.update(id) { it.copy(videoPath = "/videos/old.mp4") }
+        env.pcmErrorsOnce += StaleVideoCopyException("영상 정보(moov)가 없어요.")
+        env.copyError = IOException("원본 동영상에 더 이상 접근할 수 없어요.")
+        runner.run(id)
+        val j = store.get(id)!!
+        assertEquals(ErrorKind.BROKEN_VIDEO, j.errorKind)
+        assertTrue(j.errorMessage!!, j.errorMessage!!.contains("영상 정보(moov)가 없어요.") && j.errorMessage!!.contains("원본 동영상에 더 이상 접근할 수 없어요."))
+        assertEquals(null, j.videoPath)
     }
 
     @Test fun insufficientStorage_setsStorageKind() = runTest {

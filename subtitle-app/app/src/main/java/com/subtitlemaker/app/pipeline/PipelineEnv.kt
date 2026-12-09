@@ -9,7 +9,7 @@ import com.subtitlemaker.app.translate.Translator
 
 /** 파이프라인이 쓰는 바깥 세계(파일·설정·엔진). 테스트에서는 가짜로 바꾼다. */
 interface PipelineEnv {
-    /** 원본을 앱 저장소로 복사하고 경로를 돌려준다. */
+    /** 원본을 앱 저장소로 복사하고 경로를 돌려준다. 이 작업의 예전 사본이 남아 있으면 먼저 지운다. */
     suspend fun ensureVideoCopied(job: Job, onProgress: (Float) -> Unit): String
 
     /** 16kHz mono PCM을 만들거나(이미 있으면 재사용) 돌려준다. */
@@ -27,6 +27,18 @@ interface PipelineEnv {
 class MissingKeyException(val type: ApiKeyType) : Exception(type.displayName())
 
 class InsufficientStorageException : Exception("저장 공간이 부족해요.")
+
+/**
+ * 동영상 파일에 영상 정보(moov)가 없어 소리를 꺼낼 수 없다: 다운로드가 덜 됐거나(빈 자리가 0으로 채워짐)
+ * 녹화·저장이 중간에 끊긴 파일. 메시지는 파일 구조 설명이다.
+ */
+open class BrokenVideoException(detail: String) : Exception(detail)
+
+/**
+ * 앱이 전에 만들어 둔 사본이 망가져 있다(예: 다운로드가 끝나기 전에 복사함). 원본에서 다시 복사하면 나을 수 있다.
+ * 망가진 사본은 다시 복사할 때 [PipelineEnv.ensureVideoCopied]가 지운다.
+ */
+class StaleVideoCopyException(detail: String) : BrokenVideoException(detail)
 
 fun ApiKeyType.displayName(): String = when (this) {
     ApiKeyType.GEMINI -> "Gemini"
