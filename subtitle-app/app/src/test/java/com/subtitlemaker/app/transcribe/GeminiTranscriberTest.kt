@@ -71,10 +71,13 @@ class GeminiTranscriberTest {
         assertEquals(listOf("ah", "ah", "ok"), t.pieces.map { it.text })
     }
 
-    @Test fun retiredModel_404_retriesWithDefaultModel_andReportsIt() = runTest {
+    @Test fun retiredModel_404_retriesWithSuggestedModel_andReportsIt() = runTest {
         server.enqueue(
             mockwebserver3.MockResponse.Builder().code(404)
-                .body("""{"error":{"code":404,"message":"This model models/gemini-2.5-flash is no longer available to new users."}}""")
+                .body(
+                    """{"error":{"code":404,"message":"This model models/gemini-2.5-flash is no longer available to new users. """ +
+                        """Please update your code to use models/gemini-3.5-flash-lite for the latest features and improvements.","status":"NOT_FOUND"}}""",
+                )
                 .build(),
         )
         server.enqueueGeminiText("""{"language":"en","segments":[{"start":0,"end":1,"text":"hi"}]}""")
@@ -82,8 +85,8 @@ class GeminiTranscriberTest {
         val t = GeminiTranscriber(client, "gemini-2.5-flash") { saved += it }.transcribeChunk(ShortArray(16_000 * 2), null)
         assertEquals(listOf("hi"), t.pieces.map { it.text })
         assertEquals("/v1beta/models/gemini-2.5-flash:streamGenerateContent", server.takeRequest().url.encodedPath)
-        assertEquals("/v1beta/models/gemini-flash-latest:streamGenerateContent", server.takeRequest().url.encodedPath)
-        assertEquals(listOf("gemini-flash-latest"), saved)
+        assertEquals("/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent", server.takeRequest().url.encodedPath)
+        assertEquals(listOf("gemini-3.5-flash-lite"), saved)
     }
 
     @Test fun usesChunkSizesFromPlan() {

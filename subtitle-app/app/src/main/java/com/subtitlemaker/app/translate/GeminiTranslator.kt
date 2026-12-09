@@ -10,7 +10,7 @@ class GeminiTranslator(
     model: String,
     onModelReplaced: suspend (String) -> Unit = {},
 ) : Translator {
-    private val chooser = GeminiModelChooser(model) { _, new -> onModelReplaced(new) }
+    private val chooser = GeminiModelChooser(model, listModels = { client.listModels().map { it.id } }) { _, new -> onModelReplaced(new) }
 
     override suspend fun translate(lines: List<TranslationLine>, context: List<ContextLine>): TranslationResult {
         val message = TranslationPrompt.userMessage(lines, context)

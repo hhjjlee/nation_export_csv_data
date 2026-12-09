@@ -48,6 +48,13 @@ class RetryTest {
         assertEquals(4, n)
     }
 
+    @Test fun serverError_keepsGoogleMessage() {
+        val busy = httpError(503, null, """{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}""")
+        assertTrue(busy is ApiError.Server)
+        assertEquals(503, (busy as ApiError.Server).code)
+        assertTrue(busy.message, busy.message!!.contains("high demand"))
+    }
+
     @Test fun httpError_mapping() {
         assertTrue(httpError(401, null, "") is ApiError.Auth)
         assertTrue(httpError(403, null, "") is ApiError.Auth)

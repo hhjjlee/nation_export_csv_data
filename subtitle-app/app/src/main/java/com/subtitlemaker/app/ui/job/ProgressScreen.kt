@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.subtitlemaker.app.BuildConfig
 import com.subtitlemaker.app.data.ErrorKind
 import com.subtitlemaker.app.data.Job
 import com.subtitlemaker.app.data.Stage
@@ -115,6 +116,12 @@ private fun FailureCard(job: Job, onRetry: () -> Unit, onOpenSettings: () -> Uni
             Text(
                 "끝난 부분은 남아 있어서 다시 시도하면 이어서 해요.",
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            // 화면 캡처만 보고도 어느 버전에서 난 오류인지 알 수 있게.
+            Text(
+                "앱 버전 ${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

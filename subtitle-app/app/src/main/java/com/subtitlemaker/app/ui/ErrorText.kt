@@ -17,5 +17,5 @@ fun ErrorKind.messageKo(engine: String? = null): String = when (this) {
 
 /** 오류 문구 아래에 자세한 설명(서버 설명, 찾은 트랙·실패 이유 등)도 보여 줄 종류. */
 fun ErrorKind.showsDetail(): Boolean =
-    this == ErrorKind.UNKNOWN || this == ErrorKind.MODEL_UNAVAILABLE || this == ErrorKind.NO_AUDIO
+    this == ErrorKind.UNKNOWN || this == ErrorKind.MODEL_UNAVAILABLE || this == ErrorKind.NO_AUDIO || this == ErrorKind.NETWORK
 

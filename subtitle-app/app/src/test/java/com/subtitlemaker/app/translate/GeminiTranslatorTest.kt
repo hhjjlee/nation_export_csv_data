@@ -17,11 +17,20 @@ class GeminiTranslatorTest {
     @Before fun setUp() = server.start()
     @After fun tearDown() = server.close()
 
-    @Test fun retiredModel_404_retriesWithDefaultModel_andReportsIt() = runTest {
+    @Test fun retiredModel_404_withoutSuggestion_usesNewestFlashFromModelList() = runTest {
         server.enqueue(
             mockwebserver3.MockResponse.Builder().code(404)
                 .body("""{"error":{"code":404,"message":"This model models/gemini-2.5-flash is no longer available to new users."}}""")
                 .build(),
+        )
+        server.enqueue(
+            mockwebserver3.MockResponse.Builder().code(200).body(
+                """{"models":[""" +
+                    """{"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]},""" +
+                    """{"name":"models/gemini-3.5-flash","supportedGenerationMethods":["generateContent"]},""" +
+                    """{"name":"models/gemini-3.8-flash","supportedGenerationMethods":["generateContent"]},""" +
+                    """{"name":"models/gemini-embedding-001","supportedGenerationMethods":["embedContent"]}]}""",
+            ).build(),
         )
         server.enqueueGeminiText("""{"items":[{"id":1,"ko":"안녕"}]}""")
         val saved = mutableListOf<String>()
@@ -29,8 +38,9 @@ class GeminiTranslatorTest {
         val r = t.translate(listOf(TranslationLine(1, "hi")), emptyList())
         assertEquals(mapOf(1 to "안녕"), r.byId)
         server.takeRequest()
-        assertEquals("/v1beta/models/gemini-flash-latest:streamGenerateContent", server.takeRequest().url.encodedPath)
-        assertEquals(listOf("gemini-flash-latest"), saved)
+        assertEquals("/v1beta/models", server.takeRequest().url.encodedPath)
+        assertEquals("/v1beta/models/gemini-3.8-flash:streamGenerateContent", server.takeRequest().url.encodedPath)
+        assertEquals(listOf("gemini-3.8-flash"), saved)
     }
 
     @Test fun translate_parsesItemsAndUsage() = runTest {

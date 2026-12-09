@@ -24,7 +24,7 @@ class GeminiTranscriber(
     model: String,
     onModelReplaced: suspend (String) -> Unit = {},
 ) : Transcriber {
-    private val chooser = GeminiModelChooser(model) { _, new -> onModelReplaced(new) }
+    private val chooser = GeminiModelChooser(model, listModels = { client.listModels().map { it.id } }) { _, new -> onModelReplaced(new) }
     override val chunkTargetSec = 180
     override val chunkWindowSec = 20
 
