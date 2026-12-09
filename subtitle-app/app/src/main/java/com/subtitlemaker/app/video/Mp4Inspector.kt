@@ -113,12 +113,19 @@ data class Mp4Report(
     val zeroTailFrom: Long?,
     /** 파일 전체에서 고르게 뽑은 표본 중 0으로 비어 있는 비율(%). 압축된 영상에는 0으로만 된 구간이 거의 없다. */
     val zeroPercent: Int,
+    /** MP4가 아닐 때 앞부분 바이트(16진수, 예: "47 40 00 10"). */
+    val head: String = "",
+    /** MP4가 아닐 때 앞부분 표지로 알아낸 실제 형식(모르면 null). */
+    val container: String? = null,
 ) {
     /** 화면에 보여 줄 한두 줄 요약. */
     fun describe(): String = buildString {
         if (verdict == Mp4Verdict.NotMp4) {
-            append("파일 구조: MP4 형식이 아님(${size(fileSize)})")
-            if (zeroPercent > 0) append(". 파일의 약 $zeroPercent%가 0으로 비어 있어요(다운로드가 덜 된 파일일 수 있어요).")
+            val parts = mutableListOf("파일 구조: MP4 형식이 아님(${size(fileSize)})")
+            container?.let { parts += "실제 형식: $it" }
+            if (head.isNotEmpty()) parts += "앞 ${head.split(' ').size}바이트: $head"
+            if (zeroPercent > 0) parts += "파일의 약 $zeroPercent%가 0으로 비어 있어요(다운로드가 덜 된 파일일 수 있어요)"
+            append(parts.joinToString(". ", postfix = "."))
             return@buildString
         }
         val shown = if (boxes.size <= 8) boxes else boxes.take(6) + boxes.takeLast(2)
@@ -181,11 +188,17 @@ object Mp4Inspector {
     private const val MAX_BOXES = 100_000
     private const val MAX_U32 = 0xFFFFFFFFL
     private val FIRST_TYPES = setOf("ftyp", "styp", "moov", "mdat", "free", "skip", "wide", "pnot", "uuid", "sidx", "moof", "meta", "junk")
+    /** 앞에 낯선 상자가 붙어 있을 때 MP4로 인정하는 기준 상자. Media3도 앞 4KB에서 ftyp·mdat를 찾으면 MP4로 본다. */
+    private val ANCHORS = setOf("ftyp", "styp", "moov", "mdat", "moof")
+    private const val LEAD_SEARCH = 4096L
     private val RESIZABLE = setOf("mdat", "free", "skip", "wide")
     private val PADDING = setOf("free", "skip", "wide")
 
     fun inspect(r: ByteReader, tailScan: Long = DEFAULT_TAIL_SCAN, headScan: Long = DEFAULT_HEAD_SCAN): Mp4Report {
-        val walk = walk(r) ?: return Mp4Report(r.size, emptyList(), Mp4Stop.EndOfFile, Mp4Verdict.NotMp4, null, zeroPercent(r))
+        val walk = walk(r) ?: return Mp4Report(
+            r.size, emptyList(), Mp4Stop.EndOfFile, Mp4Verdict.NotMp4, null, zeroPercent(r),
+            head = ContainerSniffer.hex(r), container = ContainerSniffer.name(r),
+        )
         val (boxes, stop) = walk
         val verdict = if (stop == Mp4Stop.ReachedMoov) {
             Mp4Verdict.Ok
@@ -200,36 +213,48 @@ object Mp4Inspector {
         return Mp4Report(r.size, boxes, stop, verdict, zeroTail, zeroPercent(r))
     }
 
-    /** 맨 위 상자를 따라간다. 첫 상자부터 MP4가 아니면 null. */
+    /**
+     * 맨 위 상자를 따라간다. MP4가 아니면 null. 첫 상자가 낯선 종류여도 기본 분석기·Media3처럼 크기를 따라
+     * 앞 4KB 안에서 ftyp·moov·mdat 같은 기준 상자에 닿으면 MP4로 보고, 앞에 붙은 상자는 그대로 목록에 넣는다.
+     */
     private fun walk(r: ByteReader): Pair<List<Mp4Box>, Mp4Stop>? {
         val boxes = mutableListOf<Mp4Box>()
         var pos = 0L
         val h = ByteArray(16)
+        var anchored = false
         while (boxes.size < MAX_BOXES) {
-            if (pos >= r.size) return if (boxes.isEmpty()) null else boxes to Mp4Stop.EndOfFile
+            if (pos >= r.size) return if (anchored) boxes to Mp4Stop.EndOfFile else null
             val got = readFully(r, pos, h, 16)
-            if (got < 8) return if (boxes.isEmpty()) null else boxes to Mp4Stop.Garbage(pos)
+            if (got < 8) return if (anchored) boxes to Mp4Stop.Garbage(pos) else null
             val s32 = u32(h, 0)
-            val type = String(h, 4, 4, Charsets.ISO_8859_1)
-            if (s32 == 0L && (4 until 8).all { h[it] == 0.toByte() }) return if (boxes.isEmpty()) null else boxes to Mp4Stop.Zeros(pos)
             val printable = (4 until 8).all { h[it] in 0x20..0x7E }
-            if (boxes.isEmpty() && (!printable || type !in FIRST_TYPES)) return null
-            if (!printable) return boxes to Mp4Stop.Garbage(pos)
+            val type = (4 until 8).joinToString("") { if (h[it] in 0x20..0x7E) h[it].toInt().toChar().toString() else "?" }
+            if (s32 == 0L && (4 until 8).all { h[it] == 0.toByte() }) return if (anchored) boxes to Mp4Stop.Zeros(pos) else null
+            if (!anchored && printable && (type in ANCHORS || (boxes.isEmpty() && type in FIRST_TYPES))) anchored = true
+            if (anchored && !printable) return boxes to Mp4Stop.Garbage(pos)
             val box = when {
                 s32 == 1L -> {
-                    if (got < 16) return boxes to Mp4Stop.Garbage(pos)
-                    val large = u64(h, 8)
+                    val large = if (got < 16) -1L else u64(h, 8)
                     when {
+                        large < 0 -> null
                         // 64비트 크기 칸을 0으로 남긴 채 멈춘 파일(크기를 나중에 채우는 저장 방식).
                         large == 0L -> Mp4Box(type, pos, r.size - pos, 16, toEnd = true)
-                        large < 16 -> return boxes to Mp4Stop.Garbage(pos)
+                        large < 16 -> null
                         else -> Mp4Box(type, pos, large, 16)
                     }
                 }
                 s32 == 0L -> Mp4Box(type, pos, r.size - pos, 8, toEnd = true)
-                s32 < 8 -> return boxes to Mp4Stop.Garbage(pos)
+                s32 < 8 -> null
                 else -> Mp4Box(type, pos, s32, 8)
             }
+            if (!anchored) {
+                // 앞에 붙은 낯선 상자: 크기가 온전하고 앞부분 안에서 끝나야 다음 상자를 볼 수 있다.
+                if (box == null || box.toEnd || box.end >= LEAD_SEARCH) return null
+                boxes += box
+                pos = box.end
+                continue
+            }
+            if (box == null) return boxes to Mp4Stop.Garbage(pos)
             boxes += box
             if (box.end > r.size) return boxes to Mp4Stop.PastEnd(box)
             if (type == "moov") return boxes to Mp4Stop.ReachedMoov

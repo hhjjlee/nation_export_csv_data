@@ -51,6 +51,76 @@ class Mp4InspectorTest {
         assertEquals(Mp4Verdict.NotMp4, inspect(ByteArray(0)).verdict)
     }
 
+    // ---- 앞에 낯선 상자가 붙은 MP4: 기본 분석기와 Media3는 크기만 맞으면 건너뛰고 ftyp를 찾는다 ----
+
+    private val unknownAtom = u32(16) + ascii("zzzz") + ByteArray(8)
+
+    @Test fun unknownLeadingAtom_thenNormalMp4_isOk() {
+        val r = inspect(unknownAtom + normal)
+        assertEquals(Mp4Verdict.Ok, r.verdict)
+        assertEquals(listOf("zzzz", "ftyp", "free", "mdat", "moov"), r.boxes.map { it.type })
+    }
+
+    @Test fun unknownLeadingAtom_mdatSizeZero_isRepairable() {
+        val bytes = unknownAtom + withMdatSize(0)
+        val v = inspect(bytes).verdict as Mp4Verdict.Repairable
+        assertEquals(16 + moovOffset, v.moovOffset)
+        assertArrayEquals(unknownAtom + normal, patched(bytes, v.patches))
+    }
+
+    @Test fun unknownLeadingAtom_withoutMoov_isNoMoov_notNotMp4() {
+        val r = inspect(unknownAtom + ftyp + free + mdat(5000))
+        assertEquals(Mp4Verdict.NoMoov, r.verdict)
+        assertTrue(r.describe(), r.describe().contains("영상 정보(moov)가 없어요"))
+    }
+
+    @Test fun zeroTypeLeadingAtom_isWalkedLikeMedia3_andShownAsUnknown() {
+        val r = inspect(u32(8) + ByteArray(4) + normal)
+        assertEquals(Mp4Verdict.Ok, r.verdict)
+        assertTrue(r.describe(), r.describe().contains("???? 8B"))
+    }
+
+    @Test fun leadingGarbage_isStillNotMp4() {
+        val garbage = ByteArray(300) { (it * 37 + 11).toByte() }
+        assertEquals(Mp4Verdict.NotMp4, inspect(garbage + normal).verdict)
+    }
+
+    // ---- MP4가 아닐 때: 실제 형식과 앞부분 바이트를 보여 준다 ----
+
+    @Test fun notMp4_namesTransportStream_andShowsFirstBytes() {
+        val ts = ByteArray(188 * 8) { i -> if (i % 188 == 0) 0x47 else ((i * 7) % 60).toByte() }
+        val d = inspect(ts).describe()
+        assertTrue(d, d.contains("MP4 형식이 아님"))
+        assertTrue(d, d.contains("실제 형식: MPEG-TS"))
+        assertTrue(d, d.contains("앞 16바이트: 47 07 0E 15"))
+    }
+
+    @Test fun notMp4_tsBehindOtherData_isNamedTs_notByItsFirstBytes() {
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) + ByteArray(92) { 3 }
+        val ts = ByteArray(188 * 8) { i -> if (i % 188 == 0) 0x47 else ((i * 7) % 60).toByte() }
+        val d = inspect(png + ts).describe()
+        assertTrue(d, d.contains("실제 형식: MPEG-TS(앞에 다른 데이터 100바이트)"))
+        assertTrue(d, d.contains("앞 16바이트: 89 50 4E 47"))
+    }
+
+    @Test fun notMp4_psBehindOtherData_isNamedPs() {
+        val pack = byteArrayOf(0, 0, 1, 0xBA.toByte(), 0x44, 0, 4, 0, 4, 1, 1, 0x89.toByte(), 0xC3.toByte(), 0xF8.toByte())
+        val pes = byteArrayOf(0, 0, 1, 0xE0.toByte(), 0, 3, 0x80.toByte(), 0, 0)
+        val ps = (0 until 20).fold(ByteArray(0)) { acc, _ -> acc + pack + pes }
+        val d = inspect(ByteArray(100) { (it * 13 + 5).toByte() } + ps).describe()
+        assertTrue(d, d.contains("실제 형식: MPEG-PS(앞에 다른 데이터 100바이트)"))
+    }
+
+    @Test fun notMp4_namesCommonContainers() {
+        fun name(head: ByteArray) = inspect(head + ByteArray(400) { (it % 90 + 1).toByte() }).describe()
+        assertTrue(name(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())).contains("실제 형식: Matroska/WebM"))
+        assertTrue(name(ascii("RIFF") + u32(1000) + ascii("AVI LIST")).contains("실제 형식: AVI"))
+        assertTrue(name(ascii("FLV") + byteArrayOf(1, 5)).contains("실제 형식: FLV"))
+        assertTrue(name(byteArrayOf(0x30, 0x26, 0xB2.toByte(), 0x75, 0x8E.toByte(), 0x66, 0xCF.toByte(), 0x11)).contains("실제 형식: ASF/WMV"))
+        assertTrue(name(byteArrayOf(0, 0, 1, 0xBA.toByte(), 0x44)).contains("실제 형식: MPEG-PS"))
+        assertTrue(name(ascii("<!DOCTYPE html>")).contains("실제 형식: 웹 문서(HTML)"))
+    }
+
     @Test fun truncatedInsideMdat_hasNoMoov_andSaysCut() {
         val r = inspect(normal.copyOf(3000))
         assertEquals(Mp4Verdict.NoMoov, r.verdict)

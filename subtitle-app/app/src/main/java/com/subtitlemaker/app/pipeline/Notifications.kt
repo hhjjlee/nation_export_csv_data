@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -16,6 +17,7 @@ import androidx.work.ForegroundInfo
 import com.subtitlemaker.app.MainActivity
 import com.subtitlemaker.app.data.Job
 import com.subtitlemaker.app.data.Stage
+import com.subtitlemaker.app.export.BurnInCancelReceiver
 
 fun Stage.labelKo(): String = when (this) {
     Stage.QUEUED -> "대기 중"
@@ -28,17 +30,23 @@ fun Stage.labelKo(): String = when (this) {
     Stage.CANCELLED -> "취소됨"
 }
 
+/**
+ * 알림. 자막 작업과 자막 입힌 동영상 만들기는 각각 하나씩 차례로 처리하므로, 진행 알림은 대기열마다 하나만 띄우고
+ * (지금 처리하는 작업과 남은 수), 끝난 결과는 작업마다 따로 알린다.
+ */
 object Notifications {
     const val CHANNEL = "subtitle_jobs"
     const val EXTRA_JOB_ID = "job_id"
+    private const val QUEUE_ID = 9_001
+    private const val BURN_IN_ID = 9_002
 
     fun ensureChannel(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "자막 만들기", NotificationManager.IMPORTANCE_LOW))
     }
 
-    private fun progressId(jobId: Long) = 10_000 + (jobId % 10_000).toInt()
     private fun resultId(jobId: Long) = 20_000 + (jobId % 10_000).toInt()
+    private fun burnInResultId(jobId: Long) = 30_000 + (jobId % 10_000).toInt()
 
     private fun openIntent(context: Context, jobId: Long): PendingIntent {
         val intent = Intent(context, MainActivity::class.java)
@@ -47,12 +55,14 @@ object Notifications {
         return PendingIntent.getActivity(context, jobId.toInt(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
-    private fun progressNotification(context: Context, job: Job): Notification {
+    private fun waitingSuffix(waiting: Int) = if (waiting > 0) " · 대기 ${waiting}개" else ""
+
+    private fun progressNotification(context: Context, job: Job, waiting: Int): Notification {
         val percent = (job.progress * 100).toInt().coerceIn(0, 100)
         return NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle(job.displayName)
-            .setContentText(job.stage.labelKo() + if (percent > 0) " · $percent%" else "")
+            .setContentText(job.stage.labelKo() + (if (percent > 0) " · $percent%" else "") + waitingSuffix(waiting))
             .setProgress(100, percent, percent == 0)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -60,24 +70,31 @@ object Notifications {
             .build()
     }
 
-    fun foregroundInfo(context: Context, job: Job): ForegroundInfo {
-        val n = progressNotification(context, job)
+    fun foregroundInfo(context: Context, job: Job, waiting: Int): ForegroundInfo {
+        val n = progressNotification(context, job, waiting)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ForegroundInfo(progressId(job.id), n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            ForegroundInfo(QUEUE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
-            ForegroundInfo(progressId(job.id), n)
+            ForegroundInfo(QUEUE_ID, n)
         }
     }
 
-    fun updateProgress(context: Context, job: Job) {
+    fun updateProgress(context: Context, job: Job, waiting: Int) {
         if (job.stage in setOf(Stage.DONE, Stage.FAILED, Stage.CANCELLED) || !canNotify(context)) return
-        context.getSystemService(NotificationManager::class.java).notify(progressId(job.id), progressNotification(context, job))
+        context.getSystemService(NotificationManager::class.java).notify(QUEUE_ID, progressNotification(context, job, waiting))
     }
 
-    /** 끝났을 때 결과 알림. 진행 알림은 지운다. */
-    fun showResult(context: Context, job: Job) {
+    /** 1.0.7 이하가 작업마다 띄우던 진행 알림(10000번대)이 업데이트 중에 멈춰 남아 있으면 지운다. */
+    fun clearLegacyProgress(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
-        nm.cancel(progressId(job.id))
+        runCatching { nm.activeNotifications.filter { it.id in 10_000 until 20_000 }.forEach { nm.cancel(it.id) } }
+    }
+
+    /** 대기열 처리기가 끝날 때 진행 알림을 지운다. */
+    fun clearProgress(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(QUEUE_ID)
+
+    /** 끝났을 때 결과 알림. */
+    fun showResult(context: Context, job: Job) {
         if (!canNotify(context)) return
         val text = when (job.stage) {
             Stage.DONE -> "자막이 완성됐어요. 눌러서 확인하세요."
@@ -91,7 +108,71 @@ object Notifications {
             .setAutoCancel(true)
             .setContentIntent(openIntent(context, job.id))
             .build()
-        nm.notify(resultId(job.id), n)
+        context.getSystemService(NotificationManager::class.java).notify(resultId(job.id), n)
+    }
+
+    // ---- 자막 입힌 동영상 만들기 ----
+
+    private fun burnInNotification(context: Context, job: Job, progress: Float, waiting: Int): Notification {
+        val percent = (progress * 100).toInt().coerceIn(0, 100)
+        val cancel = PendingIntent.getBroadcast(
+            context,
+            job.id.toInt(),
+            Intent(context, BurnInCancelReceiver::class.java).setAction(BurnInCancelReceiver.ACTION).putExtra(EXTRA_JOB_ID, job.id),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentTitle(job.displayName)
+            .setContentText("자막 입힌 동영상 만드는 중" + (if (percent > 0) " · $percent%" else "") + waitingSuffix(waiting))
+            .setProgress(100, percent, percent == 0)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openIntent(context, job.id))
+            .addAction(0, "취소", cancel)
+            .build()
+    }
+
+    fun burnInForegroundInfo(context: Context, job: Job, progress: Float, waiting: Int): ForegroundInfo {
+        val n = burnInNotification(context, job, progress, waiting)
+        return when {
+            // 동영상 변환은 Android 15부터 "미디어 처리" 종류로 따로 허용된다.
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM ->
+                ForegroundInfo(BURN_IN_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> ForegroundInfo(BURN_IN_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            else -> ForegroundInfo(BURN_IN_ID, n)
+        }
+    }
+
+    fun updateBurnIn(context: Context, job: Job, progress: Float, waiting: Int) {
+        if (!canNotify(context)) return
+        context.getSystemService(NotificationManager::class.java).notify(BURN_IN_ID, burnInNotification(context, job, progress, waiting))
+    }
+
+    fun clearBurnIn(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(BURN_IN_ID)
+
+    /** 자막 입힌 동영상 결과. 저장했으면 눌러서 바로 볼 수 있게 한다(Android 10 이상, 갤러리 주소일 때). */
+    fun showBurnInResult(context: Context, job: Job, saved: Uri?, error: String?) {
+        if (!canNotify(context)) return
+        val open = if (saved != null && saved.scheme == "content") {
+            val view = Intent(Intent.ACTION_VIEW).setDataAndType(saved, "video/mp4")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            PendingIntent.getActivity(context, 50_000 + job.id.toInt(), view, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        } else {
+            openIntent(context, job.id)
+        }
+        val n = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(if (saved != null) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error)
+            .setContentTitle(job.displayName)
+            .setContentText(
+                if (saved != null) "자막 입힌 동영상을 갤러리의 Movies/SubtitleApp 폴더에 저장했어요."
+                else "자막 입힌 동영상을 만들지 못했어요: ${error ?: "알 수 없는 오류"}",
+            )
+            .setStyle(NotificationCompat.BigTextStyle())
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .build()
+        context.getSystemService(NotificationManager::class.java).notify(burnInResultId(job.id), n)
     }
 
     private fun canNotify(context: Context): Boolean =

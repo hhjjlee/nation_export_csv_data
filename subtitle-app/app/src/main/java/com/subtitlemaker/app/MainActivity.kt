@@ -19,13 +19,19 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.subtitlemaker.app.export.BurnInScheduler
+import com.subtitlemaker.app.pipeline.JobQueue
+import com.subtitlemaker.app.pipeline.JobScheduler
 import com.subtitlemaker.app.pipeline.Notifications
 import com.subtitlemaker.app.share.JobStarter
 import com.subtitlemaker.app.share.ShareIntentParser
 import com.subtitlemaker.app.share.ShareResult
+import com.subtitlemaker.app.share.SharedItem
+import com.subtitlemaker.app.ui.home.BatchSelection
 import com.subtitlemaker.app.ui.AppNav
 import com.subtitlemaker.app.ui.theme.SubtitleTheme
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -34,7 +40,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) handleIntent(intent)
+        if (savedInstanceState == null) {
+            handleIntent(intent)
+            resumeQueues()
+        }
         setContent {
             SubtitleTheme {
                 NotificationPermission()
@@ -57,17 +66,56 @@ class MainActivity : ComponentActivity() {
             openJob.value = jobId
             return
         }
-        val stream: Uri? = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-            ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
-        // 보낸 앱이 "video/*"처럼 넓게 적었으면 실제 파일 형식을, 판별이 안 되면 보낸 앱의 값을 쓴다.
-        val mime = stream?.let { contentResolver.getType(it) }?.takeIf { it.startsWith("video/") } ?: intent.type
-        val name = stream?.let { JobStarter.queryDisplayName(this, it) }
-        when (val r = ShareIntentParser.parse(intent.action, mime, stream?.toString(), name)) {
+        val action = intent.action
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+        val items = sharedUris(intent).map { uri ->
+            // 보낸 앱이 "video/*"처럼 넓게 적었으면 실제 파일 형식을, 판별이 안 되면 보낸 앱의 값을 쓴다.
+            val mime = runCatching { contentResolver.getType(uri) }.getOrNull()?.takeIf { it.startsWith("video/") } ?: intent.type
+            SharedItem(uri.toString(), mime, JobStarter.queryDisplayName(this, uri))
+        }
+        when (val r = ShareIntentParser.parse(action, items)) {
             null -> {}
             is ShareResult.Rejected -> Toast.makeText(this, r.messageKo, Toast.LENGTH_LONG).show()
-            is ShareResult.Video -> lifecycleScope.launch {
-                openJob.value = JobStarter.start(this@MainActivity, Uri.parse(r.uri), r.displayName)
+            is ShareResult.Videos -> {
+                val videos = r.videos.map { Uri.parse(it.uri) to it.displayName }
+                videos.forEach { (uri, _) -> keepAccess(uri) }
+                lifecycleScope.launch {
+                    val ids = JobStarter.startAll(this@MainActivity, videos)
+                    val note = BatchSelection.skippedNote(ids.size + r.skipped, ids.size, "동영상이 아닌 파일")
+                    if (ids.size == 1) {
+                        openJob.value = ids.first()
+                        if (note.isNotEmpty()) Toast.makeText(this@MainActivity, "동영상 1개를 맡겼어요.$note", Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(this@MainActivity, "동영상 ${ids.size}개를 맡겼어요. 하나씩 차례로 자막을 만들어요.$note", Toast.LENGTH_LONG).show()
+                    }
+                }
             }
+        }
+    }
+
+    /** 공유받은 파일 주소들(하나: EXTRA_STREAM, 여러 개: EXTRA_STREAM 목록). 없으면 clipData에서 찾는다. */
+    private fun sharedUris(intent: Intent): List<Uri> {
+        val fromExtra = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        } else {
+            listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+        }
+        if (fromExtra.isNotEmpty()) return fromExtra
+        val clip = intent.clipData ?: return emptyList()
+        val all = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+        return if (intent.action == Intent.ACTION_SEND_MULTIPLE) all else all.take(1)
+    }
+
+    /** 보낸 앱이 허락했으면 오래 쓰는 읽기 권한으로 바꿔 둔다(안 되면 차례를 기다리는 동안 미리 복사한다). */
+    private fun keepAccess(uri: Uri) {
+        runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    }
+
+    /** 앱을 열 때, 남은 작업이 있으면 처리기를 다시 깨운다(예전 버전에서 넘어왔거나 처리기가 멈춘 경우). */
+    private fun resumeQueues() {
+        lifecycleScope.launch {
+            if (JobQueue.next(app.store.observeAll().first()) != null) JobScheduler.kick(this@MainActivity)
+            if (app.burnIns.peek() != null) BurnInScheduler.kick(this@MainActivity)
         }
     }
 }

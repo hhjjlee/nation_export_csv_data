@@ -9,8 +9,11 @@ import com.subtitlemaker.app.pipeline.AndroidPipelineEnv
 import com.subtitlemaker.app.pipeline.JobRestart
 import com.subtitlemaker.app.pipeline.JobScheduler
 import com.subtitlemaker.app.data.Job
-import com.subtitlemaker.app.export.BurnInExporter
+import com.subtitlemaker.app.export.BurnInQueue
+import com.subtitlemaker.app.export.BurnInScheduler
+import com.subtitlemaker.app.export.BurnInState
 import com.subtitlemaker.app.export.SrtExporter
+import com.subtitlemaker.app.export.videoUri
 import com.subtitlemaker.app.model.Segment
 import com.subtitlemaker.app.model.SegmentEdits
 import com.subtitlemaker.app.model.SubtitleMode
@@ -18,12 +21,13 @@ import com.subtitlemaker.app.model.TokenUsage
 import com.subtitlemaker.app.settings.AppSettings
 import com.subtitlemaker.app.translate.Pricing
 import com.subtitlemaker.app.translate.TranslatorId
-import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -37,14 +41,24 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
 
     /** null이면 설정의 기본 모드를 쓴다. */
     val mode = MutableStateFlow<SubtitleMode?>(null)
-    val burnInProgress = MutableStateFlow<Float?>(null)
     val message = MutableStateFlow<String?>(null)
 
+    /** 이 작업의 자막 입힌 동영상 만들기 상태(백그라운드 대기열). 맡기지 않았으면 null. */
+    val burnState: StateFlow<BurnInState?> = combine(app.burnIns.requests, app.burnIns.progress) { requests, progress ->
+        BurnInQueue.stateOf(jobId, requests, progress)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     private val editLock = Mutex()
-    private var burnJob: kotlinx.coroutines.Job? = null
+
+    init {
+        // 다 만들었거나 실패했을 때, 이 화면이 열려 있으면 바로 알려 준다(닫혀 있으면 알림으로 알린다).
+        viewModelScope.launch {
+            app.burnIns.events.filter { it.jobId == jobId }.collect { message.value = it.message }
+        }
+    }
 
     /** 동영상 사본이 있으면 사본, 없으면(사본 정리) 원본 Uri. */
-    fun videoUri(j: Job): Uri = j.videoPath?.let(::File)?.takeIf { it.isFile }?.let(Uri::fromFile) ?: Uri.parse(j.sourceUri)
+    fun videoUri(j: Job): Uri = j.videoUri()
 
     fun costText(j: Job, s: AppSettings): String {
         val usage = TokenUsage(j.inputTokens, j.outputTokens)
@@ -79,21 +93,19 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
         }
     }
 
+    /** 자막 입힌 동영상 만들기를 백그라운드 대기열에 맡긴다. 화면을 나가거나 앱을 닫아도 계속 만든다. */
     fun burnIn(mode: SubtitleMode) {
-        val j = job.value ?: return
-        if (burnJob?.isActive == true) return
-        burnJob = viewModelScope.launch {
-            burnInProgress.value = 0f
-            try {
-                BurnInExporter(app).export(videoUri(j), app.store.segments(jobId), mode, j.displayName) { p -> burnInProgress.value = p }
-                message.value = "갤러리의 Movies/SubtitleApp 폴더에 저장했어요."
-            } catch (e: CancellationException) {
-                message.value = "동영상 만들기를 취소했어요."
-                throw e
-            } catch (e: Exception) {
-                message.value = e.message ?: "동영상을 만들지 못했어요."
-            } finally {
-                burnInProgress.value = null
+        viewModelScope.launch {
+            if (!app.burnIns.add(jobId, mode)) {
+                message.value = "이 동영상은 이미 만들고 있어요."
+                return@launch
+            }
+            BurnInScheduler.kick(app)
+            val ahead = app.burnIns.ahead(jobId) ?: 0
+            message.value = if (ahead > 0) {
+                "자막 입힌 동영상 만들기를 맡겼어요. 앞의 ${ahead}개를 만든 뒤 시작해요. 앱을 나가도 계속 만들어요."
+            } else {
+                "자막 입힌 동영상을 만들기 시작했어요. 다른 화면으로 가거나 앱을 나가도 계속 만들어요."
             }
         }
     }
@@ -101,14 +113,16 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
     /** 자막을 처음부터 다시 만든다: 소리 추출부터 다시 하고 지금 자막은 지운다. 화면은 진행 화면으로 바뀐다. */
     fun restart() {
         viewModelScope.launch {
-            JobScheduler.cancel(app, jobId)
+            JobScheduler.cancelLegacy(app, jobId)
+            // 이 작업으로 맡겨 둔 자막 입힌 동영상은 지워질 자막으로 만들게 되므로 뺀다.
+            app.burnIns.remove(jobId)
             withContext(Dispatchers.IO) { PcmCache.clear(AndroidPipelineEnv.pcmFile(app, jobId)) }
             JobRestart.restart(app.store, jobId)
-            JobScheduler.enqueue(app, jobId)
+            JobScheduler.kick(app)
         }
     }
 
     fun cancelBurnIn() {
-        burnJob?.cancel()
+        viewModelScope.launch { app.burnIns.remove(jobId) }
     }
 }

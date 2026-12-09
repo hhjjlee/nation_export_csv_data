@@ -3,42 +3,64 @@
 package com.subtitlemaker.app.ui.home
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -46,8 +68,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.subtitlemaker.app.app
 import com.subtitlemaker.app.data.Job
 import com.subtitlemaker.app.data.Stage
+import com.subtitlemaker.app.export.BurnInQueue
+import com.subtitlemaker.app.export.BurnInState
+import com.subtitlemaker.app.model.SubtitleMode
+import com.subtitlemaker.app.pipeline.JobQueue
 import com.subtitlemaker.app.pipeline.displayName
 import com.subtitlemaker.app.pipeline.labelKo
+import com.subtitlemaker.app.ui.SUBTITLE_MODES
+
+private enum class BatchExport { SRT, VIDEO }
 
 @Composable
 fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
@@ -55,39 +84,96 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
     val vm: HomeViewModel = viewModel { HomeViewModel(context.app) }
     val jobs by vm.jobs.collectAsStateWithLifecycle()
     val missingKey by vm.missingKey.collectAsStateWithLifecycle()
-    var toDelete by remember { mutableStateOf<Job?>(null) }
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val burnIns by vm.burnIns.collectAsStateWithLifecycle()
+    val burnProgress by vm.burnProgress.collectAsStateWithLifecycle()
+    val selectedIds by vm.selected.collectAsStateWithLifecycle()
+    val message by vm.message.collectAsStateWithLifecycle()
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            try {
-                // 고른 파일은 나중에(앱 재시작 후에도) 다시 읽을 수 있게 권한을 유지한다.
-                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: SecurityException) {
+    // 지운 작업은 고른 목록에서도 빠진다.
+    val selected = remember(selectedIds, jobs) { jobs.filter { it.id in selectedIds } }
+    val selecting = selected.isNotEmpty()
+    val queuePos = remember(jobs) { JobQueue.order(jobs).withIndex().associate { (i, j) -> j.id to i } }
+    var exportKind by remember { mutableStateOf<BatchExport?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var srtMode by rememberSaveable { mutableStateOf<SubtitleMode?>(null) }
+
+    BackHandler(enabled = selecting) { vm.clearSelection() }
+
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(message) {
+        val m = message ?: return@LaunchedEffect
+        vm.message.value = null
+        snackbar.showSnackbar(m)
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            uris.forEach { uri ->
+                try {
+                    // 고른 파일은 나중에(앱 재시작 후에도) 다시 읽을 수 있게 권한을 유지한다.
+                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: SecurityException) {
+                }
             }
-            vm.start(uri, onOpenJob)
+            vm.startAll(uris, onOpenJob)
         }
+    }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        val mode = srtMode
+        srtMode = null
+        if (tree != null && mode != null) vm.saveSrtSelected(tree, mode)
     }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("자막 번역기") },
-                actions = {
-                    IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, contentDescription = "설정") }
-                },
-            )
+            if (selecting) {
+                TopAppBar(
+                    title = { Text("${selected.size}개 선택") },
+                    navigationIcon = {
+                        IconButton(onClick = vm::clearSelection) { Icon(Icons.Filled.Close, contentDescription = "고르기 끝내기") }
+                    },
+                    actions = { TextButton(onClick = vm::selectAll) { Text("모두 선택") } },
+                )
+            } else {
+                TopAppBar(
+                    title = { Text("자막 번역기") },
+                    actions = {
+                        IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, contentDescription = "설정") }
+                    },
+                )
+            }
+        },
+        bottomBar = {
+            if (selecting) {
+                val doneCount = BatchSelection.exportable(selected).size
+                val needDone = "자막이 완성된 작업을 골라 주세요."
+                BottomAppBar {
+                    BatchAction(Icons.Filled.Refresh, "다시 시도") { vm.retrySelected() }
+                    BatchAction(Icons.AutoMirrored.Filled.List, "SRT 저장") {
+                        if (doneCount > 0) exportKind = BatchExport.SRT else vm.message.value = needDone
+                    }
+                    BatchAction(Icons.Filled.PlayArrow, "동영상 만들기") {
+                        if (doneCount > 0) exportKind = BatchExport.VIDEO else vm.message.value = needDone
+                    }
+                    BatchAction(Icons.Filled.Delete, "삭제") { confirmDelete = true }
+                }
+            }
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { picker.launch(arrayOf("video/*")) },
-                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                text = { Text("동영상 선택") },
-            )
+            if (!selecting) {
+                ExtendedFloatingActionButton(
+                    onClick = { picker.launch(arrayOf("video/*")) },
+                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                    text = { Text("동영상 선택") },
+                )
+            }
         },
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+            contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             missingKey?.let { key ->
@@ -110,41 +196,149 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
                         Text("아직 만든 자막이 없어요.", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "아래 ‘동영상 선택’을 누르거나, 갤러리·파일 앱에서 동영상을 이 앱으로 공유하세요.",
+                            "아래 ‘동영상 선택’을 누르거나, 갤러리·파일 앱에서 동영상을 이 앱으로 공유하세요. 여러 개를 한꺼번에 골라도 돼요.",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
                 }
+            } else if (!selecting && jobs.size >= 2) {
+                item {
+                    Text(
+                        "작업을 길게 누르면 여러 개를 골라 한꺼번에 다시 시도·저장·삭제할 수 있어요.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             items(jobs, key = { it.id }) { job ->
-                JobRow(job, onClick = { onOpenJob(job.id) }, onLongClick = { toDelete = job })
+                JobRow(
+                    job = job,
+                    ahead = queuePos[job.id],
+                    burn = BurnInQueue.stateOf(job.id, burnIns, burnProgress),
+                    selecting = selecting,
+                    checked = job.id in selectedIds,
+                    onClick = { if (selecting) vm.toggle(job.id) else onOpenJob(job.id) },
+                    onLongClick = { vm.toggle(job.id) },
+                )
             }
         }
     }
 
-    toDelete?.let { job ->
+    exportKind?.let { kind ->
+        val doneCount = BatchSelection.exportable(selected).size
+        var mode by remember(kind) { mutableStateOf(settings.defaultMode) }
         AlertDialog(
-            onDismissRequest = { toDelete = null },
-            title = { Text("작업 삭제") },
-            text = { Text("‘${job.displayName}’의 자막과 동영상 사본을 지울까요?") },
-            confirmButton = {
-                TextButton(onClick = { vm.delete(job); toDelete = null }) { Text("삭제") }
+            onDismissRequest = { exportKind = null },
+            title = { Text(if (kind == BatchExport.SRT) "SRT 파일로 저장" else "자막 입힌 동영상 만들기") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        if (kind == BatchExport.SRT) {
+                            "자막이 완성된 ${doneCount}개를 고른 폴더에 한꺼번에 저장해요."
+                        } else {
+                            "자막이 완성된 ${doneCount}개를 하나씩 차례로 만들어 갤러리의 Movies/SubtitleApp 폴더에 저장해요. 앱을 나가도 계속 만들어요."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text("자막 종류", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+                    SUBTITLE_MODES.forEach { (m, label) ->
+                        Row(
+                            Modifier.fillMaxWidth().selectable(selected = mode == m, onClick = { mode = m }, role = Role.RadioButton)
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = mode == m, onClick = null)
+                            Text(label, modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
+                }
             },
-            dismissButton = { TextButton(onClick = { toDelete = null }) { Text("취소") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    exportKind = null
+                    if (kind == BatchExport.SRT) {
+                        srtMode = mode
+                        folderPicker.launch(null)
+                    } else {
+                        vm.burnInSelected(mode)
+                    }
+                }) { Text(if (kind == BatchExport.SRT) "폴더 고르기" else "만들기") }
+            },
+            dismissButton = { TextButton(onClick = { exportKind = null }) { Text("취소") } },
+        )
+    }
+
+    if (confirmDelete && selecting) {
+        val running = selected.count { it.stage in JobQueue.ACTIVE }
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("작업 ${selected.size}개 삭제") },
+            text = {
+                Text(
+                    "선택한 ${selected.size}개 작업의 자막과 동영상 사본을 지울까요?" +
+                        if (running > 0) " 처리 중이거나 기다리는 ${running}개는 멈춰요." else "",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; vm.deleteSelected() }) { Text("삭제") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("취소") } },
         )
     }
 }
 
 @Composable
-private fun JobRow(job: Job, onClick: () -> Unit, onLongClick: () -> Unit) {
-    Card(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
-        Column(Modifier.padding(16.dp)) {
-            Text(job.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(4.dp))
-            Text(job.stage.labelKo(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (job.stage in setOf(Stage.COPYING, Stage.EXTRACTING, Stage.TRANSCRIBING, Stage.TRANSLATING)) {
-                Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(progress = { job.progress }, modifier = Modifier.fillMaxWidth())
+private fun RowScope.BatchAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Column(
+        Modifier.weight(1f).clickable(onClick = onClick).padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, contentDescription = null)
+        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun JobRow(
+    job: Job,
+    ahead: Int?,
+    burn: BurnInState?,
+    selecting: Boolean,
+    checked: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val colors = if (checked) {
+        CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+    } else {
+        CardDefaults.cardColors()
+    }
+    Card(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick), colors = colors) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (selecting) {
+                Checkbox(checked = checked, onCheckedChange = { onClick() })
+                Spacer(Modifier.width(8.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(job.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (job.stage == Stage.QUEUED) "대기 중 · " + JobQueue.waitingText(ahead) else job.stage.labelKo(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (job.stage in setOf(Stage.COPYING, Stage.EXTRACTING, Stage.TRANSCRIBING, Stage.TRANSLATING)) {
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(progress = { job.progress }, modifier = Modifier.fillMaxWidth())
+                }
+                burn?.let { b ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(b.text(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    if (b.running) {
+                        Spacer(Modifier.height(4.dp))
+                        LinearProgressIndicator(progress = { b.progress }, modifier = Modifier.fillMaxWidth())
+                    }
+                }
             }
         }
     }

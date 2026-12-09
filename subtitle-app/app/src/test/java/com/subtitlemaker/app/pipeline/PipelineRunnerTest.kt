@@ -287,4 +287,34 @@ class PipelineRunnerTest {
         }
         assertEquals(Stage.CANCELLED, store.get(id)!!.stage)
     }
+
+    // ---- 차례를 기다리는 작업의 동영상을 미리 복사해 두기(공유받은 파일은 임시 권한이라 나중엔 못 읽을 수 있다) ----
+
+    @Test fun copyAhead_copiesVideo_andStaysQueued_thenRunDoesNotCopyAgain() = runTest {
+        runner.copyAhead(id)
+        val j = store.get(id)!!
+        assertEquals(Stage.QUEUED, j.stage)
+        assertEquals(0f, j.progress)
+        assertEquals("/videos/$id.mp4", j.videoPath)
+        assertEquals(0, fakeTranscriber.calls)
+        runner.run(id)
+        assertEquals(1, env.copyCalls)
+        assertEquals(Stage.DONE, store.get(id)!!.stage)
+    }
+
+    @Test fun copyAhead_failure_marksFailedWithReason() = runTest {
+        env.copyError = InsufficientStorageException()
+        runner.copyAhead(id)
+        assertEquals(Stage.FAILED, store.get(id)!!.stage)
+        assertEquals(ErrorKind.STORAGE, store.get(id)!!.errorKind)
+    }
+
+    @Test fun copyAhead_leavesCopiedOrNotWaitingJobsAlone() = runTest {
+        store.update(id) { it.copy(videoPath = "/videos/x.mp4") }
+        runner.copyAhead(id)
+        store.update(id) { it.copy(videoPath = null, stage = Stage.CANCELLED) }
+        runner.copyAhead(id)
+        assertEquals(0, env.copyCalls)
+        assertEquals(Stage.CANCELLED, store.get(id)!!.stage)
+    }
 }

@@ -35,8 +35,26 @@ class PipelineRunner(private val store: JobStore, private val env: PipelineEnv) 
         val job = store.get(jobId) ?: return
         if (job.stage == Stage.DONE) return
         store.update(jobId) { it.copy(errorKind = null, errorMessage = null) }
+        guarded(jobId) { withProgressWriter(jobId) { report -> pipeline(jobId, report) } }
+    }
+
+    /**
+     * 차례를 기다리는 작업의 동영상만 먼저 복사해 두고 다시 대기 중으로 둔다. 다른 앱에서 공유받은 파일은 임시 권한이라
+     * 앞 작업들을 처리하는 동안 못 읽게 될 수 있기 때문이다. 대기 중이 아니거나 이미 복사했으면 아무것도 하지 않는다.
+     */
+    suspend fun copyAhead(jobId: Long) {
+        val job = store.get(jobId) ?: return
+        if (job.stage != Stage.QUEUED || job.videoPath != null) return
+        guarded(jobId) {
+            withProgressWriter(jobId) { report -> copyVideo(jobId, job, report) }
+            store.update(jobId) { if (it.stage == Stage.COPYING) it.copy(stage = Stage.QUEUED, progress = 0f) else it }
+        }
+    }
+
+    /** 실패는 작업에 기록하고, 취소는 기록한 뒤 다시 던진다. */
+    private suspend fun guarded(jobId: Long, block: suspend () -> Unit) {
         try {
-            withProgressWriter(jobId) { report -> pipeline(jobId, report) }
+            block()
         } catch (e: CancellationException) {
             markStopped(jobId)
             throw e

@@ -77,9 +77,9 @@ import com.subtitlemaker.app.model.SubtitleLookup
 import com.subtitlemaker.app.model.SubtitleMode
 import com.subtitlemaker.app.model.TimeText
 import com.subtitlemaker.app.model.displayText
+import com.subtitlemaker.app.ui.SUBTITLE_MODES
 import kotlinx.coroutines.delay
 
-private val MODES = listOf(SubtitleMode.KOREAN to "한국어", SubtitleMode.DUAL to "원문+한국어", SubtitleMode.SOURCE to "원문")
 private val SHIFTS = listOf(-500L to "−0.5초", -100L to "−0.1초", 100L to "+0.1초", 500L to "+0.5초")
 
 /** 완성된 자막을 영상과 함께 보며 고치고, SRT나 자막 입힌 동영상으로 내보낸다. */
@@ -91,7 +91,7 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
     val segments by vm.segments.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val modeOverride by vm.mode.collectAsStateWithLifecycle()
-    val burnProgress by vm.burnInProgress.collectAsStateWithLifecycle()
+    val burnState by vm.burnState.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val j = job
     if (j == null) {
@@ -189,6 +189,25 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
+            burnState?.let { state ->
+                // 백그라운드에서 만드는 중: 화면을 막지 않고 위에 상태만 보여 준다.
+                Card(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(state.text(), style = MaterialTheme.typography.bodyMedium)
+                        if (state.running) {
+                            LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        Text(
+                            "다른 화면으로 가거나 앱을 나가도 계속 만들어요. 다 되면 알림으로 알려 드려요.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(onClick = vm::cancelBurnIn) { Text("만들기 취소") }
+                    }
+                }
+            }
             audioWarning?.let { msg ->
                 Card(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth(),
@@ -201,7 +220,7 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
                 }
             }
             Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MODES.forEach { (m, label) ->
+                SUBTITLE_MODES.forEach { (m, label) ->
                     FilterChip(selected = mode == m, onClick = { vm.mode.value = m }, label = { Text(label) })
                 }
             }
@@ -255,19 +274,6 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
                 }) { Text("다시 만들기") }
             },
             dismissButton = { TextButton(onClick = { confirmRestart = false }) { Text("취소") } },
-        )
-    }
-    burnProgress?.let { p ->
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text("자막 입힌 동영상 만드는 중") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-                    Text("${(p * 100).toInt()}% · 이 화면을 나가면 취소돼요.")
-                }
-            },
-            confirmButton = { TextButton(onClick = vm::cancelBurnIn) { Text("취소") } },
         )
     }
 }

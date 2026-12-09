@@ -6,6 +6,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.subtitlemaker.app.data.AppDatabase
 import com.subtitlemaker.app.data.JobStore
 import com.subtitlemaker.app.data.RoomJobStore
+import com.subtitlemaker.app.export.BurnInQueue
 import com.subtitlemaker.app.pipeline.Notifications
 import com.subtitlemaker.app.settings.KeystoreCipher
 import com.subtitlemaker.app.settings.SettingsRepository
@@ -19,6 +20,7 @@ class App : Application() {
     val store: JobStore by lazy { RoomJobStore(AppDatabase.get(this)) }
     val settings: SettingsRepository by lazy { SettingsRepository(settingsStore, KeystoreCipher()) }
     val models: WhisperModelManager by lazy { WhisperModelManager(File(filesDir, "models")) }
+    val burnIns: BurnInQueue by lazy { BurnInQueue(File(filesDir, "burnin-queue.txt")) }
 
     override fun onCreate() {
         super.onCreate()

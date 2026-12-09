@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.subtitlemaker.app.pipeline.JobQueue
 import com.subtitlemaker.app.BuildConfig
 import com.subtitlemaker.app.data.ErrorKind
 import com.subtitlemaker.app.data.Job
@@ -51,6 +52,7 @@ private enum class StepState { DONE, ACTIVE, PENDING, SKIPPED }
 @Composable
 fun ProgressScreen(vm: JobViewModel, job: Job, onBack: () -> Unit, onOpenSettings: () -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val ahead by vm.ahead.collectAsStateWithLifecycle()
     Scaffold(
         topBar = {
             TopAppBar(
@@ -81,11 +83,19 @@ fun ProgressScreen(vm: JobViewModel, job: Job, onBack: () -> Unit, onOpenSetting
 
             when (job.stage) {
                 Stage.QUEUED -> {
-                    Text("곧 시작해요. 인터넷에 연결되어 있어야 해요.", style = MaterialTheme.typography.bodyMedium)
+                    Text("${JobQueue.waitingText(ahead)}. 인터넷에 연결되어 있어야 해요.", style = MaterialTheme.typography.bodyMedium)
                     OutlinedButton(onClick = vm::cancel) { Text("취소") }
                 }
                 Stage.COPYING, Stage.EXTRACTING, Stage.TRANSCRIBING, Stage.TRANSLATING -> {
-                    Text("앱을 닫아도 알림창에서 진행 상황을 볼 수 있어요.", style = MaterialTheme.typography.bodySmall)
+                    val waitingCopy = job.stage == Stage.COPYING && (ahead ?: 0) > 0
+                    Text(
+                        if (waitingCopy) {
+                            "차례를 기다리는 동안 동영상을 미리 복사해 두고 있어요. ${JobQueue.waitingText(ahead)}."
+                        } else {
+                            "앱을 닫아도 알림창에서 진행 상황을 볼 수 있어요."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                     OutlinedButton(onClick = vm::cancel) { Text("취소") }
                 }
                 Stage.FAILED -> FailureCard(job, onRetry = vm::retry, onOpenSettings = onOpenSettings)

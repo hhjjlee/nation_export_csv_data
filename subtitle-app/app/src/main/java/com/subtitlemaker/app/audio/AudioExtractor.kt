@@ -13,6 +13,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import com.subtitlemaker.app.video.AudioEs
+import com.subtitlemaker.app.video.ChannelByteReader
+import com.subtitlemaker.app.video.MpegPs
+import com.subtitlemaker.app.video.MpegTs
 import java.io.File
 import java.io.IOException
 import java.nio.ByteOrder
@@ -27,7 +31,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * 동영상의 소리를 16kHz mono 16비트 PCM 파일로 저장한다.
  * 1) 안드로이드 기본 분석기·디코더로 오디오 트랙을 하나씩 시도하고,
- * 2) 그래도 소리를 못 얻으면 Media3(ExoPlayer와 같은 분석기)로 다시 디코드한다.
+ * 2) MPEG-TS·MPEG-PS면(목차가 없거나, 앞에 다른 데이터가 붙었거나, H.264+AAC PS처럼 분석기가 모르는 조합이라 못 읽어도)
+ *    소리 패킷을 직접 골라 꺼내 디코드하고,
+ * 3) 그래도 소리를 못 얻으면 Media3(ExoPlayer와 같은 분석기)로 다시 디코드한다.
  * 모두 실패하면 찾은 트랙과 방법별 실패 이유를 담아 [NoAudioTrackException]을 던진다.
  */
 class AudioExtractor(private val context: Context) {
@@ -41,9 +47,20 @@ class AudioExtractor(private val context: Context) {
             Tracks(emptyList(), emptyList())
         }
         val mimes = tracks.mimes
+        val stream = runCatching {
+            ChannelByteReader.open(video).use { r ->
+                when {
+                    MpegTs.layout(r) != null -> "TS"
+                    MpegPs.find(r) != null -> "PS"
+                    else -> null
+                }
+            }
+        }.getOrNull()
         val attempts = AudioTrackSelector.candidates(mimes).map { track ->
             AudioAttempt("기본 디코더(${mimes[track]})") { write, progress -> decodeWithFramework(video, track, write, progress) }
-        } + AudioAttempt("Media3") { write, progress -> Media3AudioDecoder(context).decode(video, write, progress) }
+        } + listOfNotNull(
+            stream?.let { kind -> AudioAttempt("$kind 직접 분리") { write, progress -> decodeSalvagedAudio(video, kind, write, progress) } },
+        ) + AudioAttempt("Media3") { write, progress -> Media3AudioDecoder(context).decode(video, write, progress) }
         // 손상된(또는 재편집된) 일부 MP4는 기본 분석기가 오디오 트랙 길이를 못 읽거나 짧게 읽는다.
         // 플레이어(ExoPlayer)가 실제로 읽는 재생 길이를 함께 후보로 줘서, 그런 파일에서도 "끝까지 꺼냈는지"를 제대로 판단한다.
         val playerDurationUs = probeContainerDurationUs(video)
@@ -81,6 +98,29 @@ class AudioExtractor(private val context: Context) {
                 player.prepare()
                 cont.invokeOnCancellation { player.release() }
             }
+        }
+    }
+
+    /**
+     * TS·PS([kind])에서 소리 스트림만 임시 파일로 꺼내(진행률 앞 절반) 디코드한다(뒤 절반). AAC·MP3는 기본 디코더,
+     * AC3·E-AC3는 Media3로 읽는다. 꺼낼 소리가 없으면 스트림 구성(목차·형식·암호화 여부) 설명이 실패 이유가 된다.
+     */
+    private suspend fun decodeSalvagedAudio(video: File, kind: String, write: (ShortArray) -> Unit, onProgress: (Float) -> Unit) {
+        val job = currentCoroutineContext()
+        val half: (Float) -> Unit = { onProgress(it * 0.5f) }
+        val checkActive = { job.ensureActive() }
+        val es = ChannelByteReader.open(video).use { r ->
+            if (kind == "TS") MpegTs.extractAudioFile(r, context.cacheDir, half, checkActive)
+            else MpegPs.extractAudioFile(r, context.cacheDir, half, checkActive)
+        }
+        try {
+            val rest: (Float) -> Unit = { onProgress(0.5f + it * 0.5f) }
+            when (es.audio) {
+                AudioEs.AAC, AudioEs.MPEG -> decodeWithFramework(es.file, 0, write, rest)
+                else -> Media3AudioDecoder(context).decode(es.file, write, rest)
+            }
+        } finally {
+            es.file.delete()
         }
     }
 
