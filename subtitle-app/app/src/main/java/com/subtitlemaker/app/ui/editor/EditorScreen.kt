@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -34,6 +35,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -43,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -77,6 +81,7 @@ import com.subtitlemaker.app.model.SubtitleLookup
 import com.subtitlemaker.app.model.SubtitleMode
 import com.subtitlemaker.app.model.TimeText
 import com.subtitlemaker.app.model.displayText
+import com.subtitlemaker.app.ui.AppIcons
 import com.subtitlemaker.app.ui.SUBTITLE_MODES
 import kotlinx.coroutines.delay
 
@@ -93,6 +98,8 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
     val audioReport by vm.audioReport.collectAsStateWithLifecycle()
     val modeOverride by vm.mode.collectAsStateWithLifecycle()
     val burnState by vm.burnState.collectAsStateWithLifecycle()
+    val syncProgress by vm.syncProgress.collectAsStateWithLifecycle()
+    val canUndoSync by vm.canUndoSync.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val j = job
     if (j == null) {
@@ -138,6 +145,10 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
     var editing by remember { mutableStateOf<Segment?>(null) }
     var deleting by remember { mutableStateOf<Segment?>(null) }
     var confirmRestart by remember { mutableStateOf(false) }
+    var confirmAutoSync by remember { mutableStateOf(false) }
+
+    /** 재생 위치에 맞추려는 줄과, 단추를 누른 순간의 재생 위치. */
+    var anchoring by remember { mutableStateOf<Pair<Segment, Long>?>(null) }
 
     Scaffold(
         topBar = {
@@ -211,6 +222,25 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
                     }
                 }
             }
+            syncProgress?.let { progress ->
+                Card(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(progress.text, style = MaterialTheme.typography.bodyMedium)
+                        val fraction = progress.fraction
+                        if (fraction != null) {
+                            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        Text(
+                            "이 화면을 열어 둔 채 기다려 주세요. 끝날 때까지 자막은 바뀌지 않아요.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(onClick = vm::cancelAutoSync) { Text("그만두기") }
+                    }
+                }
+            }
             audioNotice?.let { notice ->
                 val warn = notice.warning != null
                 Card(
@@ -237,10 +267,14 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
                     FilterChip(selected = mode == m, onClick = { vm.mode.value = m }, label = { Text(label) })
                 }
             }
-            Text("싱크 전체 이동", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
+            Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("싱크 전체 이동", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                if (canUndoSync) TextButton(onClick = vm::undoSync, enabled = syncProgress == null) { Text("되돌리기") }
+                TextButton(onClick = { confirmAutoSync = true }, enabled = syncProgress == null && sorted.isNotEmpty()) { Text("자동으로 맞추기") }
+            }
             Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SHIFTS.forEach { (delta, label) ->
-                    OutlinedButton(onClick = { vm.shift(delta) }, modifier = Modifier.weight(1f)) { Text(label, maxLines = 1) }
+                    OutlinedButton(onClick = { vm.shift(delta) }, enabled = syncProgress == null, modifier = Modifier.weight(1f)) { Text(label, maxLines = 1) }
                 }
             }
             HorizontalDivider(Modifier.padding(top = 8.dp))
@@ -250,6 +284,12 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
                         seg = seg,
                         active = seg.index == current?.index,
                         onSeek = { player.seekTo(seg.startMs) },
+                        onAnchor = {
+                            // 누른 순간의 위치를 잡아 둔다(묻는 동안 영상이 흘러가지 않게 멈춘다).
+                            val position = player.currentPosition
+                            player.pause()
+                            anchoring = seg to position
+                        },
                         onEdit = { editing = seg },
                         onDelete = { deleting = seg },
                     )
@@ -274,6 +314,32 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("취소") } },
         )
     }
+    anchoring?.let { (seg, position) ->
+        AnchorDialog(seg, position, onDismiss = { anchoring = null }) { scope ->
+            vm.anchor(seg.index, position, scope)
+            anchoring = null
+        }
+    }
+    if (confirmAutoSync) {
+        AlertDialog(
+            onDismissRequest = { confirmAutoSync = false },
+            title = { Text("싱크를 자동으로 맞출까요?") },
+            text = {
+                Text(
+                    "영상에서 말소리가 시작되는 곳을 찾아 자막 시간을 고쳐요. 폰 안에서만 하니 API 비용이 들지 않고, " +
+                        "‘되돌리기’로 언제든 되돌릴 수 있어요.\n\n배경음악이나 효과음이 큰 영상은 잘 맞지 않을 수 있어요. " +
+                        "그럴 때는 대사가 시작될 때 그 줄의 ◎ 단추를 눌러 직접 맞춰 보세요.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmAutoSync = false
+                    vm.autoSync()
+                }) { Text("맞추기") }
+            },
+            dismissButton = { TextButton(onClick = { confirmAutoSync = false }) { Text("취소") } },
+        )
+    }
     if (confirmRestart) {
         AlertDialog(
             onDismissRequest = { confirmRestart = false },
@@ -292,10 +358,10 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
 }
 
 @Composable
-private fun SegmentRow(seg: Segment, active: Boolean, onSeek: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun SegmentRow(seg: Segment, active: Boolean, onSeek: () -> Unit, onAnchor: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     val bg = if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
     Row(
-        Modifier.fillMaxWidth().background(bg).clickable(onClick = onSeek).padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().background(bg).clickable(onClick = onSeek).padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -307,7 +373,16 @@ private fun SegmentRow(seg: Segment, active: Boolean, onSeek: () -> Unit, onEdit
                 Text("번역 없음", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
         }
-        IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, contentDescription = "고치기") }
-        IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, contentDescription = "지우기") }
+        // 단추가 셋이라 조금 작게 그린다(글이 들어갈 자리를 남긴다).
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 40.dp) {
+            RowAction(AppIcons.Target, "지금 재생 위치에 맞추기", onAnchor)
+            RowAction(Icons.Filled.Edit, "고치기", onEdit)
+            RowAction(Icons.Filled.Delete, "지우기", onDelete)
+        }
     }
+}
+
+@Composable
+private fun RowAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) { Icon(icon, contentDescription = label, modifier = Modifier.size(22.dp)) }
 }

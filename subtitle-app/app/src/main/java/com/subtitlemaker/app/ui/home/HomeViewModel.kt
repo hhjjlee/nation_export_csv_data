@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 완성된 작업의 파일 상태: 자막 입힌 동영상이 갤러리에 아직 있는지(모르면 null), 소리가 일부만 나왔는지. */
 data class JobFiles(val burnedExists: Boolean?, val audioShort: Boolean)
@@ -183,6 +184,7 @@ class HomeViewModel(private val app: App) : ViewModel() {
         app.store.delete(job.id)
         AndroidPipelineEnv.deleteJobFiles(app, job.id)
         app.outputs.forget(job.id)
+        withContext(Dispatchers.IO) { app.sync.delete(job.id) }
     }
 
     companion object {

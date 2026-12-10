@@ -11,6 +11,7 @@ import com.subtitlemaker.app.export.JobOutputs
 import com.subtitlemaker.app.pipeline.Notifications
 import com.subtitlemaker.app.settings.KeystoreCipher
 import com.subtitlemaker.app.settings.SettingsRepository
+import com.subtitlemaker.app.sync.SyncFiles
 import com.subtitlemaker.app.transcribe.WhisperModelManager
 import java.io.File
 
@@ -23,6 +24,7 @@ class App : Application() {
     val models: WhisperModelManager by lazy { WhisperModelManager(File(filesDir, "models")) }
     val burnIns: BurnInQueue by lazy { BurnInQueue(File(filesDir, "burnin-queue.txt")) }
     val outputs: JobOutputs by lazy { JobOutputs(File(filesDir, "job-outputs.txt")) }
+    val sync: SyncFiles by lazy { SyncFiles(File(filesDir, "sync")) }
 
     override fun onCreate() {
         super.onCreate()

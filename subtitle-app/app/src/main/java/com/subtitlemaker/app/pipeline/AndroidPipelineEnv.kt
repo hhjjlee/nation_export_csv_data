@@ -6,6 +6,7 @@ import android.os.ParcelFileDescriptor
 import android.os.StatFs
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import com.subtitlemaker.app.app
 import com.subtitlemaker.app.audio.PcmCache
 import com.subtitlemaker.app.audio.AudioExtractor
 import com.subtitlemaker.app.audio.AudioReports
@@ -17,6 +18,7 @@ import com.subtitlemaker.app.gemini.GeminiClient
 import com.subtitlemaker.app.settings.ApiKeyType
 import com.subtitlemaker.app.settings.AppSettings
 import com.subtitlemaker.app.settings.SettingsRepository
+import com.subtitlemaker.app.sync.SpeechEnvelope
 import com.subtitlemaker.app.transcribe.GeminiTranscriber
 import com.subtitlemaker.app.transcribe.GroqTranscriber
 import com.subtitlemaker.app.transcribe.LocalWhisperTranscriber
@@ -145,7 +147,16 @@ class AndroidPipelineEnv(
     }.getOrNull()
 
     override fun deletePcm(job: Job) {
-        PcmCache.clear(pcmFile(context, job.id))
+        val pcm = pcmFile(context, job.id)
+        // 소리는 커서 지우지만, 나중에 싱크를 다시 맞출 때 쓸 "소리 크기의 흐름"은 남긴다(2시간에 360KB).
+        // 이게 없으면 동영상에서 소리를 다시 꺼내야 한다. 남기지 못해도 자막은 이미 완성됐으니 그대로 넘어간다.
+        if (PcmCache.isValid(pcm)) {
+            try {
+                context.app.sync.saveEnvelope(job.id, SpeechEnvelope.of(PcmFile(pcm)))
+            } catch (_: Exception) {
+            }
+        }
+        PcmCache.clear(pcm)
     }
 
     override suspend fun settings(): AppSettings = settingsRepo.settings.first()

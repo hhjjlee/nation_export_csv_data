@@ -21,10 +21,19 @@ import com.subtitlemaker.app.model.SegmentEdits
 import com.subtitlemaker.app.model.SubtitleMode
 import com.subtitlemaker.app.model.TokenUsage
 import com.subtitlemaker.app.settings.AppSettings
+import com.subtitlemaker.app.sync.AnchorScope
+import com.subtitlemaker.app.sync.SpeechActivity
+import com.subtitlemaker.app.sync.SpeechEnvelope
+import com.subtitlemaker.app.sync.SubtitleRetimer
+import com.subtitlemaker.app.sync.SyncText
 import com.subtitlemaker.app.translate.Pricing
 import com.subtitlemaker.app.translate.TranslatorId
+import java.io.FileNotFoundException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -34,9 +43,10 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+/** 자동 싱크 맞추기가 지금 하는 일. [fraction]이 null이면 얼마나 남았는지 모르는 단계다. */
+data class SyncProgress(val text: String, val fraction: Float?)
 
 class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
     val job: StateFlow<Job?> = app.store.observe(jobId).stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -57,13 +67,21 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
         BurnInQueue.stateOf(jobId, requests, progress)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    private val editLock = Mutex()
+    private val retimer = SubtitleRetimer(app.store, app.sync, jobId)
+
+    /** 자동 싱크 맞추기 진행 상태. 하고 있지 않으면 null. */
+    val syncProgress = MutableStateFlow<SyncProgress?>(null)
+
+    /** 싱크를 맞추기 전 시간으로 되돌릴 수 있는지. */
+    val canUndoSync = MutableStateFlow(false)
+    private var syncJob: kotlinx.coroutines.Job? = null
 
     init {
         // 다 만들었거나 실패했을 때, 이 화면이 열려 있으면 바로 알려 준다(닫혀 있으면 알림으로 알린다).
         viewModelScope.launch {
             app.burnIns.events.filter { it.jobId == jobId }.collect { message.value = it.message }
         }
+        refreshUndo()
     }
 
     /** 동영상 사본이 있으면 사본, 없으면(사본 정리) 원본 Uri. */
@@ -76,18 +94,97 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
         return if (usd != null) "$tokens · ≈ $" + String.format(java.util.Locale.US, "%.2f", usd) else tokens
     }
 
-    private fun edit(f: (List<Segment>) -> List<Segment>) {
+    private fun refreshUndo() {
+        canUndoSync.value = retimer.canUndo()
+    }
+
+    /** 자막을 고친다. [done]은 고친 뒤 보여 줄 말(바뀐 게 있었는지를 받는다). */
+    private fun change(done: (Boolean) -> String? = { null }, block: suspend () -> Boolean) {
         viewModelScope.launch {
-            editLock.withLock { app.store.replaceSegments(jobId, f(app.store.segments(jobId))) }
+            try {
+                val changed = withContext(Dispatchers.IO) { block() }
+                done(changed)?.let { message.value = it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message.value = "자막을 고치지 못했어요: ${e.message}"
+            }
+            refreshUndo()
         }
     }
 
-    fun shift(deltaMs: Long) = edit { SegmentEdits.shiftAll(it, deltaMs) }
+    fun shift(deltaMs: Long) = change { retimer.shiftAll(deltaMs) }
 
-    fun update(index: Int, startMs: Long, endMs: Long, source: String, korean: String?) =
-        edit { SegmentEdits.update(it, index, startMs, endMs, source, korean) }
+    fun update(index: Int, startMs: Long, endMs: Long, source: String, korean: String?) = change {
+        retimer.edit { SegmentEdits.update(it, index, startMs, endMs, source, korean) }
+        true
+    }
 
-    fun delete(index: Int) = edit { SegmentEdits.delete(it, index) }
+    fun delete(index: Int) = change {
+        retimer.delete(index)
+        true
+    }
+
+    /** [index] 줄이 [positionMs](지금 재생 위치)에 뜨도록 옮긴다. */
+    fun anchor(index: Int, positionMs: Long, scope: AnchorScope) = change(
+        done = { moved -> if (moved) "재생 위치에 맞췄어요. 마음에 안 들면 ‘되돌리기’를 누르세요." else "이미 그 위치에 있어요." },
+    ) { retimer.anchor(index, positionMs, scope) }
+
+    fun undoSync() = change(done = { undone -> if (undone) "싱크를 맞추기 전 시간으로 되돌렸어요." else null }) { retimer.undo() }
+
+    /**
+     * 영상의 말소리가 시작하는 곳을 찾아 자막 시간을 맞춘다. API를 쓰지 않고 폰 안에서만 한다.
+     * 화면을 벗어나면 멈춘다(그때까지 자막은 바뀌지 않는다).
+     */
+    fun autoSync() {
+        if (syncJob?.isActive == true) return
+        syncJob = viewModelScope.launch {
+            syncProgress.value = SyncProgress("말소리를 찾는 중…", null)
+            try {
+                val envelope = soundEnvelope()
+                val speech = withContext(Dispatchers.Default) { SpeechActivity.detect(envelope) }
+                val result = withContext(Dispatchers.IO) { retimer.align(speech) }
+                message.value = SyncText.summary(result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: FileNotFoundException) {
+                message.value = "동영상 사본이 없어 소리를 다시 꺼낼 수 없어요. 대사가 시작될 때 그 줄의 ◎ 단추를 눌러 직접 맞춰 보세요."
+            } catch (e: Exception) {
+                message.value = "싱크를 자동으로 맞추지 못했어요: ${e.message}"
+            } finally {
+                syncProgress.value = null
+                refreshUndo()
+            }
+        }
+    }
+
+    fun cancelAutoSync() {
+        syncJob?.cancel()
+    }
+
+    /**
+     * 이 영상의 소리 크기 흐름. 자막을 만들 때 남겨 둔 것이 있으면 바로 쓰고, 없으면(이 기능이 생기기 전에 만든 자막)
+     * 동영상 사본에서 소리를 다시 꺼내 잰 뒤 남겨 둔다. 꺼낸 소리는 커서 끝나면 지운다.
+     */
+    private suspend fun soundEnvelope(): SpeechEnvelope {
+        withContext(Dispatchers.IO) { app.sync.envelope(jobId) }?.let { return it }
+        val j = app.store.get(jobId) ?: throw FileNotFoundException("작업이 없어요.")
+        try {
+            val pcm = AndroidPipelineEnv(app, app.settings, app.models).ensurePcm(j) { p ->
+                syncProgress.value = SyncProgress("동영상에서 소리를 다시 꺼내는 중…", p.coerceIn(0f, 1f) * EXTRACT_SHARE)
+            }
+            val envelope = withContext(Dispatchers.Default) {
+                SpeechEnvelope.of(pcm) { p ->
+                    ensureActive()
+                    syncProgress.value = SyncProgress("말소리를 찾는 중…", EXTRACT_SHARE + p * (1 - EXTRACT_SHARE))
+                }
+            }
+            withContext(Dispatchers.IO) { app.sync.saveEnvelope(jobId, envelope) }
+            return envelope
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { PcmCache.clear(AndroidPipelineEnv.pcmFile(app, jobId)) }
+        }
+    }
 
     fun saveSrt(uri: Uri, mode: SubtitleMode) {
         viewModelScope.launch {
@@ -123,6 +220,9 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
     /** 자막을 처음부터 다시 만든다: 소리 추출부터 다시 하고 지금 자막은 지운다. 화면은 진행 화면으로 바뀐다. */
     fun restart() {
         viewModelScope.launch {
+            // 자동 싱크 맞추기가 소리를 꺼내는 중이면 다 멈춘 뒤에 시작한다: 멈추면서 소리 파일을 지우므로,
+            // 새로 꺼내는 소리와 겹치면 안 된다.
+            syncJob?.cancelAndJoin()
             JobScheduler.cancelLegacy(app, jobId)
             // 이 작업으로 맡겨 둔 자막 입힌 동영상은 지워질 자막으로 만들게 되므로 뺀다.
             app.burnIns.remove(jobId)
@@ -131,7 +231,10 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
             withContext(Dispatchers.IO) {
                 PcmCache.clear(AndroidPipelineEnv.pcmFile(app, jobId))
                 AudioReports.delete(app, jobId)
+                // 예전 자막의 "맞추기 전 시간"도 새 자막과 맞지 않는다.
+                retimer.forget()
             }
+            refreshUndo()
             JobRestart.restart(app.store, jobId)
             JobScheduler.kick(app)
         }
@@ -139,5 +242,10 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
 
     fun cancelBurnIn() {
         viewModelScope.launch { app.burnIns.remove(jobId) }
+    }
+
+    private companion object {
+        /** 소리를 다시 꺼내야 할 때, 진행 막대에서 꺼내기가 차지하는 몫(나머지는 말소리 찾기). */
+        const val EXTRACT_SHARE = 0.9f
     }
 }
