@@ -169,4 +169,42 @@ class AudioAttemptsTest {
         assertTrue(AudioAttempts.isUsable(f))
         assertFalse(AudioAttempts.isUsable(File(tmp.root, "none")))
     }
+
+    // 어떤 방법으로 꺼냈는지와 방법별 메모를 남긴다(편집 화면 경고와 원인 진단에 쓴다).
+    @Test fun picked_reportsMethodAndNotes_andWhetherComplete() = runTest {
+        var pick: AudioPick? = null
+        AudioAttempts.firstUsable(
+            listOf(
+                AudioAttempt("기본") { write, _ -> write(samples(TARGET_RATE, 1)) },
+                AudioAttempt("TS 직접 분리") { write, _ -> write(samples(3 * TARGET_RATE, 2)) },
+            ),
+            File(tmp.root, "1.pcm"),
+            notes = listOf("찾은 트랙: 없음"),
+            expectedSamples = 10L * TARGET_RATE,
+            onPicked = { pick = it },
+        )
+        val p = pick!!
+        assertEquals("TS 직접 분리", p.method)
+        assertEquals(3L * TARGET_RATE, p.samples)
+        assertEquals(10L * TARGET_RATE, p.expectedSamples)
+        assertFalse(p.complete)
+        assertTrue(p.notes.toString(), p.notes.contains("찾은 트랙: 없음"))
+        assertTrue(p.notes.toString(), p.notes.any { it.startsWith("기본: 소리 1.0초 / 동영상 10.0초") })
+
+        AudioAttempts.firstUsable(
+            listOf(AudioAttempt("기본") { write, _ -> write(samples(10 * TARGET_RATE)) }),
+            File(tmp.root, "2.pcm"),
+            expectedSamples = 10L * TARGET_RATE,
+            onPicked = { pick = it },
+        )
+        assertTrue(pick!!.complete)
+        assertEquals("기본", pick!!.method)
+    }
+
+    // 동영상 길이를 아무도 모를 때: 파일 크기로 "적어도 이만큼은 길다"를 잡는다(초당 25MB보다 큰 동영상은 없다고 본다).
+    // 1.5GB 파일에서 소리가 12초만 나왔다면 잘린 것이다.
+    @Test fun samplesForFileSize_isAConservativeLowerBound() {
+        assertEquals(60L * TARGET_RATE, AudioAttempts.samplesForFileSize(1_500_000_000L))
+        assertEquals(0L, AudioAttempts.samplesForFileSize(0L))
+    }
 }

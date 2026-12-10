@@ -14,6 +14,15 @@ import org.junit.Test
  * 목차(PAT/PMT)가 빠졌거나 앞에 쓰레기가 붙은 MPEG-TS는 안드로이드 기본 분석기가 트랙 0개, Media3가
  * "Loading finished before preparation is complete"로 실패한다. 그런 TS에서도 소리 패킷을 직접 골라 꺼낸다.
  */
+/** PES 머리의 PTS 5바이트(PTS만 있음). */
+internal fun ptsBytes(pts: Long, prefix: Int = 0x2): ByteArray = byteArrayOf(
+    ((prefix shl 4) or (((pts shr 30) and 7).toInt() shl 1) or 1).toByte(),
+    ((pts shr 22) and 0xFF).toByte(),
+    ((((pts shr 15) and 0x7F).toInt() shl 1) or 1).toByte(),
+    ((pts shr 7) and 0xFF).toByte(),
+    (((pts and 0x7F).toInt() shl 1) or 1).toByte(),
+)
+
 class MpegTsTest {
     /** 테스트용 작은 TS 묶기. 연속 카운터·적응 필드 채우기·192바이트 패킷까지 실제 규격대로 만든다. */
     private class Mux(private val packetSize: Int = 188) {
@@ -56,8 +65,8 @@ class MpegTsTest {
         private fun padded(b: ByteArray) = b + ByteArray(184 - b.size) { 0xFF.toByte() }
 
         /** PES 하나를 TS 패킷들로 나눈다. [firstMax]로 첫 패킷의 내용 길이를 줄여 PES 머리가 패킷 사이에 갈리게 할 수 있다. */
-        fun pes(pid: Int, streamId: Int, data: ByteArray, scrambled: Boolean = false, firstMax: Int = 184) {
-            val header = byteArrayOf(0, 0, 1, streamId.toByte(), 0, 0, 0x80.toByte(), 0x80.toByte(), 5, 0x21, 0, 1, 0, 1)
+        fun pes(pid: Int, streamId: Int, data: ByteArray, scrambled: Boolean = false, firstMax: Int = 184, pts: Long = 0) {
+            val header = byteArrayOf(0, 0, 1, streamId.toByte(), 0, 0, 0x80.toByte(), 0x80.toByte(), 5) + ptsBytes(pts)
             var rest = header + data
             var first = true
             while (rest.isNotEmpty()) {
@@ -71,6 +80,9 @@ class MpegTsTest {
         fun raw(b: ByteArray) = out.write(b)
         fun bytes(): ByteArray = out.toByteArray()
     }
+
+    /** 48kHz AAC 프레임 3개(PES 하나)의 길이: 3072샘플 = 5760틱(90kHz). */
+    private val tick = 5760L
 
     /** 0xFF가 없는 내용이라 우연한 동기 신호가 생기지 않는 ADTS AAC 프레임(48kHz 스테레오 LC). */
     private fun adts(payload: Int, seed: Int): ByteArray {
@@ -88,6 +100,10 @@ class MpegTsTest {
     private val frames = (0 until 60).map { adts(150 + (it * 37) % 300, it) }
     private val aacEs = frames.reduce(ByteArray::plus)
 
+    private fun tempDir(): java.io.File = java.nio.file.Files.createTempDirectory("ts-salvage").toFile().also { it.deleteOnExit() }
+
+    private fun SalvagedAudio.joined(): ByteArray = segments.map { it.file.readBytes() }.fold(ByteArray(0), ByteArray::plus)
+
     /** 프레임 3개씩 PES 하나. 영상 PES도 섞는다. */
     private fun mux(
         tables: Boolean,
@@ -103,18 +119,14 @@ class MpegTsTest {
             m.pmt(0x1000, listOf(0x100 to 0x1B, 0x101 to 0x0F))
         }
         audioFrames.chunked(3).forEachIndexed { i, group ->
-            m.pes(0x100, 0xE0, ByteArray(400) { ((i + it) % 250).toByte() })
-            m.pes(0x101, audioStreamId, group.reduce(ByteArray::plus), audioScrambled, firstMax)
+            m.pes(0x100, 0xE0, ByteArray(400) { ((i + it) % 250).toByte() }, pts = i * tick)
+            m.pes(0x101, audioStreamId, group.reduce(ByteArray::plus), audioScrambled, firstMax, pts = i * tick)
         }
         return m.bytes()
     }
 
-    private fun copy(ts: ByteArray, onProgress: (Float) -> Unit = {}, checkActive: () -> Unit = {}): ByteArray {
-        val r = ArrayByteReader(ts)
-        val layout = MpegTs.layout(r)!!
-        val audio = MpegTs.survey(r, layout).audio()!!
-        return ByteArrayOutputStream().also { MpegTs.copyAudio(r, layout, audio, it, onProgress, checkActive) }.toByteArray()
-    }
+    private fun copy(ts: ByteArray, onProgress: (Float) -> Unit = {}, checkActive: () -> Unit = {}): ByteArray =
+        MpegTs.extractAudio(ArrayByteReader(ts), tempDir(), onProgress, checkActive).joined()
 
     /** ADTS 스트림을 처음부터 끝까지 프레임 길이대로 따라갈 수 있는지(디코더가 그대로 읽을 수 있는지). */
     private fun adtsFrames(es: ByteArray): Int {
@@ -227,6 +239,82 @@ class MpegTsTest {
         assertEquals(60, adtsFrames(es))
     }
 
+    @Test fun copyAudio_continuesPastLongZeroFilledGap() {
+        // 다운로드가 덜 된 파일처럼 가운데가 0으로 채워진 구간(16MB 넘게)이 있어도 그 뒤 소리까지 꺼내야 한다.
+        val ts = mux(tables = false)
+        val cut = 40 * 188
+        val damaged = ts.copyOfRange(0, cut) + ByteArray(17 shl 20) + ts.copyOfRange(cut, ts.size)
+        assertEquals(60, adtsFrames(copy(damaged)))
+    }
+
+    /** 앞 10개 PES 뒤에 0으로 채워진 구간이 있고, 그 사이 재생 시각이 [missingSec]초 비어 있는 TS. */
+    private fun gappedTs(missingSec: Long, gapBytes: Int, tail: ByteArray = ByteArray(0)): ByteArray {
+        val m = Mux()
+        frames.chunked(3).forEachIndexed { i, group ->
+            if (i == 10) m.raw(ByteArray(gapBytes))
+            val pts = i * tick + if (i >= 10) missingSec * 90_000 else 0
+            m.pes(0x100, 0xE0, ByteArray(400) { ((i + it) % 250).toByte() }, pts = pts)
+            m.pes(0x101, 0xC0, group.reduce(ByteArray::plus), pts = pts)
+        }
+        m.raw(tail)
+        return m.bytes()
+    }
+
+    @Test fun extractAudio_afterMissingStretch_opensSegmentAtItsTime_soSubtitlesStayInSync() {
+        val got = MpegTs.extractAudio(ArrayByteReader(gappedTs(missingSec = 600, gapBytes = 17 shl 20)), tempDir())
+        assertEquals(2, got.segments.size)
+        assertEquals(0L, got.segments[0].startUs)
+        assertEquals(Pes.toUs(10 * tick + 600 * 90_000L), got.segments[1].startUs)
+        assertArrayEquals(aacEs, got.joined())
+        assertTrue(got.notes.toString(), got.notes.any { it.contains("무음") })
+        assertTrue(got.notes.toString(), got.notes.any { it.contains("건너뛰") })
+    }
+
+    @Test fun extractAudio_notes_sayWhereTsEnds_whenTheRestIsNotTs() {
+        val notTs = ByteArray(3 shl 20) { (it % 71).toByte() } // 0x47(71)이 없어 동기를 다시 못 잡는다
+        val got = MpegTs.extractAudio(ArrayByteReader(mux(tables = false) + notTs), tempDir())
+        assertArrayEquals(aacEs, got.joined())
+        assertTrue(got.notes.toString(), got.notes.any { it.contains("TS 패킷이 없") })
+    }
+
+    /**
+     * 앞부분(PID 0x101, 프레임 0~23)에 다른 녹화(PID 0x201, 프레임 24~59, 재생 시각이 다시 0부터)를 이어 붙인 파일.
+     * 영상이 커서 두 부분 모두 4MB를 넘는다. 한 PID만 꺼내면 앞부분(초반 대사)만 자막이 된다.
+     */
+    private fun joinedTs(): ByteArray {
+        val m = Mux()
+        frames.chunked(3).forEachIndexed { i, group ->
+            val intro = i < 8
+            val k = if (intro) i else i - 8
+            m.pes(if (intro) 0x100 else 0x200, 0xE0, ByteArray(if (intro) 600_000 else 400_000) { ((i + it) % 250).toByte() }, pts = k * tick)
+            m.pes(if (intro) 0x101 else 0x201, 0xC0, group.reduce(ByteArray::plus), pts = k * tick)
+        }
+        return m.bytes()
+    }
+
+    @Test fun extractAudio_followsSoundToNewPid_inJoinedFile() {
+        val got = MpegTs.extractAudio(ArrayByteReader(joinedTs()), tempDir())
+        assertArrayEquals(aacEs, got.joined())
+        assertEquals(2, got.segments.size)
+        assertNull("새 녹화는 시각이 처음부터라 앞 소리 바로 뒤에 잇는다", got.segments[1].startUs)
+        assertTrue(got.notes.toString(), got.notes.any { it.contains("0x101 → 0x201") })
+    }
+
+    @Test fun timeSpanUs_isFirstToLastTimestamp() {
+        val r = ArrayByteReader(mux(tables = false))
+        assertEquals(Pes.toUs(19 * tick), MpegTs.timeSpanUs(r, MpegTs.layout(r)!!))
+    }
+
+    @Test fun timeSpanUs_readsHeadAndTailOnly_evenAcrossLongGap() {
+        val r = ArrayByteReader(gappedTs(missingSec = 600, gapBytes = 9 shl 20))
+        assertEquals(Pes.toUs(19 * tick + 600 * 90_000L), MpegTs.timeSpanUs(r, MpegTs.layout(r)!!))
+    }
+
+    @Test fun timeSpanUs_withoutTimestampsAtTheEnd_isNull() {
+        val r = ArrayByteReader(mux(tables = false) + ByteArray(5 shl 20) { (it % 71).toByte() })
+        assertNull(MpegTs.timeSpanUs(r, MpegTs.layout(r)!!))
+    }
+
     @Test fun copyAudio_mp3_passesFramesThrough() {
         val mp3s = (0 until 12).map { mp3(it) }
         val m = Mux()
@@ -234,8 +322,7 @@ class MpegTsTest {
         val r = ArrayByteReader(m.bytes())
         val s = MpegTs.survey(r, TsLayout(188, 0))
         assertEquals(AudioEs.MPEG, s.audio()!!.audio)
-        val out = ByteArrayOutputStream().also { MpegTs.copyAudio(r, TsLayout(188, 0), s.audio()!!, it) }.toByteArray()
-        assertArrayEquals(mp3s.reduce(ByteArray::plus), out)
+        assertArrayEquals(mp3s.reduce(ByteArray::plus), MpegTs.extractAudio(r, tempDir()).joined())
     }
 
     @Test fun copyAudio_reportsProgress_andStopsWhenCancelled() {
@@ -252,22 +339,24 @@ class MpegTsTest {
 
     // ---- 파일로 꺼내기: 소리 추출 단계가 이 파일을 기본 디코더(AAC·MP3)나 Media3(AC3·E-AC3)로 디코드한다 ----
 
-    private fun tempDir(): java.io.File = java.nio.file.Files.createTempDirectory("ts-salvage").toFile().also { it.deleteOnExit() }
-
-    @Test fun extractAudioFile_writesWholeAdtsStream_namedByCodec() {
+    @Test fun extractAudio_writesWholeAdtsStream_namedByCodec() {
         val dir = tempDir()
-        val got = MpegTs.extractAudioFile(ArrayByteReader(mux(tables = false)), dir)
+        val got = MpegTs.extractAudio(ArrayByteReader(mux(tables = false)), dir)
         assertEquals(AudioEs.AAC, got.audio)
         assertEquals(0x101, got.stream)
-        assertEquals(dir, got.file.parentFile)
-        assertTrue(got.file.name, got.file.name.endsWith(".aac"))
-        assertArrayEquals(aacEs, got.file.readBytes())
+        val only = got.segments.single()
+        assertEquals(dir, only.file.parentFile)
+        assertTrue(only.file.name, only.file.name.endsWith(".aac"))
+        assertEquals(0L, only.startUs)
+        assertArrayEquals(aacEs, only.file.readBytes())
+        got.delete()
+        assertEquals(0, dir.listFiles()!!.size)
     }
 
-    @Test fun extractAudioFile_withoutUsableAudio_explainsTheStream_andLeavesNoFile() {
+    @Test fun extractAudio_withoutUsableAudio_explainsTheStream_andLeavesNoFile() {
         val dir = tempDir()
         try {
-            MpegTs.extractAudioFile(ArrayByteReader(mux(tables = true, audioScrambled = true)), dir)
+            MpegTs.extractAudio(ArrayByteReader(mux(tables = true, audioScrambled = true)), dir)
             fail("꺼낼 소리가 없으면 실패해야 한다")
         } catch (e: java.io.IOException) {
             assertTrue(e.message, e.message!!.contains("암호화된 패킷"))
@@ -275,19 +364,19 @@ class MpegTsTest {
         assertEquals(0, dir.listFiles()!!.size)
     }
 
-    @Test fun extractAudioFile_notTs_fails() {
+    @Test fun extractAudio_notTs_fails() {
         try {
-            MpegTs.extractAudioFile(ArrayByteReader(ByteArray(5000) { 1 }), tempDir())
+            MpegTs.extractAudio(ArrayByteReader(ByteArray(5000) { 1 }), tempDir())
             fail("TS가 아니면 실패해야 한다")
         } catch (e: java.io.IOException) {
             assertTrue(e.message, e.message!!.contains("MPEG-TS"))
         }
     }
 
-    @Test fun extractAudioFile_cancelled_deletesPartialFile() {
+    @Test fun extractAudio_cancelled_deletesPartialFile() {
         val dir = tempDir()
         try {
-            MpegTs.extractAudioFile(ArrayByteReader(mux(tables = false)), dir, checkActive = { throw CancellationException("취소") })
+            MpegTs.extractAudio(ArrayByteReader(mux(tables = false)), dir, checkActive = { throw CancellationException("취소") })
             fail("취소가 전달되어야 한다")
         } catch (_: CancellationException) {
         }

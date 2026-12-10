@@ -20,6 +20,8 @@ import com.subtitlemaker.app.video.MpegTs
 import java.io.File
 import java.io.IOException
 import java.nio.ByteOrder
+import java.util.Locale
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -38,7 +40,15 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class AudioExtractor(private val context: Context) {
 
-    suspend fun extract(video: File, out: File, onProgress: (Float) -> Unit): PcmFile = withContext(Dispatchers.IO) {
+    /**
+     * [onReport]로 어떻게 꺼냈는지(방법·길이·기대 길이·진단 메모)를 알린다. 소리가 일부만 나왔을 때 이유를 보여 주는 데 쓴다.
+     */
+    suspend fun extract(
+        video: File,
+        out: File,
+        onProgress: (Float) -> Unit,
+        onReport: (AudioReport) -> Unit = {},
+    ): PcmFile = withContext(Dispatchers.IO) {
         val notes = mutableListOf<String>()
         val tracks = try {
             probe(video).also { t -> notes += "찾은 트랙: " + t.mimes.joinToString { m -> m ?: "?" }.ifEmpty { "없음" } }
@@ -47,26 +57,52 @@ class AudioExtractor(private val context: Context) {
             Tracks(emptyList(), emptyList())
         }
         val mimes = tracks.mimes
-        val stream = runCatching {
+        // TS·PS면 처음과 끝의 재생 시각(PTS)으로 길이를 직접 잰다. 목차가 없거나 깨져 기본 분석기·플레이어가 길이를 모르는
+        // 파일에서도 "소리를 끝까지 꺼냈는지" 판단할 수 있다(모르면 잘린 소리를 그대로 받아들여 앞부분 자막만 생긴다).
+        val (stream, spanUs) = runCatching {
             ChannelByteReader.open(video).use { r ->
+                val ts = MpegTs.layout(r)
+                val ps = if (ts == null) MpegPs.find(r) else null
                 when {
-                    MpegTs.layout(r) != null -> "TS"
-                    MpegPs.find(r) != null -> "PS"
-                    else -> null
+                    ts != null -> "TS" to runCatching { MpegTs.timeSpanUs(r, ts) }.getOrNull()
+                    ps != null -> "PS" to runCatching { MpegPs.timeSpanUs(r, ps) }.getOrNull()
+                    else -> null to null
                 }
             }
-        }.getOrNull()
+        }.getOrDefault(null to null)
+        if (spanUs != null) notes += "재생 시각 기준 길이: ${seconds(spanUs)}"
+        val salvageNotes = mutableListOf<String>()
         val attempts = AudioTrackSelector.candidates(mimes).map { track ->
             AudioAttempt("기본 디코더(${mimes[track]})") { write, progress -> decodeWithFramework(video, track, write, progress) }
         } + listOfNotNull(
-            stream?.let { kind -> AudioAttempt("$kind 직접 분리") { write, progress -> decodeSalvagedAudio(video, kind, write, progress) } },
+            stream?.let { kind ->
+                AudioAttempt("$kind 직접 분리") { write, progress -> decodeSalvagedAudio(video, kind, salvageNotes, write, progress) }
+            },
         ) + AudioAttempt("Media3") { write, progress -> Media3AudioDecoder(context).decode(video, write, progress) }
         // 손상된(또는 재편집된) 일부 MP4는 기본 분석기가 오디오 트랙 길이를 못 읽거나 짧게 읽는다.
         // 플레이어(ExoPlayer)가 실제로 읽는 재생 길이를 함께 후보로 줘서, 그런 파일에서도 "끝까지 꺼냈는지"를 제대로 판단한다.
         val playerDurationUs = probeContainerDurationUs(video)
-        if (playerDurationUs != null) notes += "영상 길이(플레이어 기준): ${playerDurationUs / 1_000_000.0}초"
-        val expected = AudioAttempts.expectedSamples(tracks.durationsUs + listOfNotNull(playerDurationUs))
-        AudioAttempts.firstUsable(attempts, out, notes, expected, onProgress)
+        if (playerDurationUs != null) notes += "영상 길이(플레이어 기준): ${seconds(playerDurationUs)}"
+        val expected = AudioAttempts.expectedSamples(tracks.durationsUs + listOfNotNull(playerDurationUs, spanUs))
+            ?: AudioAttempts.samplesForFileSize(video.length()).takeIf { it >= AudioAttempts.MIN_SAMPLES }?.also {
+                notes += "영상 길이를 알 수 없어 파일 크기로 최소 ${seconds(it * 1_000_000 / TARGET_RATE)}로 잡았어요"
+            }
+        AudioAttempts.firstUsable(attempts, out, notes, expected, onProgress) { pick ->
+            val extra = if (pick.method.endsWith("직접 분리")) salvageNotes else emptyList()
+            onReport(
+                AudioReport(
+                    method = pick.method,
+                    audioMs = pick.samples * 1000 / TARGET_RATE,
+                    videoMs = pick.expectedSamples?.let { it * 1000 / TARGET_RATE },
+                    notes = pick.notes + extra,
+                ),
+            )
+        }
+    }
+
+    private fun seconds(us: Long): String {
+        val s = us / 1_000_000
+        return if (s >= 60) String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) else "${s}초"
     }
 
     /**
@@ -102,25 +138,73 @@ class AudioExtractor(private val context: Context) {
     }
 
     /**
-     * TS·PS([kind])에서 소리 스트림만 임시 파일로 꺼내(진행률 앞 절반) 디코드한다(뒤 절반). AAC·MP3는 기본 디코더,
-     * AC3·E-AC3는 Media3로 읽는다. 꺼낼 소리가 없으면 스트림 구성(목차·형식·암호화 여부) 설명이 실패 이유가 된다.
+     * TS·PS([kind])에서 소리 스트림만 임시 조각 파일로 꺼내(진행률 앞 절반) 차례로 디코드한다(뒤 절반). AAC·MP3는 기본
+     * 디코더, AC3·E-AC3는 Media3로 읽는다. 조각이 재생 시각상 뒤에서 시작하면(빈 구간) 그만큼 무음을 넣어 뒤 자막이
+     * 앞당겨지지 않게 한다. 한 조각이 깨져도 나머지는 계속 풀고, 모든 조각이 실패할 때만 실패한다.
+     * 꺼낼 소리가 없으면 스트림 구성(목차·형식·암호화 여부) 설명이 실패 이유가 된다. 진단 메모는 [notes]에 담는다.
      */
-    private suspend fun decodeSalvagedAudio(video: File, kind: String, write: (ShortArray) -> Unit, onProgress: (Float) -> Unit) {
+    private suspend fun decodeSalvagedAudio(
+        video: File,
+        kind: String,
+        notes: MutableList<String>,
+        write: (ShortArray) -> Unit,
+        onProgress: (Float) -> Unit,
+    ) {
         val job = currentCoroutineContext()
         val half: (Float) -> Unit = { onProgress(it * 0.5f) }
         val checkActive = { job.ensureActive() }
         val es = ChannelByteReader.open(video).use { r ->
-            if (kind == "TS") MpegTs.extractAudioFile(r, context.cacheDir, half, checkActive)
-            else MpegPs.extractAudioFile(r, context.cacheDir, half, checkActive)
+            if (kind == "TS") MpegTs.extractAudio(r, context.cacheDir, half, checkActive)
+            else MpegPs.extractAudio(r, context.cacheDir, half, checkActive)
         }
+        notes.clear()
+        notes += es.notes
         try {
-            val rest: (Float) -> Unit = { onProgress(0.5f + it * 0.5f) }
-            when (es.audio) {
-                AudioEs.AAC, AudioEs.MPEG -> decodeWithFramework(es.file, 0, write, rest)
-                else -> Media3AudioDecoder(context).decode(es.file, write, rest)
+            val total = maxOf(1L, es.segments.sumOf { it.file.length() })
+            var doneBytes = 0L
+            var samples = 0L
+            val failures = mutableListOf<String>()
+            val counting: (ShortArray) -> Unit = { s ->
+                write(s)
+                samples += s.size
             }
+            for ((i, seg) in es.segments.withIndex()) {
+                job.ensureActive()
+                seg.startUs?.let { startUs ->
+                    val target = startUs * TARGET_RATE / 1_000_000
+                    if (target > samples) writeSilence(target - samples, counting)
+                }
+                val base = doneBytes.toFloat() / total
+                val share = seg.file.length().toFloat() / total
+                val part: (Float) -> Unit = { onProgress(0.5f + (base + it * share) * 0.5f) }
+                try {
+                    when (seg.audio) {
+                        AudioEs.AAC, AudioEs.MPEG -> decodeWithFramework(seg.file, 0, counting, part)
+                        else -> Media3AudioDecoder(context).decode(seg.file, counting, part)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failures += "조각 ${i + 1}/${es.segments.size}: ${e.message ?: e.javaClass.simpleName}"
+                }
+                doneBytes += seg.file.length()
+            }
+            if (failures.size == es.segments.size) throw IOException(failures.joinToString("; "))
+            if (failures.isNotEmpty()) notes += "풀지 못한 소리 조각 ${failures.size}곳: " + failures.take(3).joinToString("; ")
+            onProgress(1f)
         } finally {
-            es.file.delete()
+            es.delete()
+        }
+    }
+
+    /** [count]샘플의 무음을 10초씩 나눠 쓴다. */
+    private fun writeSilence(count: Long, write: (ShortArray) -> Unit) {
+        var left = count
+        val block = ShortArray(10 * TARGET_RATE)
+        while (left > 0) {
+            val n = minOf(left, block.size.toLong()).toInt()
+            write(if (n == block.size) block else ShortArray(n))
+            left -= n
         }
     }
 

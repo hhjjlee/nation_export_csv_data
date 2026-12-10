@@ -70,7 +70,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.subtitlemaker.app.app
-import com.subtitlemaker.app.audio.AudioLengthCheck
+import com.subtitlemaker.app.audio.AudioNotice
 import com.subtitlemaker.app.export.SrtFileName
 import com.subtitlemaker.app.model.Segment
 import com.subtitlemaker.app.model.SubtitleLookup
@@ -90,6 +90,7 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
     val job by vm.job.collectAsStateWithLifecycle()
     val segments by vm.segments.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val audioReport by vm.audioReport.collectAsStateWithLifecycle()
     val modeOverride by vm.mode.collectAsStateWithLifecycle()
     val burnState by vm.burnState.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
@@ -118,8 +119,10 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
             delay(100)
         }
     }
-    // 꺼낸 소리가 영상보다 많이 짧으면(일부 손상된 동영상) 조용히 끝내지 않고 알려 준다.
-    val audioWarning = remember(j.durationMs, videoDurationMs) { AudioLengthCheck.warningFor(j.durationMs, videoDurationMs) }
+    // 꺼낸 소리가 영상보다 많이 짧으면(일부 손상된 동영상) 조용히 끝내지 않고 알려 준다. 플레이어가 길이를 못 읽는
+    // 동영상(목차 없는 TS 등)은 소리를 꺼낼 때 잰 길이로 판단하고, 무엇이 문제였는지 추출 기록도 함께 보여 준다.
+    val audioNotice = remember(j.durationMs, videoDurationMs, audioReport) { AudioNotice.of(j.durationMs, videoDurationMs, audioReport) }
+    var noticeOpen by remember { mutableStateOf(false) }
     val current = SubtitleLookup.at(sorted, positionMs)
 
     val snackbar = remember { SnackbarHostState() }
@@ -208,14 +211,24 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
                     }
                 }
             }
-            audioWarning?.let { msg ->
+            audioNotice?.let { notice ->
+                val warn = notice.warning != null
                 Card(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (warn) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                    ),
                 ) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
-                        TextButton(onClick = { player.pause(); confirmRestart = true }) { Text("자막 처음부터 다시 만들기") }
+                    val onColor = if (warn) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(notice.warning ?: "소리 추출 정보", style = MaterialTheme.typography.bodySmall, color = onColor)
+                        if (notice.details.isNotEmpty()) {
+                            if (noticeOpen) {
+                                notice.details.forEach { d -> Text("• $d", style = MaterialTheme.typography.bodySmall, color = onColor) }
+                            }
+                            TextButton(onClick = { noticeOpen = !noticeOpen }) { Text(if (noticeOpen) "접기" else "원인 보기") }
+                        }
+                        if (warn) TextButton(onClick = { player.pause(); confirmRestart = true }) { Text("자막 처음부터 다시 만들기") }
                     }
                 }
             }

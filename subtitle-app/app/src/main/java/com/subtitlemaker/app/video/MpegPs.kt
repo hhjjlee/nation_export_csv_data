@@ -2,7 +2,6 @@ package com.subtitlemaker.app.video
 
 import java.io.File
 import java.io.IOException
-import java.io.OutputStream
 import java.util.Locale
 
 /** PS 안의 스트림 하나. [id]는 stream_id(0xC0 등). 비공개 스트림 1의 하위 스트림이면 0xBD80처럼 이어 쓴다. */
@@ -41,6 +40,7 @@ object MpegPs {
     private const val RESYNC_LIMIT = 16L shl 20
     private const val REPORT_EVERY = 4L shl 20
     private const val MAX_VOTES = 64
+    private const val SPAN_WINDOW = 4L shl 20
     private const val PACK = 0xBA
     private const val END = 0xB9
     private const val PRIVATE_1 = 0xBD
@@ -61,7 +61,7 @@ object MpegPs {
     fun survey(r: ByteReader, start: Long, maxBytes: Long = DEFAULT_SURVEY_BYTES): PsSurvey {
         val stats = LinkedHashMap<Int, Stat>()
         var mpeg1 = false
-        walk(r, start, minOf(r.size, start + maxBytes), {}, {}, { mpeg1 = it }) { id, b, o, end ->
+        walk(r, start, minOf(r.size, start + maxBytes), RESYNC_LIMIT, {}, {}, { mpeg1 = it }, null) { id, b, o, end ->
             val es = audioPayload(id, b, o, end)
             val key = es?.first ?: id
             val s = stats.getOrPut(key) { Stat() }
@@ -72,58 +72,104 @@ object MpegPs {
         return PsSurvey(start, mpeg1, streams.sortedBy { it.id })
     }
 
-    /** [stream]의 소리 데이터를 처음부터 끝까지 [out]에 쓴다. 쓴 바이트 수를 돌려준다. 하나도 못 꺼내면 [IOException]. */
-    fun copyAudio(
+    /** [stream]의 소리 데이터를 처음부터 끝까지 [sink]에 모은다. 하나도 못 꺼내면 [IOException]. */
+    private fun copyAudio(
         r: ByteReader,
         start: Long,
         stream: PsStream,
-        out: OutputStream,
-        onProgress: (Float) -> Unit = {},
-        checkActive: () -> Unit = {},
-    ): Long {
-        val sink: MpegTs.EsSink = if (stream.audio == AudioEs.AAC) MpegTs.AdtsSanitizer(out) else MpegTs.PassThrough(out)
+        sink: EsCollector,
+        onProgress: (Float) -> Unit,
+        checkActive: () -> Unit,
+    ): ScanStats {
         val span = maxOf(1L, r.size - start)
-        walk(r, start, r.size, checkActive, { pos -> onProgress(((pos - start).toFloat() / span).coerceIn(0f, 1f)) }, {}) { id, b, o, end ->
+        val stats = ScanStats()
+        walk(r, start, r.size, Long.MAX_VALUE, checkActive, { pos -> onProgress(((pos - start).toFloat() / span).coerceIn(0f, 1f)) }, {}, stats) { id, b, o, end ->
             val es = audioPayload(id, b, o, end) ?: return@walk
-            if (es.first == stream.id && es.second < end) sink.write(b, es.second, end - es.second)
+            if (es.first != stream.id || es.second >= end) return@walk
+            sink.pes(Pes.pts(b, o, end))
+            sink.write(b, es.second, end - es.second)
         }
         sink.finish()
         onProgress(1f)
         if (sink.written == 0L) throw IOException("PS에서 소리 데이터를 꺼내지 못했어요(스트림 ${stream.label}).")
-        return sink.written
+        return stats
     }
 
     /**
-     * PS에서 가장 알맞은 소리 스트림을 골라 [dir]에 기본 스트림 파일로 꺼낸다. PS가 아니거나 꺼낼 소리가 없으면
-     * 그 이유(스트림 구성 설명)를 담은 [IOException]. 실패·취소되면 만든 파일을 지운다.
+     * PS에서 가장 알맞은 소리 스트림을 골라 [dir]에 기본 스트림 조각 파일로 꺼낸다. 0으로 채워진 구간이 길어도 끝까지 읽고,
+     * 재생 시각이 빈 곳은 새 조각을 그 시각에 연다. PS가 아니거나 꺼낼 소리가 없으면 그 이유(스트림 구성 설명)를 담은
+     * [IOException]. 실패·취소되면 만든 파일을 지운다.
      */
-    fun extractAudioFile(r: ByteReader, dir: File, onProgress: (Float) -> Unit = {}, checkActive: () -> Unit = {}): SalvagedAudio {
+    fun extractAudio(r: ByteReader, dir: File, onProgress: (Float) -> Unit = {}, checkActive: () -> Unit = {}): SalvagedAudio {
         val start = find(r) ?: throw IOException("MPEG-PS 묶음 머리를 찾지 못했어요.")
         val survey = survey(r, start)
         val stream = survey.audio() ?: throw IOException(survey.describe())
         val audio = stream.audio ?: throw IOException(survey.describe())
-        val file = MpegTs.writeEs(dir, "ps", audio) { copyAudio(r, start, stream, it, onProgress, checkActive) }
-        return SalvagedAudio(file, audio, stream.id)
+        val sink = EsCollector(dir, "ps", audio)
+        try {
+            val stats = copyAudio(r, start, stream, sink, onProgress, checkActive)
+            val notes = mutableListOf("MPEG-PS 소리 스트림 ${stream.label}(${audio.label})")
+            notes += stats.notes(r, "PS")
+            notes += sink.notes()
+            return SalvagedAudio(sink.segments(), audio, stream.id, notes)
+        } catch (e: Throwable) {
+            sink.abort()
+            throw e
+        }
     }
+
+    /** 처음과 끝 [window]만 읽어 재생 시각(PTS)이 처음부터 끝까지 몇 마이크로초인지. 알 수 없으면 null. */
+    fun timeSpanUs(r: ByteReader, start: Long, window: Long = SPAN_WINDOW): Long? {
+        val first = HashMap<Int, Long>()
+        walk(r, start, minOf(r.size, start + window), window, {}, {}, {}, null) { id, b, o, end ->
+            if (id in first || !hasTimeline(id)) return@walk
+            Pes.pts(b, o, end)?.let { first[id] = it }
+        }
+        if (first.isEmpty()) return null
+        val tailFrom = maxOf(start, r.size - window)
+        val tail = if (tailFrom == start) start else resync(r, tailFrom, r.size, window) ?: return null
+        val last = HashMap<Int, Long>()
+        walk(r, tail, r.size, window, {}, {}, {}, null) { id, b, o, end ->
+            if (id !in first) return@walk
+            val p = Pes.pts(b, o, end) ?: return@walk
+            last[id] = last[id]?.let { Pes.unwrap(p, it) } ?: p
+        }
+        return Pes.spanUs(first, last)
+    }
+
+    /** 영상·소리(MPEG 오디오·비공개 스트림 1) 패킷. */
+    private fun hasTimeline(id: Int) = id in 0xC0..0xEF || id == PRIVATE_1
 
     // ---- 패킷 ----
 
     /**
      * [from]부터 패킷을 차례로 읽어 묶음 머리·끝 표시가 아닌 패킷마다 [body](stream_id, 버퍼, 패킷 시작, 패킷 끝)를 부른다.
-     * 시작 코드가 깨진 곳에서는 다음 묶음 머리를 찾아 이어 간다.
+     * 시작 코드가 깨진 곳에서는 [resyncLimit]바이트 안에서 다음 묶음 머리를 찾아 이어 간다. 건너뛴 곳은 [stats]에 적는다.
      */
     private fun walk(
         r: ByteReader,
         from: Long,
         until: Long,
+        resyncLimit: Long,
         checkActive: () -> Unit,
         onPosition: (Long) -> Unit,
         onMpeg1: (Boolean) -> Unit,
+        stats: ScanStats?,
         body: (id: Int, b: ByteArray, o: Int, end: Int) -> Unit,
     ) {
         val w = Window(r)
         var pos = from
         var reported = from
+        fun skip(at: Long): Boolean {
+            val next = resync(r, at + 1, until, resyncLimit) { p -> checkActive(); onPosition(p) }
+            if (next == null) {
+                stats?.stoppedAt = at
+                return false
+            }
+            stats?.skipped(at, next)
+            pos = next
+            return true
+        }
         while (pos < until) {
             if (pos - reported >= REPORT_EVERY) {
                 checkActive()
@@ -134,7 +180,7 @@ object MpegPs {
             if (o < 0) break
             val id = w.buf[o + 3].toInt() and 0xFF
             if (!isStart(w.buf, o, o + 6) || id < END) {
-                pos = resync(r, pos + 1, until) ?: break
+                if (!skip(pos)) break
                 continue
             }
             when (id) {
@@ -142,7 +188,7 @@ object MpegPs {
                     val p = w.at(pos, 14)
                     val size = if (p < 0) null else packSize(w.buf, p)
                     if (size == null) {
-                        pos = resync(r, pos + 1, until) ?: break
+                        if (!skip(pos)) break
                         continue
                     }
                     onMpeg1(size == 12)
@@ -220,12 +266,14 @@ object MpegPs {
     /** [i]에 시작 코드(00 00 01)와 번호 바이트가 [end] 안에 있다. */
     private fun isStart(b: ByteArray, i: Int, end: Int) = i + 3 < end && b[i].toInt() == 0 && b[i + 1].toInt() == 0 && b[i + 2].toInt() == 1
 
-    /** [from]부터 다음 올바른 묶음 머리를 찾는다(최대 16MB). */
-    private fun resync(r: ByteReader, from: Long, until: Long): Long? {
+    /** [from]부터 [limit]바이트 안에서 다음 올바른 묶음 머리를 찾는다. 오래 걸릴 수 있어 4MB마다 [onScan](위치)을 부른다. */
+    private fun resync(r: ByteReader, from: Long, until: Long, limit: Long, onScan: (Long) -> Unit = {}): Long? {
         val buf = ByteArray(64 * 1024)
         var p = from
-        val limit = minOf(until, from + RESYNC_LIMIT)
-        while (p < limit) {
+        val stop = if (limit >= until - from) until else from + limit
+        var rounds = 0
+        while (p < stop) {
+            if (++rounds % 64 == 0) onScan(p)
             val n = MpegTs.readFully(r, p, buf, minOf(buf.size.toLong(), r.size - p).toInt())
             if (n < 14) return null
             for (i in 0..n - 14) {

@@ -24,9 +24,9 @@ class MpegPsTest {
             else byteArrayOf(0, 0, 1, 0xBA.toByte(), 0x44, 0, 4, 0, 4, 1, 1, 0x89.toByte(), 0xC3.toByte(), 0xF8.toByte()),
         )
 
-        fun pes(sid: Int, payload: ByteArray) {
-            val header = if (mpeg1) byteArrayOf(0xFF.toByte(), 0xFF.toByte(), 0x21, 0, 1, 0, 1)
-            else byteArrayOf(0x81.toByte(), 0x80.toByte(), 5, 0x21, 0, 1, 0, 1)
+        fun pes(sid: Int, payload: ByteArray, pts: Long = 0) {
+            val header = if (mpeg1) byteArrayOf(0xFF.toByte(), 0xFF.toByte()) + ptsBytes(pts)
+            else byteArrayOf(0x81.toByte(), 0x80.toByte(), 5) + ptsBytes(pts)
             val len = header.size + payload.size
             out.write(byteArrayOf(0, 0, 1, sid.toByte(), (len shr 8).toByte(), len.toByte()))
             out.write(header)
@@ -53,6 +53,11 @@ class MpegPsTest {
     private val frames = (0 until 60).map { adts(150 + (it * 37) % 300, it) }
     private val aacEs = frames.reduce(ByteArray::plus)
 
+    /** 48kHz AAC 프레임 3개(PES 하나)의 길이(90kHz 틱). */
+    private val tick = 5760L
+
+    private fun SalvagedAudio.joined(): ByteArray = segments.map { it.file.readBytes() }.fold(ByteArray(0), ByteArray::plus)
+
     /** 묶음마다 영상 PES 하나와 소리 PES 하나(프레임 3개). [dvdSub]가 있으면 비공개 스트림 1의 하위 스트림 머리(4바이트)를 붙인다. */
     private fun ps(
         mpeg1: Boolean = false,
@@ -61,13 +66,18 @@ class MpegPsTest {
         dvdSub: Int? = null,
         garbageAfterPack: Int = -1,
         withAudio: Boolean = true,
+        gapBefore: Int = -1,
+        gapBytes: Int = 0,
+        missingSec: Long = 0,
     ): ByteArray {
         val m = PsMux(mpeg1)
         audioFrames.chunked(3).forEachIndexed { i, group ->
+            if (i == gapBefore) m.raw(ByteArray(gapBytes))
+            val pts = i * tick + if (gapBefore in 0..i) missingSec * 90_000 else 0
             m.pack()
-            m.pes(0xE0, ByteArray(400) { ((i + it) % 250).toByte() })
+            m.pes(0xE0, ByteArray(400) { ((i + it) % 250).toByte() }, pts)
             val es = group.reduce(ByteArray::plus)
-            if (withAudio) m.pes(audioSid, if (dvdSub != null) byteArrayOf(dvdSub.toByte(), 3, 0, 1) + es else es)
+            if (withAudio) m.pes(audioSid, if (dvdSub != null) byteArrayOf(dvdSub.toByte(), 3, 0, 1) + es else es, pts)
             if (i == garbageAfterPack) m.raw(ByteArray(300) { (it * 13 + 7).toByte() })
         }
         return m.bytes()
@@ -110,38 +120,38 @@ class MpegPsTest {
 
     // ---- 꺼내기 ----
 
-    @Test fun extractAudioFile_rebuildsAdtsStream() {
+    @Test fun extractAudio_rebuildsAdtsStream() {
         val dir = tempDir()
-        val got = MpegPs.extractAudioFile(ArrayByteReader(ps()), dir)
+        val got = MpegPs.extractAudio(ArrayByteReader(ps()), dir)
         assertEquals(AudioEs.AAC, got.audio)
         assertEquals(0xC0, got.stream)
-        assertTrue(got.file.name, got.file.name.endsWith(".aac"))
-        assertArrayEquals(aacEs, got.file.readBytes())
+        assertTrue(got.segments.single().file.name, got.segments.single().file.name.endsWith(".aac"))
+        assertArrayEquals(aacEs, got.joined())
     }
 
-    @Test fun extractAudioFile_mpeg1Packs_withStuffing() =
-        assertArrayEquals(aacEs, MpegPs.extractAudioFile(ArrayByteReader(ps(mpeg1 = true)), tempDir()).file.readBytes())
+    @Test fun extractAudio_mpeg1Packs_withStuffing() =
+        assertArrayEquals(aacEs, MpegPs.extractAudio(ArrayByteReader(ps(mpeg1 = true)), tempDir()).joined())
 
-    @Test fun extractAudioFile_skipsLeadingJunk() {
+    @Test fun extractAudio_skipsLeadingJunk() {
         val junk = ByteArray(100) { (it * 13 + 5).toByte() }
-        assertArrayEquals(aacEs, MpegPs.extractAudioFile(ArrayByteReader(junk + ps()), tempDir()).file.readBytes())
+        assertArrayEquals(aacEs, MpegPs.extractAudio(ArrayByteReader(junk + ps()), tempDir()).joined())
     }
 
-    @Test fun extractAudioFile_ac3InPrivateStream_dropsDvdSubstreamHeader() {
+    @Test fun extractAudio_ac3InPrivateStream_dropsDvdSubstreamHeader() {
         val ac3Frames = (0 until 30).map { ac3(it) }
-        val got = MpegPs.extractAudioFile(ArrayByteReader(ps(audioFrames = ac3Frames, audioSid = 0xBD, dvdSub = 0x80)), tempDir())
+        val got = MpegPs.extractAudio(ArrayByteReader(ps(audioFrames = ac3Frames, audioSid = 0xBD, dvdSub = 0x80)), tempDir())
         assertEquals(AudioEs.AC3, got.audio)
-        assertTrue(got.file.name, got.file.name.endsWith(".ac3"))
-        assertArrayEquals(ac3Frames.reduce(ByteArray::plus), got.file.readBytes())
+        assertTrue(got.segments.single().file.name, got.segments.single().file.name.endsWith(".ac3"))
+        assertArrayEquals(ac3Frames.reduce(ByteArray::plus), got.joined())
     }
 
-    @Test fun extractAudioFile_resyncsAfterGarbageBetweenPacks() =
-        assertArrayEquals(aacEs, MpegPs.extractAudioFile(ArrayByteReader(ps(garbageAfterPack = 5)), tempDir()).file.readBytes())
+    @Test fun extractAudio_resyncsAfterGarbageBetweenPacks() =
+        assertArrayEquals(aacEs, MpegPs.extractAudio(ArrayByteReader(ps(garbageAfterPack = 5)), tempDir()).joined())
 
-    @Test fun extractAudioFile_withoutAudio_explainsTheStream_andLeavesNoFile() {
+    @Test fun extractAudio_withoutAudio_explainsTheStream_andLeavesNoFile() {
         val dir = tempDir()
         try {
-            MpegPs.extractAudioFile(ArrayByteReader(ps(withAudio = false)), dir)
+            MpegPs.extractAudio(ArrayByteReader(ps(withAudio = false)), dir)
             fail("꺼낼 소리가 없으면 실패해야 한다")
         } catch (e: IOException) {
             assertTrue(e.message, e.message!!.contains("MPEG-PS"))
@@ -149,16 +159,32 @@ class MpegPsTest {
         assertEquals(0, dir.listFiles()!!.size)
     }
 
-    @Test fun extractAudioFile_reportsProgress_andCancelDeletesPartialFile() {
+    @Test fun extractAudio_reportsProgress_andCancelDeletesPartialFile() {
         val progress = mutableListOf<Float>()
-        MpegPs.extractAudioFile(ArrayByteReader(ps()), tempDir(), onProgress = { progress += it })
+        MpegPs.extractAudio(ArrayByteReader(ps()), tempDir(), onProgress = { progress += it })
         assertEquals(1f, progress.last(), 0.0001f)
         val dir = tempDir()
         try {
-            MpegPs.extractAudioFile(ArrayByteReader(ps()), dir, checkActive = { throw CancellationException("취소") })
+            MpegPs.extractAudio(ArrayByteReader(ps()), dir, checkActive = { throw CancellationException("취소") })
             fail("취소가 전달되어야 한다")
         } catch (_: CancellationException) {
         }
         assertEquals(0, dir.listFiles()!!.size)
+    }
+
+    @Test fun extractAudio_continuesPastLongZeroFilledGap_atItsTime() {
+        val got = MpegPs.extractAudio(ArrayByteReader(ps(gapBefore = 10, gapBytes = 17 shl 20, missingSec = 600)), tempDir())
+        assertArrayEquals(aacEs, got.joined())
+        assertEquals(2, got.segments.size)
+        assertEquals(Pes.toUs(10 * tick + 600 * 90_000L), got.segments[1].startUs)
+    }
+
+    @Test fun timeSpanUs_isFirstToLastTimestamp_mpeg2AndMpeg1() {
+        for (mpeg1 in listOf(false, true)) {
+            val r = ArrayByteReader(ps(mpeg1 = mpeg1))
+            assertEquals(Pes.toUs(19 * tick), MpegPs.timeSpanUs(r, 0))
+        }
+        val gapped = ArrayByteReader(ps(gapBefore = 10, gapBytes = 9 shl 20, missingSec = 600))
+        assertEquals(Pes.toUs(19 * tick + 600 * 90_000L), MpegPs.timeSpanUs(gapped, 0))
     }
 }

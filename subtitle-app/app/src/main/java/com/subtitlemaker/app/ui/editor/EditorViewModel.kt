@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.subtitlemaker.app.App
+import com.subtitlemaker.app.audio.AudioReport
+import com.subtitlemaker.app.audio.AudioReports
 import com.subtitlemaker.app.audio.PcmCache
 import com.subtitlemaker.app.pipeline.AndroidPipelineEnv
 import com.subtitlemaker.app.pipeline.JobRestart
@@ -27,7 +29,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -38,6 +42,11 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
     val job: StateFlow<Job?> = app.store.observe(jobId).stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val segments: StateFlow<List<Segment>> = app.store.observeSegments(jobId).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val settings: StateFlow<AppSettings> = app.settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+
+    /** 소리 추출 기록. 소리를 새로 꺼낼 때마다(길이·단계가 바뀔 때) 다시 읽는다. */
+    val audioReport: StateFlow<AudioReport?> = job.map { it?.durationMs to it?.stage }.distinctUntilChanged()
+        .map { withContext(Dispatchers.IO) { AudioReports.load(app, jobId) } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** null이면 설정의 기본 모드를 쓴다. */
     val mode = MutableStateFlow<SubtitleMode?>(null)
@@ -116,7 +125,10 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
             JobScheduler.cancelLegacy(app, jobId)
             // 이 작업으로 맡겨 둔 자막 입힌 동영상은 지워질 자막으로 만들게 되므로 뺀다.
             app.burnIns.remove(jobId)
-            withContext(Dispatchers.IO) { PcmCache.clear(AndroidPipelineEnv.pcmFile(app, jobId)) }
+            withContext(Dispatchers.IO) {
+                PcmCache.clear(AndroidPipelineEnv.pcmFile(app, jobId))
+                AudioReports.delete(app, jobId)
+            }
             JobRestart.restart(app.store, jobId)
             JobScheduler.kick(app)
         }

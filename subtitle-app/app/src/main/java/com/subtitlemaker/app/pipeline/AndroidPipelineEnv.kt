@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import com.subtitlemaker.app.audio.PcmCache
 import com.subtitlemaker.app.audio.AudioExtractor
+import com.subtitlemaker.app.audio.AudioReports
 import com.subtitlemaker.app.audio.NoAudioTrackException
 import com.subtitlemaker.app.audio.PcmFile
 import com.subtitlemaker.app.audio.PcmSource
@@ -115,8 +116,10 @@ class AndroidPipelineEnv(
         // 그대로 다시 써서 같은 오류만 났다. 그런 사본이면 원본에서 새로 복사하게 한다(복사할 때 이 사본을 지운다).
         val structure = withContext(Dispatchers.IO) { runCatching { Mp4Repair.fixInPlace(video) }.getOrNull() }
         if (structure?.verdict == Mp4Verdict.NoMoov) throw StaleVideoCopyException(structure.describe())
+        AudioReports.delete(context, job.id)
         return try {
-            AudioExtractor(context).extract(video, out, onProgress).also { PcmCache.markComplete(out) }
+            AudioExtractor(context).extract(video, out, onProgress) { report -> AudioReports.save(context, job.id, report) }
+                .also { PcmCache.markComplete(out) }
         } catch (e: NoAudioTrackException) {
             // 원인을 좁힐 수 있게 파일 구조도 함께 보여 준다.
             if (structure == null) throw e
@@ -175,6 +178,7 @@ class AndroidPipelineEnv(
         fun deleteJobFiles(context: Context, jobId: Long) {
             videoDir(context).listFiles { f -> f.name.startsWith("$jobId.") }?.forEach { it.delete() }
             PcmCache.clear(pcmFile(context, jobId))
+            AudioReports.delete(context, jobId)
         }
 
         internal fun extensionFor(mime: String?, displayName: String): String {

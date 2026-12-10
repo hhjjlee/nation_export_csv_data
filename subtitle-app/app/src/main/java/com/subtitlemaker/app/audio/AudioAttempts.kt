@@ -8,6 +8,12 @@ import kotlinx.coroutines.CancellationException
 /** 소리를 16kHz mono PCM으로 꺼내는 한 가지 방법. [decode]는 꺼낸 샘플을 write로 넘긴다. */
 class AudioAttempt(val label: String, val decode: suspend (write: (ShortArray) -> Unit, onProgress: (Float) -> Unit) -> Unit)
 
+/**
+ * 소리 꺼내기 결과: 고른 방법, 꺼낸 길이, 기대한 길이(모르면 null), 끝까지 꺼냈는지, 그동안의 진단 기록(찾은 트랙,
+ * 방법별 실패·부족 이유).
+ */
+class AudioPick(val method: String, val samples: Long, val expectedSamples: Long?, val complete: Boolean, val notes: List<String>)
+
 /** 소리 꺼내기를 여러 방법으로 차례로 시도한다. 안드로이드 기본 디코더로는 소리가 안 나오는 동영상이 있다. */
 object AudioAttempts {
     /** 0.1초. 이보다 짧으면 소리를 꺼내지 못한 것으로 본다. */
@@ -17,6 +23,14 @@ object AudioAttempts {
     /** 동영상 트랙 길이(마이크로초) 중 가장 긴 것을 16kHz 샘플 수로. 모르면 null. */
     fun expectedSamples(durationsUs: List<Long>): Long? =
         durationsUs.filter { it > 0 }.maxOrNull()?.let { it * TARGET_RATE / 1_000_000 }
+
+    /**
+     * 동영상 길이를 아무도 모를 때 쓰는 "적어도 이만큼은 길다"(16kHz 샘플 수). 초당 25MB(200Mbps)보다 큰 동영상은
+     * 없다고 본다. 1.5GB 파일에서 소리가 12초만 나왔다면 잘린 것이다.
+     */
+    fun samplesForFileSize(bytes: Long): Long = maxOf(0L, bytes) * 8 / MAX_BITRATE * TARGET_RATE
+
+    private const val MAX_BITRATE = 200_000_000L
 
     /** 기대 길이의 90% 이상이거나 3초 안쪽으로 모자라면 끝까지 꺼낸 것으로 본다(오디오가 영상보다 조금 짧은 파일이 흔하다). */
     private fun isComplete(samples: Long, expected: Long?): Boolean =
@@ -38,11 +52,13 @@ object AudioAttempts {
         notes: List<String> = emptyList(),
         expectedSamples: Long? = null,
         onProgress: (Float) -> Unit = {},
+        onPicked: (AudioPick) -> Unit = {},
     ): PcmFile {
         val reasons = notes.toMutableList()
         val part = File(out.parentFile, out.name + ".part")
         val best = File(out.parentFile, out.name + ".best")
         var bestSamples = 0L
+        var bestLabel = ""
         try {
             for (attempt in attempts) {
                 part.delete()
@@ -59,15 +75,24 @@ object AudioAttempts {
                     reasons += "${attempt.label}: 소리 ${seconds(samples)}초"
                     continue
                 }
-                if (isComplete(samples, expectedSamples)) return save(part, out, onProgress)
+                if (isComplete(samples, expectedSamples)) {
+                    return save(part, out, onProgress).also {
+                        onPicked(AudioPick(attempt.label, samples, expectedSamples, true, reasons.toList()))
+                    }
+                }
                 reasons += "${attempt.label}: 소리 ${seconds(samples)}초 / 동영상 ${seconds(expectedSamples!!)}초"
                 if (samples > bestSamples) {
                     best.delete()
                     if (!part.renameTo(best)) throw IOException("PCM 파일을 저장하지 못했습니다.")
                     bestSamples = samples
+                    bestLabel = attempt.label
                 }
             }
-            if (bestSamples > 0) return save(best, out, onProgress)
+            if (bestSamples > 0) {
+                return save(best, out, onProgress).also {
+                    onPicked(AudioPick(bestLabel, bestSamples, expectedSamples, false, reasons.toList()))
+                }
+            }
         } finally {
             part.delete()
             best.delete()

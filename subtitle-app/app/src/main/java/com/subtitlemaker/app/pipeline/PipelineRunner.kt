@@ -109,7 +109,14 @@ class PipelineRunner(private val store: JobStore, private val env: PipelineEnv) 
                 report.set(start.toFloat() / chunks.size)
                 for (i in start until chunks.size) {
                     val c = chunks[i]
-                    val result = transcriber.transcribeChunk(pcm.read(c.startSample, c.sampleCount), settings.sourceLanguage) { p ->
+                    val samples = pcm.read(c.startSample, c.sampleCount)
+                    if (samples.all { it == 0.toShort() }) {
+                        // 재생 시각이 빈 구간을 채운 무음: 받아쓸 게 없다(보내면 요금만 들고, 모델이 헛말을 지어내기도 한다).
+                        store.appendChunk(id, emptyList(), i + 1, null)
+                        report.set((i + 1).toFloat() / chunks.size)
+                        continue
+                    }
+                    val result = transcriber.transcribeChunk(samples, settings.sourceLanguage) { p ->
                         report.set((i + p) / chunks.size)
                     }
                     val segments = TimestampMerger.offset(result.pieces, c.startMs).mapIndexed { k, p ->

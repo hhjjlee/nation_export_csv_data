@@ -125,6 +125,20 @@ class PipelineRunnerTest {
         assertTrue(j.inputTokens > 0)
     }
 
+    // 재생 시각이 빈 구간(0으로 채워진 다운로드 등)은 무음으로 채운다. 완전히 무음인 청크는 받아쓰기 요청을 보내지 않는다
+    // (요금·시간 낭비이고, 모델이 무음에서 헛말을 지어내기도 한다).
+    @Test fun allSilentChunk_isNotSentToTranscriber() = runTest {
+        val gapped = ArrayPcmSource(ShortArray(26 * TARGET_RATE) { i -> val sec = i / TARGET_RATE; if (sec in 8..15) 0 else (sec * 100).toShort() })
+        val r = PipelineRunner(store, FakeEnv(gapped, fakeTranscriber, fakeTranslator))
+        r.run(id)
+        val j = store.get(id)!!
+        assertEquals(Stage.DONE, j.stage)
+        assertEquals(3, j.chunkCount)
+        assertEquals(3, j.chunksDone)
+        assertEquals(listOf(0, 16), fakeTranscriber.chunkStartSecs)
+        assertEquals(4, store.segments(id).size)
+    }
+
     @Test fun failureMidway_keepsFinishedChunks_andResumes() = runTest {
         fakeTranscriber.failOnCall = 2
         runner.run(id)
