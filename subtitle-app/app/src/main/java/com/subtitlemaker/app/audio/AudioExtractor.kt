@@ -310,8 +310,14 @@ class AudioExtractor(private val context: Context) {
             }
             write(resampler.flush())
         } finally {
-            runCatching { codec?.stop() }
-            runCatching { codec?.release() }
+            try {
+                codec?.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                codec?.release()
+            } catch (_: Exception) {
+            }
             extractor.release()
         }
     }
