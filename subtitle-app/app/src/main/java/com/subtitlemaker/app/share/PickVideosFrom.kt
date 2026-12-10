@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.LabeledIntent
 import android.net.Uri
 import androidx.activity.result.contract.ActivityResultContract
 
@@ -14,22 +13,11 @@ object PickedVideos {
 }
 
 /**
- * 동영상을 고를 앱부터 고르게 한다: 휴대폰에 있는 파일 관리자·갤러리 등 동영상을 골라 줄 수 있는 앱 목록을 보여 주고,
- * 맨 앞에는 기본 파일 선택기를 둔다(여기서 고른 파일은 앱을 다시 켜도 읽을 수 있다). 고른 앱이 여러 개 고르기를 지원하면
- * 여러 개를 받는다.
+ * "동영상 가져오기" 목록에서 고른 앱([VideoSourceFinder.launchIntent])으로 동영상을 고르게 하고, 고른 파일들의 주소를 받는다.
+ * 고른 앱이 여러 개 고르기를 지원하면 여러 개를 받는다.
  */
-class PickVideosWithApp : ActivityResultContract<Unit, List<Uri>>() {
-    override fun createIntent(context: Context, input: Unit): Intent {
-        val fromApps = Intent(Intent.ACTION_GET_CONTENT)
-            .setType("video/*")
-            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        val documents = Intent(Intent.ACTION_OPEN_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("video/*")
-            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        return Intent.createChooser(fromApps, "동영상을 고를 앱을 선택하세요")
-            .putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(LabeledIntent(documents, context.packageName, "기본 파일 선택기", 0)))
-    }
+class PickVideosFrom : ActivityResultContract<Intent, List<Uri>>() {
+    override fun createIntent(context: Context, input: Intent): Intent = input
 
     override fun parseResult(resultCode: Int, intent: Intent?): List<Uri> {
         if (resultCode != Activity.RESULT_OK || intent == null) return emptyList()
@@ -49,6 +37,10 @@ object UriAccess {
         val read = Intent.FLAG_GRANT_READ_URI_PERMISSION
         if (runCatching { context.contentResolver.takePersistableUriPermission(uri, read) }.isSuccess) return
         if (uri.scheme != ContentResolver.SCHEME_CONTENT) return
-        runCatching { context.grantUriPermission(context.packageName, uri, read) }
+        try {
+            context.grantUriPermission(context.packageName, uri, read)
+        } catch (_: Exception) {
+            // 다시 부여할 수 없으면 받은 임시 권한으로 읽는다.
+        }
     }
 }

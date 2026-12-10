@@ -55,6 +55,11 @@ class HomeViewModel(private val app: App) : ViewModel() {
         }
     }
 
+    /** 동영상을 가져온 곳을 기억해 다음에 목록 맨 앞에 둔다. */
+    fun rememberSource(key: String) {
+        viewModelScope.launch { app.settings.update { it.copy(videoSource = key) } }
+    }
+
     fun toggle(id: Long) = selected.update { if (id in it) it - id else it + id }
 
     fun selectAll() {

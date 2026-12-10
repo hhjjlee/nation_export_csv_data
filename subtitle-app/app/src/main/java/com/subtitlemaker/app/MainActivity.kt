@@ -68,8 +68,10 @@ class MainActivity : ComponentActivity() {
             return
         }
         val action = intent.action
-        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
-        val items = sharedUris(intent).map { uri ->
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE && action != Intent.ACTION_VIEW) return
+        // 공유는 EXTRA_STREAM, 파일 관리자의 "다른 앱으로 열기"는 data로 온다.
+        val uris = if (action == Intent.ACTION_VIEW) listOfNotNull(intent.data) else sharedUris(intent)
+        val items = uris.map { uri ->
             // 보낸 앱이 "video/*"처럼 넓게 적었으면 실제 파일 형식을, 판별이 안 되면 보낸 앱의 값을 쓴다.
             val mime = runCatching { contentResolver.getType(uri) }.getOrNull()?.takeIf { it.startsWith("video/") } ?: intent.type
             SharedItem(uri.toString(), mime, JobStarter.queryDisplayName(this, uri))

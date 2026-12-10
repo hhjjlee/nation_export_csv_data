@@ -8,6 +8,40 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
 
+    <!-- "동영상 가져오기": 동영상을 골라 줄 앱(파일 관리자·갤러리)을 찾고, 고르기 화면이 없는 파일 관리자는 열어 준다. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <data android:scheme="file" android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.PICK" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <package android:name="com.alphainventor.filemanager" />
+        <package android:name="com.sec.android.app.myfiles" />
+        <package android:name="com.google.android.apps.nbu.files" />
+        <package android:name="com.mi.android.globalFileexplorer" />
+        <package android:name="com.android.fileexplorer" />
+        <package android:name="com.coloros.filemanager" />
+        <package android:name="com.cxinventor.file.explorer" />
+        <package android:name="com.lonelycatgames.Xplore" />
+        <package android:name="com.mixplorer" />
+        <package android:name="com.mixplorer.silver" />
+        <package android:name="pl.solidexplorer2" />
+        <package android:name="com.ghisler.android.TotalCommander" />
+        <package android:name="nextapp.fx" />
+        <package android:name="me.zhanghai.android.files" />
+        <package android:name="com.estrongs.android.pop" />
+        <package android:name="com.rhmsoft.fm" />
+        <package android:name="com.google.android.documentsui" />
+        <package android:name="com.android.documentsui" />
+    </queries>
+
     <application
         android:name=".App"
         android:allowBackup="false"
@@ -28,11 +62,26 @@
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="video/*" />
+                <!-- 파일 관리자는 .ts 등을 이런 형식으로 보내기도 한다(이름으로 동영상인지 다시 본다). -->
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="text/vnd.trolltech.linguist" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="video/*" />
+                <!-- 파일 관리자는 .ts 등을 이런 형식으로 보내기도 한다(이름으로 동영상인지 다시 본다). -->
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="text/vnd.trolltech.linguist" />
+            </intent-filter>
+            <!-- 파일 관리자의 "다른 앱으로 열기" -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="text/vnd.trolltech.linguist" />
             </intent-filter>
         </activity>
 

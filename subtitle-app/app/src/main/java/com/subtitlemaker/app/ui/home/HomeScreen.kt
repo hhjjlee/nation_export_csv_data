@@ -73,7 +73,9 @@ import com.subtitlemaker.app.model.SubtitleMode
 import com.subtitlemaker.app.pipeline.JobQueue
 import com.subtitlemaker.app.pipeline.displayName
 import com.subtitlemaker.app.pipeline.labelKo
-import com.subtitlemaker.app.share.PickVideosWithApp
+import com.subtitlemaker.app.share.PickVideosFrom
+import com.subtitlemaker.app.share.VideoSource
+import com.subtitlemaker.app.share.VideoSourceFinder
 import com.subtitlemaker.app.share.UriAccess
 import com.subtitlemaker.app.ui.SUBTITLE_MODES
 
@@ -108,13 +110,42 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
         snackbar.showSnackbar(m)
     }
 
-    // 파일 관리자·갤러리 등 동영상을 고를 앱을 먼저 고른다(맨 앞은 기본 파일 선택기).
-    val picker = rememberLauncherForActivityResult(remember { PickVideosWithApp() }) { uris ->
+    // "동영상 가져오기" 목록에서 고른 앱(파일 관리자·갤러리·기본 파일 선택기)으로 동영상을 고른다.
+    val picker = rememberLauncherForActivityResult(remember { PickVideosFrom() }) { uris ->
         if (uris.isNotEmpty()) {
             // 고른 파일을 나중에도 읽을 수 있게 권한을 유지한다(차례를 기다리는 동안이나 앱을 다시 켠 뒤).
             uris.forEach { UriAccess.keep(context, it) }
             vm.startAll(uris, onOpenJob)
         }
+    }
+    var showSources by remember { mutableStateOf(false) }
+    var guide by remember { mutableStateOf<VideoSource.OpenApp?>(null) }
+    fun pickWith(source: VideoSource) {
+        showSources = false
+        vm.rememberSource(source.key)
+        if (source is VideoSource.OpenApp) {
+            guide = source
+            return
+        }
+        val intent = VideoSourceFinder.launchIntent(context, source)
+        val ok = intent != null && runCatching { picker.launch(intent) }.isSuccess
+        if (!ok && source != VideoSource.System) {
+            vm.message.value = "${source.label}의 고르기 화면을 열 수 없어 기본 파일 선택기를 열게요."
+            val fallback = VideoSourceFinder.launchIntent(context, VideoSource.System)
+            if (fallback == null || runCatching { picker.launch(fallback) }.isFailure) vm.message.value = "파일 선택기를 열 수 없어요."
+        }
+    }
+    if (showSources) VideoSourceSheet(settings.videoSource, onDismiss = { showSources = false }, onPick = ::pickWith)
+    guide?.let { g ->
+        OpenAppGuide(
+            g,
+            onOpen = {
+                guide = null
+                val launch = VideoSourceFinder.launchIntent(context, g)
+                if (launch == null || runCatching { context.startActivity(launch) }.isFailure) vm.message.value = "${g.label}을(를) 열 수 없어요."
+            },
+            onDismiss = { guide = null },
+        )
     }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
         val mode = srtMode
@@ -160,9 +191,9 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
         floatingActionButton = {
             if (!selecting) {
                 ExtendedFloatingActionButton(
-                    onClick = { picker.launch(Unit) },
+                    onClick = { showSources = true },
                     icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                    text = { Text("동영상 선택") },
+                    text = { Text("동영상 가져오기") },
                 )
             }
         },

@@ -49,6 +49,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
             defaultMode = enumOr(this[DEFAULT_MODE], d.defaultMode),
             groqBaseUrl = this[GROQ_BASE_URL] ?: d.groqBaseUrl,
             groqModel = this[GROQ_MODEL] ?: d.groqModel,
+            videoSource = this[VIDEO_SOURCE]?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -63,6 +64,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         p[DEFAULT_MODE] = defaultMode.name
         p[GROQ_BASE_URL] = groqBaseUrl
         p[GROQ_MODEL] = groqModel
+        if (videoSource.isNullOrBlank()) p.remove(VIDEO_SOURCE) else p[VIDEO_SOURCE] = videoSource
     }
 
     private inline fun <reified T : Enum<T>> enumOr(name: String?, fallback: T): T =
@@ -79,5 +81,6 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         val DEFAULT_MODE = stringPreferencesKey("default_mode")
         val GROQ_BASE_URL = stringPreferencesKey("groq_base_url")
         val GROQ_MODEL = stringPreferencesKey("groq_model")
+        val VIDEO_SOURCE = stringPreferencesKey("video_source")
     }
 }

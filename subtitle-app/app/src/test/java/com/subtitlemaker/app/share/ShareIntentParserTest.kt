@@ -29,7 +29,30 @@ class ShareIntentParserTest {
         assertTrue(ShareIntentParser.parse(send, emptyList()) is ShareResult.Rejected)
     }
 
-    @Test fun view_ignored() = assertNull(ShareIntentParser.parse("android.intent.action.VIEW", listOf(SharedItem("content://a/1", "video/mp4", null))))
+    @Test fun otherActions_ignored() = assertNull(ShareIntentParser.parse("android.intent.action.MAIN", listOf(SharedItem("content://a/1", "video/mp4", null))))
+
+    // ---- 파일 관리자에서 "다른 앱으로 열기"·공유 ----
+
+    @Test fun view_video_accepted() = assertEquals(
+        ShareResult.Videos(listOf(SharedVideo("content://fm/1", "a.mkv"))),
+        ShareIntentParser.parse("android.intent.action.VIEW", listOf(SharedItem("content://fm/1", "video/x-matroska", "a.mkv"))),
+    )
+
+    // 파일 관리자는 .ts·.m2ts를 "application/octet-stream"이나 Qt 번역 파일 형식으로 알려 주기도 한다: 이름으로 알아본다.
+    @Test fun mislabelledVideo_acceptedByName() {
+        for ((mime, name) in listOf("application/octet-stream" to "clip.ts", "text/vnd.trolltech.linguist" to "b.TS", null to "c.m2ts", "*/*" to "d.mkv")) {
+            assertEquals(
+                "$mime $name",
+                ShareResult.Videos(listOf(SharedVideo("content://fm/1", name))),
+                ShareIntentParser.parse(send, listOf(SharedItem("content://fm/1", mime, name))),
+            )
+        }
+    }
+
+    @Test fun unknownTypeWithoutVideoName_rejected() {
+        assertTrue(ShareIntentParser.parse(send, listOf(SharedItem("content://fm/1", "application/octet-stream", "doc.pdf"))) is ShareResult.Rejected)
+        assertTrue(ShareIntentParser.parse(send, listOf(SharedItem("content://fm/1", "application/octet-stream", null))) is ShareResult.Rejected)
+    }
 
     // ---- 여러 개를 한꺼번에 공유받기 ----
 
