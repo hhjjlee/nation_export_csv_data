@@ -9,7 +9,7 @@ object AudioReports {
 
     /** 실패해도 작업은 계속한다(진단 기록일 뿐이다). */
     fun save(context: Context, jobId: Long, report: AudioReport) {
-        runCatching {
+        try {
             val f = file(context, jobId)
             f.parentFile?.mkdirs()
             val tmp = File(f.parentFile, f.name + ".tmp")
@@ -18,6 +18,7 @@ object AudioReports {
                 f.delete()
                 tmp.renameTo(f)
             }
+        } catch (_: Exception) {
         }
     }
 

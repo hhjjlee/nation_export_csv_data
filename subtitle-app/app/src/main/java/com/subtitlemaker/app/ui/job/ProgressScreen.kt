@@ -127,8 +127,9 @@ private fun FailureCard(job: Job, onRetry: () -> Unit, onOpenSettings: () -> Uni
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
             // 알 수 없는 오류·모델 오류·소리 오류는 자세한 설명(대신 쓸 모델, 찾은 트랙 등)도 보여 준다.
-            if (kind.showsDetail() && !job.errorMessage.isNullOrBlank()) {
-                Text(job.errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+            val detail = job.errorMessage
+            if (kind.showsDetail() && !detail.isNullOrBlank()) {
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
             }
             Text(
                 "끝난 부분은 남아 있어서 다시 시도하면 이어서 해요.",

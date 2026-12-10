@@ -13,4 +13,5 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "subtitle-app"
+include(":core")
 include(":app")

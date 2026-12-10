@@ -87,7 +87,10 @@ object Notifications {
     /** 1.0.7 이하가 작업마다 띄우던 진행 알림(10000번대)이 업데이트 중에 멈춰 남아 있으면 지운다. */
     fun clearLegacyProgress(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
-        runCatching { nm.activeNotifications.filter { it.id in 10_000 until 20_000 }.forEach { nm.cancel(it.id) } }
+        try {
+            nm.activeNotifications.filter { it.id in 10_000 until 20_000 }.forEach { nm.cancel(it.id) }
+        } catch (_: Exception) {
+        }
     }
 
     /** 대기열 처리기가 끝날 때 진행 알림을 지운다. */

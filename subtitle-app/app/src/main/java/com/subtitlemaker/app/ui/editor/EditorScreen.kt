@@ -371,8 +371,9 @@ private fun SegmentRow(seg: Segment, active: Boolean, onSeek: () -> Unit, onAnch
         Column(Modifier.weight(1f)) {
             Text("${TimeText.format(seg.startMs)} → ${TimeText.format(seg.endMs)}", style = MaterialTheme.typography.labelSmall)
             Text(seg.source, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (seg.korean != null) {
-                Text(seg.korean, style = MaterialTheme.typography.bodyLarge)
+            val korean = seg.korean
+            if (korean != null) {
+                Text(korean, style = MaterialTheme.typography.bodyLarge)
             } else {
                 Text("번역 없음", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }

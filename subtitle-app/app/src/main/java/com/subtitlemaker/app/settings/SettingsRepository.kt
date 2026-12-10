@@ -63,11 +63,11 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         p[GEMINI_TRANSLATE_MODEL] = geminiTranslateModel
         p[CLAUDE_MODEL] = claudeModel
         p[LOCAL_MODEL] = localModel.name
-        if (sourceLanguage.isNullOrBlank()) p.remove(SOURCE_LANGUAGE) else p[SOURCE_LANGUAGE] = sourceLanguage
+        sourceLanguage.let { if (it.isNullOrBlank()) p.remove(SOURCE_LANGUAGE) else p[SOURCE_LANGUAGE] = it }
         p[DEFAULT_MODE] = defaultMode.name
         p[GROQ_BASE_URL] = groqBaseUrl
         p[GROQ_MODEL] = groqModel
-        if (videoSource.isNullOrBlank()) p.remove(VIDEO_SOURCE) else p[VIDEO_SOURCE] = videoSource
+        videoSource.let { if (it.isNullOrBlank()) p.remove(VIDEO_SOURCE) else p[VIDEO_SOURCE] = it }
         p[AUTO_BURN_IN] = autoBurnIn
         p[THEME] = theme.name
     }
