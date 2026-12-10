@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -329,6 +331,7 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
                     "영상에서 말소리가 시작되는 곳을 찾아 자막 시간을 고쳐요. 폰 안에서만 하니 API 비용이 들지 않고, " +
                         "‘되돌리기’로 언제든 되돌릴 수 있어요.\n\n배경음악이나 효과음이 큰 영상은 잘 맞지 않을 수 있어요. " +
                         "그럴 때는 대사가 시작될 때 그 줄의 ◎ 단추를 눌러 직접 맞춰 보세요.",
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
             },
             confirmButton = {

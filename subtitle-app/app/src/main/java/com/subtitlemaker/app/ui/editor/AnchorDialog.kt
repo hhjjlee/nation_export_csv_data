@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -41,7 +43,8 @@ fun AnchorDialog(seg: Segment, positionMs: Long, onDismiss: () -> Unit, onConfir
         onDismissRequest = onDismiss,
         title = { Text("이 줄을 지금 재생 위치에 맞출까요?") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // 화면이 작거나 눕혀 있으면 다 들어가지 않으니 밀어 볼 수 있게 한다.
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(seg.korean ?: seg.source, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
                 Text(
                     "지금 자막 ${TimeText.format(seg.startMs)}\n재생 위치 ${TimeText.format(positionMs)}",
