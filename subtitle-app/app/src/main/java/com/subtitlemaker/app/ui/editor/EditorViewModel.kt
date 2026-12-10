@@ -93,6 +93,7 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
         viewModelScope.launch {
             message.value = try {
                 SrtExporter(app).write(uri, app.store.segments(jobId), mode)
+                app.outputs.srtSaved(jobId)
                 "SRT 파일을 저장했어요."
             } catch (e: CancellationException) {
                 throw e
@@ -125,6 +126,8 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
             JobScheduler.cancelLegacy(app, jobId)
             // 이 작업으로 맡겨 둔 자막 입힌 동영상은 지워질 자막으로 만들게 되므로 뺀다.
             app.burnIns.remove(jobId)
+            // 예전 자막으로 저장한 파일 기록은 새 자막과 맞지 않는다.
+            app.outputs.forget(jobId)
             withContext(Dispatchers.IO) {
                 PcmCache.clear(AndroidPipelineEnv.pcmFile(app, jobId))
                 AudioReports.delete(app, jobId)

@@ -83,6 +83,12 @@ class BurnInWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 notify.cancel()
             }
         }
+        // 작업 목록의 "자막 입힌 영상 있음/만들기 실패" 표시. 대기열에서 빼기 전에 남겨 표시가 비지 않게 한다.
+        when (outcome) {
+            is ExportOutcome.Done -> app.outputs.burned(job.id, outcome.value.toString())
+            is ExportOutcome.Failed -> app.outputs.burnFailed(job.id)
+            ExportOutcome.Cancelled -> {}
+        }
         queue.remove(job.id)
         queue.progress.value = null
         when (outcome) {

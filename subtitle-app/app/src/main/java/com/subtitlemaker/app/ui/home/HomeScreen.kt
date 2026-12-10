@@ -5,11 +5,13 @@ package com.subtitlemaker.app.ui.home
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
@@ -43,6 +46,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -57,11 +61,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.subtitlemaker.app.app
@@ -72,7 +79,6 @@ import com.subtitlemaker.app.export.BurnInState
 import com.subtitlemaker.app.model.SubtitleMode
 import com.subtitlemaker.app.pipeline.JobQueue
 import com.subtitlemaker.app.pipeline.displayName
-import com.subtitlemaker.app.pipeline.labelKo
 import com.subtitlemaker.app.share.PickVideosFrom
 import com.subtitlemaker.app.share.VideoSource
 import com.subtitlemaker.app.share.VideoSourceFinder
@@ -90,6 +96,10 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val burnIns by vm.burnIns.collectAsStateWithLifecycle()
     val burnProgress by vm.burnProgress.collectAsStateWithLifecycle()
+    val outputs by vm.outputs.collectAsStateWithLifecycle()
+    val counts by vm.segmentCounts.collectAsStateWithLifecycle()
+    val files by vm.files.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.recheckFiles() }
     val selectedIds by vm.selected.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
 
@@ -224,7 +234,7 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
                         Text("아직 만든 자막이 없어요.", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "아래 ‘동영상 선택’을 눌러 파일 관리자·갤러리 등 원하는 앱에서 동영상을 고르거나, 그 앱에서 동영상을 이 앱으로 공유하세요. 여러 개를 한꺼번에 골라도 돼요.",
+                            "아래 ‘동영상 가져오기’를 눌러 파일 관리자·갤러리 등 원하는 앱에서 동영상을 고르거나, 그 앱에서 동영상을 이 앱으로 공유하세요. 여러 개를 한꺼번에 골라도 돼요.",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
@@ -239,10 +249,13 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
                 }
             }
             items(jobs, key = { it.id }) { job ->
+                val burn = BurnInQueue.stateOf(job.id, burnIns, burnProgress)
+                val f = files[job.id]
                 JobRow(
                     job = job,
-                    ahead = queuePos[job.id],
-                    burn = BurnInQueue.stateOf(job.id, burnIns, burnProgress),
+                    status = JobMarks.status(job, queuePos[job.id], counts[job.id]),
+                    marks = JobMarks.marks(job, outputs[job.id], burn, f?.burnedExists, f?.audioShort == true),
+                    burn = burn,
                     selecting = selecting,
                     checked = job.id in selectedIds,
                     onClick = { if (selecting) vm.toggle(job.id) else onOpenJob(job.id) },
@@ -326,10 +339,35 @@ private fun RowScope.BatchAction(icon: ImageVector, label: String, onClick: () -
     }
 }
 
+/** 작업 목록의 작은 표시: 다 된 것(✓)은 채운 색, 주의(⚠)는 오류 색, 아직 안 한 것은 테두리만. */
+@Composable
+private fun MarkChip(mark: JobMark) {
+    val scheme = MaterialTheme.colorScheme
+    val (bg, fg) = when (mark.tone) {
+        MarkTone.DONE -> scheme.primaryContainer to scheme.onPrimaryContainer
+        MarkTone.WARN -> scheme.errorContainer to scheme.onErrorContainer
+        MarkTone.INFO -> Color.Transparent to scheme.onSurfaceVariant
+    }
+    val prefix = when (mark.tone) {
+        MarkTone.DONE -> "✓ "
+        MarkTone.WARN -> "⚠ "
+        MarkTone.INFO -> ""
+    }
+    Surface(
+        color = bg,
+        contentColor = fg,
+        shape = RoundedCornerShape(50),
+        border = if (mark.tone == MarkTone.INFO) BorderStroke(1.dp, scheme.outlineVariant) else null,
+    ) {
+        Text(prefix + mark.text, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+    }
+}
+
 @Composable
 private fun JobRow(
     job: Job,
-    ahead: Int?,
+    status: String,
+    marks: List<JobMark>,
     burn: BurnInState?,
     selecting: Boolean,
     checked: Boolean,
@@ -350,11 +388,13 @@ private fun JobRow(
             Column(Modifier.weight(1f)) {
                 Text(job.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    if (job.stage == Stage.QUEUED) "대기 중 · " + JobQueue.waitingText(ahead) else job.stage.labelKo(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (marks.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        marks.forEach { MarkChip(it) }
+                    }
+                }
                 if (job.stage in setOf(Stage.COPYING, Stage.EXTRACTING, Stage.TRANSCRIBING, Stage.TRANSLATING)) {
                     Spacer(Modifier.height(8.dp))
                     LinearProgressIndicator(progress = { job.progress }, modifier = Modifier.fillMaxWidth())

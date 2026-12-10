@@ -4,10 +4,14 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.subtitlemaker.app.App
+import com.subtitlemaker.app.audio.AudioReports
 import com.subtitlemaker.app.data.Job
+import com.subtitlemaker.app.data.SegmentCount
 import com.subtitlemaker.app.data.Stage
 import com.subtitlemaker.app.export.BurnInRequest
 import com.subtitlemaker.app.export.BurnInScheduler
+import com.subtitlemaker.app.export.BurnedVideos
+import com.subtitlemaker.app.export.JobOutput
 import com.subtitlemaker.app.export.SrtExporter
 import com.subtitlemaker.app.export.SrtFileName
 import com.subtitlemaker.app.model.SubtitleMode
@@ -19,13 +23,20 @@ import com.subtitlemaker.app.share.JobStarter
 import com.subtitlemaker.app.transcribe.TranscriberId
 import com.subtitlemaker.app.translate.TranslatorId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** 완성된 작업의 파일 상태: 자막 입힌 동영상이 갤러리에 아직 있는지(모르면 null), 소리가 일부만 나왔는지. */
+data class JobFiles(val burnedExists: Boolean?, val audioShort: Boolean)
 
 class HomeViewModel(private val app: App) : ViewModel() {
     val jobs: StateFlow<List<Job>> = app.store.observeAll()
@@ -34,6 +45,27 @@ class HomeViewModel(private val app: App) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettings())
     val burnIns: StateFlow<List<BurnInRequest>> = app.burnIns.requests
     val burnProgress: StateFlow<Pair<Long, Float>?> = app.burnIns.progress
+
+    /** 작업마다 자막 파일을 저장했는지, 자막 입힌 동영상을 만들었는지(작업 목록 표시). */
+    val outputs: StateFlow<Map<Long, JobOutput>> = app.outputs.all
+    val segmentCounts: StateFlow<Map<Long, SegmentCount>> = app.store.observeSegmentCounts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    private val recheck = MutableStateFlow(0)
+
+    /** 완성된 작업의 파일 상태. 갤러리를 들여다봐야 해서 IO에서 읽고, 화면에 돌아올 때([recheckFiles]) 다시 본다. */
+    val files: StateFlow<Map<Long, JobFiles>> = combine(
+        app.store.observeAll().map { l -> l.filter { it.stage == Stage.DONE }.map { it.id to it.displayName } }.distinctUntilChanged(),
+        app.outputs.all,
+        recheck,
+    ) { done, outs, _ ->
+        done.associate { (id, name) ->
+            id to JobFiles(BurnedVideos.exists(app, outs[id], name), AudioReports.load(app, id)?.short == true)
+        }
+    }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    /** 그사이 갤러리에서 자막 입힌 동영상을 지웠을 수 있다. */
+    fun recheckFiles() = recheck.update { it + 1 }
 
     /** 지금 고른 엔진에 필요한데 아직 없는 키(첫 번째). */
     val missingKey: StateFlow<ApiKeyType?> = app.settings.settings
@@ -101,6 +133,7 @@ class HomeViewModel(private val app: App) : ViewModel() {
             for (j in targets) {
                 try {
                     exporter.writeInto(tree, SrtFileName.of(j.displayName, mode), app.store.segments(j.id), mode)
+                    app.outputs.srtSaved(j.id)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -149,6 +182,7 @@ class HomeViewModel(private val app: App) : ViewModel() {
         app.burnIns.remove(job.id)
         app.store.delete(job.id)
         AndroidPipelineEnv.deleteJobFiles(app, job.id)
+        app.outputs.forget(job.id)
     }
 
     companion object {

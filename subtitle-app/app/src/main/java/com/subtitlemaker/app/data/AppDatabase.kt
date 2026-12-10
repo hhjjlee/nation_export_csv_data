@@ -44,6 +44,9 @@ data class SegmentEntity(
     val korean: String?,
 )
 
+/** 작업마다 자막 줄 수(세그먼트 표를 묶어 센 결과). */
+data class SegmentCountRow(val jobId: Long, val lines: Int, val untranslated: Int)
+
 @Dao
 interface JobDao {
     @Insert suspend fun insert(job: JobEntity): Long
@@ -63,6 +66,13 @@ interface JobDao {
     @Query("SELECT * FROM segments WHERE jobId = :jobId ORDER BY idx") suspend fun segments(jobId: Long): List<SegmentEntity>
 
     @Query("SELECT * FROM segments WHERE jobId = :jobId ORDER BY idx") fun observeSegments(jobId: Long): Flow<List<SegmentEntity>>
+
+    @Query(
+        "SELECT jobId, COUNT(*) AS lines, " +
+            "SUM(CASE WHEN korean IS NULL OR TRIM(korean) = '' THEN 1 ELSE 0 END) AS untranslated " +
+            "FROM segments GROUP BY jobId",
+    )
+    fun observeSegmentCounts(): Flow<List<SegmentCountRow>>
 
     @Query("UPDATE segments SET korean = :korean WHERE jobId = :jobId AND idx = :idx")
     suspend fun setKorean(jobId: Long, idx: Int, korean: String)

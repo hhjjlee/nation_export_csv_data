@@ -39,6 +39,9 @@ class InMemoryJobStore : JobStore {
 
     override suspend fun segments(id: Long): List<Segment> = segs.value[id].orEmpty().sortedBy { it.index }
     override fun observeSegments(id: Long): Flow<List<Segment>> = segs.map { m -> m[id].orEmpty().sortedBy { it.index } }
+    override fun observeSegmentCounts(): Flow<Map<Long, SegmentCount>> = segs.map { m ->
+        m.filterValues { it.isNotEmpty() }.mapValues { (_, l) -> SegmentCount(l.size, l.count { it.korean.isNullOrBlank() }) }
+    }
 
     override suspend fun setKorean(id: Long, byIndex: Map<Int, String>) {
         segs.update { m -> m + (id to m[id].orEmpty().map { s -> byIndex[s.index]?.let { s.copy(korean = it) } ?: s }) }

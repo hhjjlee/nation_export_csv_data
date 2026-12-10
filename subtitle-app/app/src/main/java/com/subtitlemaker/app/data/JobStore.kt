@@ -16,6 +16,9 @@ interface JobStore {
     suspend fun appendChunk(id: Long, pieces: List<Segment>, chunksDone: Int, chunkLanguage: String?)
     suspend fun segments(id: Long): List<Segment>
     fun observeSegments(id: Long): Flow<List<Segment>>
+
+    /** 작업마다 자막 줄 수와 번역이 빈 줄 수. 세그먼트가 하나도 없는 작업은 빠진다. */
+    fun observeSegmentCounts(): Flow<Map<Long, SegmentCount>>
     suspend fun setKorean(id: Long, byIndex: Map<Int, String>)
     suspend fun replaceSegments(id: Long, segments: List<Segment>)
     suspend fun delete(id: Long)
