@@ -44,6 +44,7 @@ import com.subtitlemaker.app.data.Stage
 import com.subtitlemaker.app.settings.AppSettings
 import com.subtitlemaker.app.transcribe.TranscriberId
 import com.subtitlemaker.app.translate.TranslatorId
+import com.subtitlemaker.app.ui.billingEngineOf
 import com.subtitlemaker.app.ui.messageKo
 import com.subtitlemaker.app.ui.showsDetail
 
@@ -115,7 +116,13 @@ private fun FailureCard(job: Job, onRetry: () -> Unit, onOpenSettings: () -> Uni
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                kind.messageKo(if (kind == ErrorKind.MISSING_KEY) job.errorMessage else null),
+                kind.messageKo(
+                    when (kind) {
+                        ErrorKind.MISSING_KEY -> job.errorMessage
+                        ErrorKind.BILLING -> billingEngineOf(job.errorMessage)
+                        else -> null
+                    },
+                ),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )

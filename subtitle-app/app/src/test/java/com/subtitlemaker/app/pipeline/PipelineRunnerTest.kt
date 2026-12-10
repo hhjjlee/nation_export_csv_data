@@ -331,4 +331,7 @@ class PipelineRunnerTest {
         assertEquals(0, env.copyCalls)
         assertEquals(Stage.CANCELLED, store.get(id)!!.stage)
     }
+
+    @Test fun errorKind_billing() =
+        assertEquals(ErrorKind.BILLING, PipelineRunner.errorKindOf(ApiError.Billing(402, "depleted")))
 }

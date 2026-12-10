@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class GeminiModelChooserTest {
@@ -149,5 +150,20 @@ class GeminiModelChooserTest {
             }
         }
         assertEquals("ok:gemini-3.8-flash", result)
+    }
+
+    // 잔액 부족은 계정 전체의 문제라 다른 모델로 바꿔도 같다: 바꾸지 않고 바로 알린다.
+    @Test fun billing_doesNotSwitchModels() = runTest {
+        val chooser = GeminiModelChooser("gemini-2.5-flash", listModels = { listed }) { _, _ -> }
+        val tried = mutableListOf<String>()
+        try {
+            chooser.run { m ->
+                tried += m
+                throw ApiError.Billing(402, "Your prepayment credits are depleted.")
+            }
+            fail("잔액 부족은 그대로 올라와야 한다")
+        } catch (_: ApiError.Billing) {
+        }
+        assertEquals(listOf("gemini-2.5-flash"), tried)
     }
 }

@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class RetryTest {
@@ -65,5 +66,41 @@ class RetryTest {
         val gone = httpError(404, null, """{"error":{"code":404,"message":"This model models/x is no longer available."}}""")
         assertEquals("This model models/x is no longer available.", (gone as ApiError.ModelUnavailable).detail)
         assertEquals("HTTP 404", (httpError(404, null, "<html>") as ApiError.ModelUnavailable).detail)
+    }
+
+    // 실제 휴대폰에서 받은 Gemini 402 응답 그대로: 선불 크레딧이 다 떨어졌다.
+    private val prepaid = """{
+  "error": {
+    "code": 402,
+    "message": "Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay.",
+    "status": "RESOURCE_EXHAUSTED"
+  }
+}"""
+
+    @Test fun http402_isBilling_withGoogleMessage() {
+        val e = httpError(402, null, prepaid)
+        assertTrue(e is ApiError.Billing)
+        assertEquals(402, (e as ApiError.Billing).code)
+        assertTrue(e.detail, e.detail.startsWith("Your prepayment credits are depleted."))
+    }
+
+    // Anthropic은 잔액이 모자라면 400과 "credit balance is too low"를 준다.
+    @Test fun claudeLowCredit_isBilling() {
+        val body = """400: {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}"""
+        assertTrue(httpError(400, null, body) is ApiError.Billing)
+    }
+
+    // 잔액이 없으면 기다려도 소용없으니 다시 시도하지 않는다.
+    @Test fun billing_isNotRetried() = runTest {
+        var calls = 0
+        try {
+            withRetry(sleep = {}) {
+                calls++
+                throw ApiError.Billing(402, "depleted")
+            }
+            fail("잔액 부족은 그대로 올라와야 한다")
+        } catch (_: ApiError.Billing) {
+        }
+        assertEquals(1, calls)
     }
 }

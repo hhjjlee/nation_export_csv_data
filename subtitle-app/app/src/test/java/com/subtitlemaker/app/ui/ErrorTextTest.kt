@@ -26,7 +26,23 @@ class ErrorTextTest {
 
     // 소리 오류도 무엇을 찾았고 왜 실패했는지 보여 준다(원인을 알 수 있게).
     @Test fun detailShown_forKindsWithUsefulDetail() = assertEquals(
-        setOf(ErrorKind.UNKNOWN, ErrorKind.MODEL_UNAVAILABLE, ErrorKind.NO_AUDIO, ErrorKind.NETWORK, ErrorKind.BROKEN_VIDEO),
+        setOf(ErrorKind.UNKNOWN, ErrorKind.MODEL_UNAVAILABLE, ErrorKind.NO_AUDIO, ErrorKind.NETWORK, ErrorKind.BROKEN_VIDEO, ErrorKind.BILLING),
         ErrorKind.entries.filter { it.showsDetail() }.toSet(),
     )
+
+    // 잔액 부족: 알 수 없는 오류가 아니라 무엇을 해야 하는지 알려 준다(어느 엔진인지 넣는다).
+    @Test fun billing_saysCreditsRanOut_andWhatToDo() {
+        val m = ErrorKind.BILLING.messageKo("Gemini")
+        assertTrue(m, m.contains("Gemini") && m.contains("크레딧") && m.contains("충전"))
+        assertTrue(m, m.contains("설정") && m.contains("다른"))
+        val plain = ErrorKind.BILLING.messageKo()
+        assertTrue(plain, plain.contains("API") && plain.contains("크레딧"))
+    }
+
+    @Test fun billingEngine_fromServerMessage() {
+        assertEquals("Gemini", billingEngineOf("Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects"))
+        assertEquals("Claude", billingEngineOf("Your credit balance is too low to access the Anthropic API."))
+        assertEquals(null, billingEngineOf("HTTP 402"))
+        assertEquals(null, billingEngineOf(null))
+    }
 }
