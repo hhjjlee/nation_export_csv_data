@@ -260,7 +260,8 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
                             }
                             TextButton(onClick = { noticeOpen = !noticeOpen }) { Text(if (noticeOpen) "접기" else "원인 보기") }
                         }
-                        if (warn) TextButton(onClick = { player.pause(); confirmRestart = true }) { Text("자막 처음부터 다시 만들기") }
+                        // 파일이 덜 받아졌으면 다시 만들어도 같으므로 단추를 보여 주지 않는다.
+                        if (warn && !notice.incompleteFile) TextButton(onClick = { player.pause(); confirmRestart = true }) { Text("자막 처음부터 다시 만들기") }
                     }
                 }
             }

@@ -30,11 +30,20 @@ object JobMarks {
     /**
      * 완성된 작업의 표시. [burn]: 자막 입힌 동영상을 만드는 중·기다리는 중이면 그 상태(그때는 아래 진행 줄이 따로 보여 표시를
      * 달지 않는다). [burnedExists]: 갤러리에 자막 입힌 동영상이 있는지(모르면 null). [audioShort]: 소리가 일부만 나왔다.
+     * [fileIncomplete]: 그 까닭이 동영상 파일이 덜 받아졌기 때문이다.
      */
-    fun marks(job: Job, output: JobOutput?, burn: BurnInState?, burnedExists: Boolean?, audioShort: Boolean): List<JobMark> {
+    fun marks(
+        job: Job,
+        output: JobOutput?,
+        burn: BurnInState?,
+        burnedExists: Boolean?,
+        audioShort: Boolean,
+        fileIncomplete: Boolean = false,
+    ): List<JobMark> {
         if (job.stage != Stage.DONE) return emptyList()
         val marks = mutableListOf(JobMark("완성", MarkTone.DONE))
-        if (audioShort) marks += JobMark("소리 일부만", MarkTone.WARN)
+        if (fileIncomplete) marks += JobMark("파일 덜 받아짐", MarkTone.WARN)
+        else if (audioShort) marks += JobMark("소리 일부만", MarkTone.WARN)
         marks += if (output?.srtSavedAt != null) JobMark("자막 파일 저장함", MarkTone.DONE) else JobMark("자막 파일 저장 안 함", MarkTone.INFO)
         if (burn == null) {
             marks += when {

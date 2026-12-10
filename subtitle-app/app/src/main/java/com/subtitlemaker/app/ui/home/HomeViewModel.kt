@@ -37,7 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** 완성된 작업의 파일 상태: 자막 입힌 동영상이 갤러리에 아직 있는지(모르면 null), 소리가 일부만 나왔는지. */
-data class JobFiles(val burnedExists: Boolean?, val audioShort: Boolean)
+data class JobFiles(val burnedExists: Boolean?, val audioShort: Boolean, val fileIncomplete: Boolean = false)
 
 class HomeViewModel(private val app: App) : ViewModel() {
     val jobs: StateFlow<List<Job>> = app.store.observeAll()
@@ -61,7 +61,8 @@ class HomeViewModel(private val app: App) : ViewModel() {
         recheck,
     ) { done, outs, _ ->
         done.associate { (id, name) ->
-            id to JobFiles(BurnedVideos.exists(app, outs[id], name), AudioReports.load(app, id)?.short == true)
+            val report = AudioReports.load(app, id)
+            id to JobFiles(BurnedVideos.exists(app, outs[id], name), report?.short == true, report?.incompleteFile == true)
         }
     }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 

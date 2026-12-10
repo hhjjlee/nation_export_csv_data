@@ -14,5 +14,12 @@ object AudioLengthCheck {
             "아래 \"자막 처음부터 다시 만들기\"로 다시 시도해 보세요."
     }
 
+    /** 동영상 파일이 덜 받아져 소리가 짧을 때: 다시 만들어도 같으니 원본을 다시 받으라고 한다. [percent]: 내용이 있는 앞부분(%). */
+    fun incompleteFileWarning(audioMs: Long, videoMs: Long, percent: Int?): String =
+        "오디오 ${sec(audioMs)} / 영상 ${sec(videoMs)} — 동영상 파일이 덜 받아졌어요. " +
+            (if (percent != null) "파일의 앞 $percent%까지만 내용이 있고 그 뒤는 비어 있어서(0으로 채워짐), " else "파일의 뒷부분이 없어서, ") +
+            "다시 만들어도 결과가 같아요(다른 플레이어에서도 앞부분만 재생돼요). " +
+            "원본을 끝까지 다시 내려받은 뒤 새로 등록해 주세요."
+
     private fun sec(ms: Long) = String.format(Locale.ROOT, "%.0f초", ms / 1000.0)
 }

@@ -261,7 +261,7 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
                 JobRow(
                     job = job,
                     status = JobMarks.status(job, queuePos[job.id], counts[job.id]),
-                    marks = JobMarks.marks(job, outputs[job.id], burn, f?.burnedExists, f?.audioShort == true),
+                    marks = JobMarks.marks(job, outputs[job.id], burn, f?.burnedExists, f?.audioShort == true, f?.fileIncomplete == true),
                     burn = burn,
                     selecting = selecting,
                     checked = job.id in selectedIds,

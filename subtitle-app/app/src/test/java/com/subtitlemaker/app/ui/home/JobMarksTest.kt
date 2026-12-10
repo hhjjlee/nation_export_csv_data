@@ -64,4 +64,9 @@ class JobMarksTest {
         assertTrue(texts(stage = Stage.TRANSLATING).isEmpty())
         assertTrue(texts(stage = Stage.FAILED, output = JobOutput(srtSavedAt = 1)).isEmpty())
     }
+
+    @Test fun done_fileIncomplete_saysSoInsteadOfSoundShort() {
+        val t = JobMarks.marks(job(), null, null, null, audioShort = true, fileIncomplete = true).map { it.text }
+        assertTrue(t.toString(), "파일 덜 받아짐" in t && "소리 일부만" !in t)
+    }
 }
