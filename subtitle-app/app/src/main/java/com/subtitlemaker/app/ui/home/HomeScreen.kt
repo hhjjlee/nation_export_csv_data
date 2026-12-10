@@ -2,7 +2,6 @@
 
 package com.subtitlemaker.app.ui.home
 
-import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -74,6 +73,8 @@ import com.subtitlemaker.app.model.SubtitleMode
 import com.subtitlemaker.app.pipeline.JobQueue
 import com.subtitlemaker.app.pipeline.displayName
 import com.subtitlemaker.app.pipeline.labelKo
+import com.subtitlemaker.app.share.PickVideosWithApp
+import com.subtitlemaker.app.share.UriAccess
 import com.subtitlemaker.app.ui.SUBTITLE_MODES
 
 private enum class BatchExport { SRT, VIDEO }
@@ -107,15 +108,11 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
         snackbar.showSnackbar(m)
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    // 파일 관리자·갤러리 등 동영상을 고를 앱을 먼저 고른다(맨 앞은 기본 파일 선택기).
+    val picker = rememberLauncherForActivityResult(remember { PickVideosWithApp() }) { uris ->
         if (uris.isNotEmpty()) {
-            uris.forEach { uri ->
-                try {
-                    // 고른 파일은 나중에(앱 재시작 후에도) 다시 읽을 수 있게 권한을 유지한다.
-                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                } catch (_: SecurityException) {
-                }
-            }
+            // 고른 파일을 나중에도 읽을 수 있게 권한을 유지한다(차례를 기다리는 동안이나 앱을 다시 켠 뒤).
+            uris.forEach { UriAccess.keep(context, it) }
             vm.startAll(uris, onOpenJob)
         }
     }
@@ -163,7 +160,7 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
         floatingActionButton = {
             if (!selecting) {
                 ExtendedFloatingActionButton(
-                    onClick = { picker.launch(arrayOf("video/*")) },
+                    onClick = { picker.launch(Unit) },
                     icon = { Icon(Icons.Filled.Add, contentDescription = null) },
                     text = { Text("동영상 선택") },
                 )
@@ -196,7 +193,7 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
                         Text("아직 만든 자막이 없어요.", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "아래 ‘동영상 선택’을 누르거나, 갤러리·파일 앱에서 동영상을 이 앱으로 공유하세요. 여러 개를 한꺼번에 골라도 돼요.",
+                            "아래 ‘동영상 선택’을 눌러 파일 관리자·갤러리 등 원하는 앱에서 동영상을 고르거나, 그 앱에서 동영상을 이 앱으로 공유하세요. 여러 개를 한꺼번에 골라도 돼요.",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }

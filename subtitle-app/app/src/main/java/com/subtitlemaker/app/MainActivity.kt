@@ -27,6 +27,7 @@ import com.subtitlemaker.app.share.JobStarter
 import com.subtitlemaker.app.share.ShareIntentParser
 import com.subtitlemaker.app.share.ShareResult
 import com.subtitlemaker.app.share.SharedItem
+import com.subtitlemaker.app.share.UriAccess
 import com.subtitlemaker.app.ui.home.BatchSelection
 import com.subtitlemaker.app.ui.AppNav
 import com.subtitlemaker.app.ui.theme.SubtitleTheme
@@ -78,7 +79,7 @@ class MainActivity : ComponentActivity() {
             is ShareResult.Rejected -> Toast.makeText(this, r.messageKo, Toast.LENGTH_LONG).show()
             is ShareResult.Videos -> {
                 val videos = r.videos.map { Uri.parse(it.uri) to it.displayName }
-                videos.forEach { (uri, _) -> keepAccess(uri) }
+                videos.forEach { (uri, _) -> UriAccess.keep(this, uri) }
                 lifecycleScope.launch {
                     val ids = JobStarter.startAll(this@MainActivity, videos)
                     val note = BatchSelection.skippedNote(ids.size + r.skipped, ids.size, "동영상이 아닌 파일")
@@ -104,11 +105,6 @@ class MainActivity : ComponentActivity() {
         val clip = intent.clipData ?: return emptyList()
         val all = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
         return if (intent.action == Intent.ACTION_SEND_MULTIPLE) all else all.take(1)
-    }
-
-    /** 보낸 앱이 허락했으면 오래 쓰는 읽기 권한으로 바꿔 둔다(안 되면 차례를 기다리는 동안 미리 복사한다). */
-    private fun keepAccess(uri: Uri) {
-        runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     }
 
     /** 앱을 열 때, 남은 작업이 있으면 처리기를 다시 깨운다(예전 버전에서 넘어왔거나 처리기가 멈춘 경우). */
