@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.subtitlemaker.app.App
+import com.subtitlemaker.app.audio.AudioExtractor
 import com.subtitlemaker.app.audio.AudioReport
 import com.subtitlemaker.app.audio.AudioReports
 import com.subtitlemaker.app.audio.PcmCache
@@ -28,6 +29,7 @@ import com.subtitlemaker.app.sync.SubtitleRetimer
 import com.subtitlemaker.app.sync.SyncText
 import com.subtitlemaker.app.translate.Pricing
 import com.subtitlemaker.app.translate.TranslatorId
+import java.io.File
 import java.io.FileNotFoundException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +45,8 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** 자동 싱크 맞추기가 지금 하는 일. [fraction]이 null이면 얼마나 남았는지 모르는 단계다. */
@@ -164,15 +168,22 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
 
     /**
      * 이 영상의 소리 크기 흐름. 자막을 만들 때 남겨 둔 것이 있으면 바로 쓰고, 없으면(이 기능이 생기기 전에 만든 자막)
-     * 동영상 사본에서 소리를 다시 꺼내 잰 뒤 남겨 둔다. 꺼낸 소리는 커서 끝나면 지운다.
+     * 동영상 사본에서 소리를 다시 꺼내 잰 뒤 남겨 둔다.
+     *
+     * 소리는 자막 만들기와 다른 임시 파일에 꺼내고 끝나면 지운다: 자막 만들기가 쓰는 소리 파일과 추출 기록은 건드리지 않는다.
+     * 한 번에 하나씩만 한다(같은 작업을 두 화면에서 열어도 같은 임시 파일에 함께 쓰지 않게).
      */
-    private suspend fun soundEnvelope(): SpeechEnvelope {
-        withContext(Dispatchers.IO) { app.sync.envelope(jobId) }?.let { return it }
-        val j = app.store.get(jobId) ?: throw FileNotFoundException("작업이 없어요.")
+    private suspend fun soundEnvelope(): SpeechEnvelope = extracting.withLock {
+        withContext(Dispatchers.IO) { app.sync.envelope(jobId) }?.let { return@withLock it }
+        val video = app.store.get(jobId)?.videoPath?.let(::File)?.takeIf { it.isFile }
+            ?: throw FileNotFoundException("동영상 사본이 없어요.")
+        val scratch = File(app.cacheDir, "sync-$jobId.pcm")
         try {
-            val pcm = AndroidPipelineEnv(app, app.settings, app.models).ensurePcm(j) { p ->
+            // 앱이 꺼지는 바람에 남은 조각이 있으면 지우고 새로 꺼낸다.
+            withContext(Dispatchers.IO) { PcmCache.clear(scratch) }
+            val pcm = AudioExtractor(app).extract(video, scratch, { p ->
                 syncProgress.value = SyncProgress("동영상에서 소리를 다시 꺼내는 중…", p.coerceIn(0f, 1f) * EXTRACT_SHARE)
-            }
+            })
             val envelope = withContext(Dispatchers.Default) {
                 SpeechEnvelope.of(pcm) { p ->
                     ensureActive()
@@ -180,9 +191,9 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
                 }
             }
             withContext(Dispatchers.IO) { app.sync.saveEnvelope(jobId, envelope) }
-            return envelope
+            envelope
         } finally {
-            withContext(NonCancellable + Dispatchers.IO) { PcmCache.clear(AndroidPipelineEnv.pcmFile(app, jobId)) }
+            withContext(NonCancellable + Dispatchers.IO) { PcmCache.clear(scratch) }
         }
     }
 
@@ -220,8 +231,7 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
     /** 자막을 처음부터 다시 만든다: 소리 추출부터 다시 하고 지금 자막은 지운다. 화면은 진행 화면으로 바뀐다. */
     fun restart() {
         viewModelScope.launch {
-            // 자동 싱크 맞추기가 소리를 꺼내는 중이면 다 멈춘 뒤에 시작한다: 멈추면서 소리 파일을 지우므로,
-            // 새로 꺼내는 소리와 겹치면 안 된다.
+            // 자동 싱크 맞추기를 하던 중이면 다 멈춘 뒤에 시작한다: 뒤늦게 끝나면서 지워진 예전 자막의 시간을 다시 써 넣으면 안 된다.
             syncJob?.cancelAndJoin()
             JobScheduler.cancelLegacy(app, jobId)
             // 이 작업으로 맡겨 둔 자막 입힌 동영상은 지워질 자막으로 만들게 되므로 뺀다.
@@ -247,5 +257,8 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
     private companion object {
         /** 소리를 다시 꺼내야 할 때, 진행 막대에서 꺼내기가 차지하는 몫(나머지는 말소리 찾기). */
         const val EXTRACT_SHARE = 0.9f
+
+        /** 소리 다시 꺼내기는 앱 전체에서 한 번에 하나만(같은 작업의 편집기가 둘 열려 있어도 겹치지 않게). */
+        val extracting = Mutex()
     }
 }

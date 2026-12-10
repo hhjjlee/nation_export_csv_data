@@ -36,14 +36,20 @@ class SyncFiles(private val dir: File) {
         null
     }
 
-    /** 쓰다가 끊겨도 반쯤 쓴 파일이 남지 않게, 옆에 다 쓴 뒤 이름을 바꾼다. */
+    /**
+     * 쓰다가 끊겨도 반쯤 쓴 파일이 남지 않게, 옆에 다 쓴 뒤 이름을 바꾼다.
+     * 옆 파일의 이름은 쓸 때마다 다르다: 같은 작업의 자료를 두 곳에서 함께 저장해도(자막이 막 완성될 때와
+     * 편집기의 자동 맞추기) 서로의 파일에 섞어 쓰지 않고, 둘 중 하나가 온전히 남는다.
+     */
     private fun write(file: File, bytes: ByteArray) {
         dir.mkdirs()
-        val tmp = File(file.path + ".tmp")
-        tmp.writeBytes(bytes)
-        if (!tmp.renameTo(file)) {
+        val tmp = File.createTempFile(file.name + ".", ".tmp", dir)
+        try {
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(file)) throw IOException("싱크 자료를 저장하지 못했어요.")
+        } catch (e: IOException) {
             tmp.delete()
-            throw IOException("싱크 자료를 저장하지 못했어요.")
+            throw e
         }
     }
 }

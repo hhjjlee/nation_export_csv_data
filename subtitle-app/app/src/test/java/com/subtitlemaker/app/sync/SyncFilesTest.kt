@@ -1,6 +1,9 @@
 package com.subtitlemaker.app.sync
 
 import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CyclicBarrier
+import kotlin.concurrent.thread
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,5 +59,30 @@ class SyncFilesTest {
         files.saveEnvelope(7, SpeechEnvelope.fromBytes(byteArrayOf(1, 2)))
         files.saveBackup(7, backup)
         assertEquals(listOf("7.env", "7.times"), File(tmp.root, "sync").list()!!.sorted())
+    }
+
+    /** 자막이 막 완성될 때(소리 파일을 지우며 남김)와 편집기의 자동 맞추기가 같은 작업의 흐름을 함께 저장할 수 있다. */
+    @Test fun twoSavesAtOnce_bothSucceedAndLeaveOneWholeEnvelope() {
+        val a = SpeechEnvelope.fromBytes(ByteArray(200_000) { 10 })
+        val b = SpeechEnvelope.fromBytes(ByteArray(300_000) { 20 })
+        val barrier = CyclicBarrier(2)
+        val errors = ConcurrentLinkedQueue<Throwable>()
+        listOf(a, b).map { env ->
+            thread {
+                repeat(100) {
+                    barrier.await()
+                    try {
+                        files.saveEnvelope(7, env)
+                    } catch (e: Throwable) {
+                        errors += e
+                    }
+                }
+            }
+        }.forEach { it.join() }
+
+        assertEquals(emptyList<Throwable>(), errors.toList())
+        val saved = files.envelope(7)!!.toBytes()
+        assertTrue(saved.contentEquals(a.toBytes()) || saved.contentEquals(b.toBytes()))
+        assertEquals(listOf("7.env"), File(tmp.root, "sync").list()!!.sorted())
     }
 }
