@@ -89,6 +89,11 @@ class HomeViewModel(private val app: App) : ViewModel() {
     }
 
     /** 동영상을 가져온 곳을 기억해 다음에 목록 맨 앞에 둔다. */
+    /** 밝은 화면이면 어둡게, 어두운 화면이면 밝게. [systemDark]는 폰이 지금 다크 모드인지. */
+    fun toggleTheme(systemDark: Boolean) {
+        viewModelScope.launch { app.settings.update { it.copy(theme = it.theme.toggled(systemDark)) } }
+    }
+
     fun rememberSource(key: String) {
         viewModelScope.launch { app.settings.update { it.copy(videoSource = key) } }
     }

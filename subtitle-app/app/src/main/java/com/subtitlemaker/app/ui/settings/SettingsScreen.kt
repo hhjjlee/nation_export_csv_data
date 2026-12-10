@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +33,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -53,6 +55,7 @@ import com.subtitlemaker.app.model.SubtitleMode
 import com.subtitlemaker.app.pipeline.displayName
 import com.subtitlemaker.app.settings.ApiKeyType
 import com.subtitlemaker.app.settings.CLAUDE_MODELS
+import com.subtitlemaker.app.settings.ThemeMode
 import com.subtitlemaker.app.transcribe.LanguageCodes
 import com.subtitlemaker.app.transcribe.TranscriberId
 import com.subtitlemaker.app.transcribe.WhisperModel
@@ -156,6 +159,20 @@ fun SettingsScreen(onBack: () -> Unit) {
                 s.defaultMode,
             ) { v -> vm.update { it.copy(defaultMode = v) } }
 
+            Section("자막 입힌 동영상")
+            SwitchSetting(
+                title = "자막이 완성되면 자동으로 만들기",
+                description = "위의 기본 자막 모드로 만들어 갤러리의 Movies/SubtitleApp 폴더에 저장해요. 긴 영상은 오래 걸리고 저장 공간도 많이 써요. " +
+                    "켠 뒤에 완성되는 자막부터 만들어요.",
+                checked = s.autoBurnIn,
+            ) { v -> vm.update { it.copy(autoBurnIn = v) } }
+
+            Section("화면 모드")
+            Choice(
+                listOf(ThemeMode.SYSTEM to "폰 설정 따르기", ThemeMode.LIGHT to "라이트 모드 (밝게)", ThemeMode.DARK to "다크 모드 (어둡게)"),
+                s.theme,
+            ) { v -> vm.update { it.copy(theme = v) } }
+
             Section("고급 (Groq 호환 서버)")
             TextSetting("서버 주소", s.groqBaseUrl, validate = { it.startsWith("https://") }, errorText = "https://로 시작해야 해요.") { v ->
                 vm.update { it.copy(groqBaseUrl = v.trim()) }
@@ -196,6 +213,20 @@ private fun <T> Choice(options: List<Pair<T, String>>, selected: T, onSelect: (T
                 Text(label, Modifier.padding(start = 8.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun SwitchSetting(title: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = checked, onValueChange = onChange, role = Role.Switch).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title)
+            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 

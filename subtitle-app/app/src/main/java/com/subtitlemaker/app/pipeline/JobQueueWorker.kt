@@ -6,7 +6,10 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.subtitlemaker.app.App
 import com.subtitlemaker.app.app
+import com.subtitlemaker.app.data.Job
 import com.subtitlemaker.app.data.Stage
+import com.subtitlemaker.app.export.AutoBurnIn
+import com.subtitlemaker.app.export.BurnInScheduler
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,8 +70,18 @@ class JobQueueWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
             val after = app.store.get(next.id)
             if (after != null && after.stage in JobQueue.ACTIVE) skip += next.id
-            after?.let { Notifications.showResult(applicationContext, it) }
+            after?.let {
+                Notifications.showResult(applicationContext, it)
+                queueBurnIn(app, it)
+            }
         }
+    }
+
+    /** 설정에서 켜 두었으면, 방금 자막이 완성된 작업의 자막 입힌 동영상 만들기를 이어서 맡긴다(이미 맡겨져 있으면 그대로 둔다). */
+    private suspend fun queueBurnIn(app: App, job: Job) {
+        val settings = app.settings.settings.first()
+        if (!AutoBurnIn.shouldQueue(settings.autoBurnIn, job.stage, app.store.segments(job.id).size)) return
+        if (app.burnIns.add(job.id, settings.defaultMode)) BurnInScheduler.kick(applicationContext)
     }
 
     /** 임시 권한만 있는 대기 작업의 동영상을 들어오는 대로 복사해 둔다(작업마다 한 번). */

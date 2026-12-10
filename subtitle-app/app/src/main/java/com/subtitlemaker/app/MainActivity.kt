@@ -1,6 +1,7 @@
 package com.subtitlemaker.app
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -11,12 +12,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.subtitlemaker.app.export.BurnInScheduler
@@ -46,10 +53,17 @@ class MainActivity : ComponentActivity() {
             resumeQueues()
         }
         setContent {
-            SubtitleTheme {
-                NotificationPermission()
-                val target by openJob.collectAsStateWithLifecycle()
-                AppNav(openJob = target, onOpenJobHandled = { openJob.value = null })
+            val settings by app.settings.settings.collectAsStateWithLifecycle(initialValue = null)
+            // 설정을 읽기 전에는 그리지 않는다: 밝게 떴다가 어둡게(또는 그 반대로) 바뀌는 깜빡임을 막는다.
+            val theme = settings?.theme
+            if (theme != null) {
+                val dark = theme.isDark(isSystemInDarkTheme())
+                SubtitleTheme(dark) {
+                    SystemBars(dark)
+                    NotificationPermission()
+                    val target by openJob.collectAsStateWithLifecycle()
+                    AppNav(openJob = target, onOpenJobHandled = { openJob.value = null })
+                }
             }
         }
     }
@@ -114,6 +128,29 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             if (JobQueue.next(app.store.observeAll().first()) != null) JobScheduler.kick(this@MainActivity)
             if (app.burnIns.peek() != null) BurnInScheduler.kick(this@MainActivity)
+        }
+    }
+}
+
+/**
+ * 상태 표시줄과 내비게이션 바를 화면 밝기에 맞춘다. 밝은 화면에서 아이콘(시계·배터리)이 하얗게 남으면 보이지 않는다.
+ * Android 15부터는 앱이 막대 뒤까지 그리므로 아이콘 색만 바꾸고, 그 전 버전은 막대 색도 화면 바탕색으로 칠한다.
+ */
+@Composable
+private fun SystemBars(dark: Boolean) {
+    val view = LocalView.current
+    val background = MaterialTheme.colorScheme.surface.toArgb()
+    SideEffect {
+        val window = (view.context as? Activity)?.window ?: return@SideEffect
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            @Suppress("DEPRECATION")
+            window.statusBarColor = background
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = background
+        }
+        WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
         }
     }
 }

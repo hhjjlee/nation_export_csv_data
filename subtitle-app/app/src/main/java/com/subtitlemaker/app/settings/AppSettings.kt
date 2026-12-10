@@ -20,6 +20,9 @@ data class AppSettings(
     val groqModel: String = "whisper-large-v3-turbo",
     /** 마지막으로 동영상을 가져온 곳([com.subtitlemaker.app.share.VideoSource.key]). 목록 맨 앞에 둔다. */
     val videoSource: String? = null,
+    /** 자막이 완성되면 자막 입힌 동영상도 자동으로 만든다([defaultMode]로). */
+    val autoBurnIn: Boolean = false,
+    val theme: ThemeMode = ThemeMode.SYSTEM,
 )
 
 enum class ApiKeyType { GEMINI, CLAUDE, GROQ }

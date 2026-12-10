@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -83,6 +84,7 @@ import com.subtitlemaker.app.share.PickVideosFrom
 import com.subtitlemaker.app.share.VideoSource
 import com.subtitlemaker.app.share.VideoSourceFinder
 import com.subtitlemaker.app.share.UriAccess
+import com.subtitlemaker.app.ui.AppIcons
 import com.subtitlemaker.app.ui.SUBTITLE_MODES
 
 private enum class BatchExport { SRT, VIDEO }
@@ -177,6 +179,11 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
                 TopAppBar(
                     title = { Text("자막 번역기") },
                     actions = {
+                        val systemDark = isSystemInDarkTheme()
+                        val dark = settings.theme.isDark(systemDark)
+                        IconButton(onClick = { vm.toggleTheme(systemDark) }) {
+                            Icon(if (dark) AppIcons.Sun else AppIcons.Moon, contentDescription = if (dark) "라이트 모드로 바꾸기" else "다크 모드로 바꾸기")
+                        }
                         IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, contentDescription = "설정") }
                     },
                 )

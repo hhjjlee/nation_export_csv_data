@@ -72,4 +72,24 @@ class SettingsRepositoryTest {
         repo.update { it.copy(sourceLanguage = null) }
         assertNull(repo.settings.first().sourceLanguage)
     }
+
+    @Test fun defaults_keepAutoBurnInOffAndFollowThePhoneTheme() = runTest {
+        val s = repo.settings.first()
+        assertFalse(s.autoBurnIn)
+        assertEquals(ThemeMode.SYSTEM, s.theme)
+    }
+
+    @Test fun autoBurnInAndTheme_persist() = runTest {
+        repo.update { it.copy(autoBurnIn = true, theme = ThemeMode.DARK) }
+        assertEquals(true to ThemeMode.DARK, repo.settings.first().let { it.autoBurnIn to it.theme })
+        repo.update { it.copy(autoBurnIn = false, theme = ThemeMode.LIGHT) }
+        assertEquals(false to ThemeMode.LIGHT, repo.settings.first().let { it.autoBurnIn to it.theme })
+    }
+
+    @Test fun changingOneSetting_keepsTheOthers() = runTest {
+        repo.update { it.copy(autoBurnIn = true, theme = ThemeMode.DARK) }
+        repo.update { it.copy(sourceLanguage = "ja") }
+        val s = repo.settings.first()
+        assertEquals(Triple(true, ThemeMode.DARK, "ja"), Triple(s.autoBurnIn, s.theme, s.sourceLanguage))
+    }
 }

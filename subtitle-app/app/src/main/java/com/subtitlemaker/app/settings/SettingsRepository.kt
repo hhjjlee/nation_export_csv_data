@@ -3,6 +3,7 @@ package com.subtitlemaker.app.settings
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.subtitlemaker.app.model.SubtitleMode
@@ -50,6 +51,8 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
             groqBaseUrl = this[GROQ_BASE_URL] ?: d.groqBaseUrl,
             groqModel = this[GROQ_MODEL] ?: d.groqModel,
             videoSource = this[VIDEO_SOURCE]?.takeIf { it.isNotBlank() },
+            autoBurnIn = this[AUTO_BURN_IN] ?: d.autoBurnIn,
+            theme = enumOr(this[THEME], d.theme),
         )
     }
 
@@ -65,6 +68,8 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         p[GROQ_BASE_URL] = groqBaseUrl
         p[GROQ_MODEL] = groqModel
         if (videoSource.isNullOrBlank()) p.remove(VIDEO_SOURCE) else p[VIDEO_SOURCE] = videoSource
+        p[AUTO_BURN_IN] = autoBurnIn
+        p[THEME] = theme.name
     }
 
     private inline fun <reified T : Enum<T>> enumOr(name: String?, fallback: T): T =
@@ -82,5 +87,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         val GROQ_BASE_URL = stringPreferencesKey("groq_base_url")
         val GROQ_MODEL = stringPreferencesKey("groq_model")
         val VIDEO_SOURCE = stringPreferencesKey("video_source")
+        val AUTO_BURN_IN = booleanPreferencesKey("auto_burn_in")
+        val THEME = stringPreferencesKey("theme")
     }
 }
