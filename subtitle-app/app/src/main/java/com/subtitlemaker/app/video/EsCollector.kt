@@ -1,12 +1,14 @@
 package com.subtitlemaker.app.video
 
 import java.io.File
+import java.io.IOException
 import java.io.OutputStream
 import java.util.Locale
 
 /**
- * TS·PS에서 꺼낸 소리 조각 파일 하나([audio] 형식). [startUs]는 첫 조각의 첫 소리를 0으로 둔 재생 시각(마이크로초)이고,
- * null이면 시각을 믿을 수 없어(녹화를 이어 붙여 시각이 처음으로 돌아감, 소리 설정이 바뀜) 앞 조각 바로 뒤에 잇는다.
+ * TS·PS·AVI에서 꺼낸 소리 조각 파일 하나([audio] 형식). [startUs]는 첫 조각의 첫 소리를 0으로 둔 재생 시각(마이크로초,
+ * AVI는 영상 시작을 0으로 둔 시각)이고, null이면 시각을 믿을 수 없어(녹화를 이어 붙여 시각이 처음으로 돌아감, 소리 설정이
+ * 바뀜, 영상 없는 AVI의 깨진 구간) 앞 조각 바로 뒤에 잇는다.
  */
 class EsSegment(val file: File, val startUs: Long?, val audio: AudioEs)
 
@@ -112,6 +114,15 @@ internal class EsCollector(private val dir: File, private val prefix: String, pr
         switches++
     }
 
+    /**
+     * 재생 시각이 없는 파일(AVI)에서 깨진 구간을 만났다: 지금 조각을 닫는다. 다음 조각은 시작 시각 없이(null) 열리고,
+     * 제자리는 꺼내는 쪽이 따로 정한다. 열린 조각이 없으면 아무것도 하지 않는다.
+     */
+    fun cut() {
+        framer?.flush()
+        close()
+    }
+
     private fun framerFor(a: AudioEs) = if (a == AudioEs.AAC) AdtsFramer(::frame) else null
 
     fun finish() {
@@ -133,7 +144,10 @@ internal class EsCollector(private val dir: File, private val prefix: String, pr
 
     /** 실패·취소: 만든 파일을 모두 지운다. */
     fun abort() {
-        runCatching { out?.close() }
+        try {
+            out?.close()
+        } catch (_: IOException) {
+        }
         file?.delete()
         out = null
         file = null

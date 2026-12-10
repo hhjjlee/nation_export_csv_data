@@ -14,6 +14,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.subtitlemaker.app.video.AudioEs
+import com.subtitlemaker.app.video.Avi
 import com.subtitlemaker.app.video.ChannelByteReader
 import com.subtitlemaker.app.video.MpegPs
 import com.subtitlemaker.app.video.MpegTs
@@ -34,7 +35,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 동영상의 소리를 16kHz mono 16비트 PCM 파일로 저장한다.
  * 1) 안드로이드 기본 분석기·디코더로 오디오 트랙을 하나씩 시도하고,
  * 2) MPEG-TS·MPEG-PS면(목차가 없거나, 앞에 다른 데이터가 붙었거나, H.264+AAC PS처럼 분석기가 모르는 조합이라 못 읽어도)
- *    소리 패킷을 직접 골라 꺼내 디코드하고,
+ *    소리 패킷을 직접 골라 꺼내 디코드하고, AVI면(뒤가 잘렸거나 중간이 0으로 채워져 기본 분석기가 앞 몇 초만 내놓아도)
+ *    소리 청크를 처음부터 끝까지 직접 꺼내 디코드하고,
  * 3) 그래도 소리를 못 얻으면 Media3(ExoPlayer와 같은 분석기)로 다시 디코드한다.
  * 모두 실패하면 찾은 트랙과 방법별 실패 이유를 담아 [NoAudioTrackException]을 던진다.
  */
@@ -57,20 +59,23 @@ class AudioExtractor(private val context: Context) {
             Tracks(emptyList(), emptyList())
         }
         val mimes = tracks.mimes
-        // TS·PS면 처음과 끝의 재생 시각(PTS)으로 길이를 직접 잰다. 목차가 없거나 깨져 기본 분석기·플레이어가 길이를 모르는
-        // 파일에서도 "소리를 끝까지 꺼냈는지" 판단할 수 있다(모르면 잘린 소리를 그대로 받아들여 앞부분 자막만 생긴다).
+        // TS·PS면 처음과 끝의 재생 시각(PTS)으로, AVI면 머리말의 프레임 수로 길이를 직접 잰다. 목차가 없거나 깨져 기본
+        // 분석기·플레이어가 길이를 모르는 파일에서도 "소리를 끝까지 꺼냈는지" 판단할 수 있다(모르면 잘린 소리를 그대로
+        // 받아들여 앞부분 자막만 생긴다).
         val (stream, spanUs) = runCatching {
             ChannelByteReader.open(video).use { r ->
-                val ts = MpegTs.layout(r)
-                val ps = if (ts == null) MpegPs.find(r) else null
+                val avi = Avi.read(r)
+                val ts = if (avi == null) MpegTs.layout(r) else null
+                val ps = if (avi == null && ts == null) MpegPs.find(r) else null
                 when {
+                    avi != null -> "AVI" to avi.durationUs
                     ts != null -> "TS" to runCatching { MpegTs.timeSpanUs(r, ts) }.getOrNull()
                     ps != null -> "PS" to runCatching { MpegPs.timeSpanUs(r, ps) }.getOrNull()
                     else -> null to null
                 }
             }
         }.getOrDefault(null to null)
-        if (spanUs != null) notes += "재생 시각 기준 길이: ${seconds(spanUs)}"
+        if (spanUs != null) notes += (if (stream == "AVI") "AVI 머리말 기준 길이: " else "재생 시각 기준 길이: ") + seconds(spanUs)
         val salvageNotes = mutableListOf<String>()
         val attempts = AudioTrackSelector.candidates(mimes).map { track ->
             AudioAttempt("기본 디코더(${mimes[track]})") { write, progress -> decodeWithFramework(video, track, write, progress) }
@@ -138,7 +143,7 @@ class AudioExtractor(private val context: Context) {
     }
 
     /**
-     * TS·PS([kind])에서 소리 스트림만 임시 조각 파일로 꺼내(진행률 앞 절반) 차례로 디코드한다(뒤 절반). AAC·MP3는 기본
+     * TS·PS·AVI([kind])에서 소리 스트림만 임시 조각 파일로 꺼내(진행률 앞 절반) 차례로 디코드한다(뒤 절반). AAC·MP3는 기본
      * 디코더, AC3·E-AC3는 Media3로 읽는다. 조각이 재생 시각상 뒤에서 시작하면(빈 구간) 그만큼 무음을 넣어 뒤 자막이
      * 앞당겨지지 않게 한다. 한 조각이 깨져도 나머지는 계속 풀고, 모든 조각이 실패할 때만 실패한다.
      * 꺼낼 소리가 없으면 스트림 구성(목차·형식·암호화 여부) 설명이 실패 이유가 된다. 진단 메모는 [notes]에 담는다.
@@ -154,8 +159,11 @@ class AudioExtractor(private val context: Context) {
         val half: (Float) -> Unit = { onProgress(it * 0.5f) }
         val checkActive = { job.ensureActive() }
         val es = ChannelByteReader.open(video).use { r ->
-            if (kind == "TS") MpegTs.extractAudio(r, context.cacheDir, half, checkActive)
-            else MpegPs.extractAudio(r, context.cacheDir, half, checkActive)
+            when (kind) {
+                "TS" -> MpegTs.extractAudio(r, context.cacheDir, half, checkActive)
+                "PS" -> MpegPs.extractAudio(r, context.cacheDir, half, checkActive)
+                else -> Avi.extractAudio(r, context.cacheDir, half, checkActive)
+            }
         }
         notes.clear()
         notes += es.notes

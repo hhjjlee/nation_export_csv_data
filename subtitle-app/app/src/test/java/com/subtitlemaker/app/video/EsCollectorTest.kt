@@ -144,4 +144,24 @@ class EsCollectorTest {
         assertTrue(c.segments().isEmpty())
         assertEquals(0L, c.written)
     }
+
+    // AVI처럼 재생 시각이 없는 파일: 깨진 구간을 만나면 조각을 직접 나눈다(시작 시각은 나중에 따로 정한다).
+    @Test fun cut_closesTheSegment_andTheNextOneFollowsOn() {
+        val c = EsCollector(dir(), "t", AudioEs.MPEG)
+        val a = ByteArray(300) { (it % 200).toByte() }
+        val b = ByteArray(200) { (it % 90 + 7).toByte() }
+        c.cut()
+        c.write(a, 0, a.size)
+        c.cut()
+        c.cut()
+        c.write(b, 0, b.size)
+        c.finish()
+        val s = c.segments()
+        assertEquals(2, s.size)
+        assertEquals(0L, s[0].startUs)
+        assertNull(s[1].startUs)
+        assertArrayEquals(a, s[0].file.readBytes())
+        assertArrayEquals(b, s[1].file.readBytes())
+        assertTrue(s[1].file.name, s[1].file.name.endsWith(".mp3"))
+    }
 }
