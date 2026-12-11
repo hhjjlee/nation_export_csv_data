@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Pretendard 3종 · 갤럭시 S25 미리보기</title>
+<style>
+  @font-face { font-family: 'PT-Static'; src: url('../Pretendard-Regular.ttf') format('truetype'); font-weight: 400; }
+  @font-face { font-family: 'PT-Static'; src: url('../bold/Pretendard-Bold.ttf') format('truetype'); font-weight: 700; }
+  @font-face { font-family: 'PT-Var'; src: url('../PretendardVariable.ttf') format('truetype'); font-weight: 45 930; }
+  @font-face { font-family: 'PT-GOV'; src: url('../PretendardGOVVariable.ttf') format('truetype'); font-weight: 45 930; }
+
+  .viz-root {
+    --surface-1: #ffffff;
+    --page: #f9f9f9;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --grid: #e7e7e7;
+    --axis: #c2c2c2;
+    --accent: #257de0;
+    --context: #b8b8b8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { word-break: keep-all; width: 1200px; background: #f9f9f9; color: #191919; font-family: 'PT-Var', sans-serif; padding: 40px 44px 48px; }
+  header h1 { font-size: 34px; font-weight: 700; letter-spacing: -0.02em; }
+  header p { margin-top: 8px; font-size: 16px; color: #666; }
+  .badges { margin-top: 16px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .badge { font-size: 13.5px; padding: 6px 12px; border-radius: 999px; background: #fff; border: 1px solid rgba(11,11,11,.10); color: #191919; }
+  .badge b { color: #006c10; font-weight: 700; margin-right: 4px; }
+
+  .phones { margin-top: 32px; display: flex; justify-content: space-between; }
+  .col { width: 348px; }
+  .phone { width: 348px; height: 744px; border-radius: 46px; border: 9px solid #141414; background: #f4f4f6; overflow: hidden; position: relative; box-shadow: 0 10px 30px rgba(0,0,0,.10); }
+  .phone .inner { padding: 14px 18px 0; }
+  .status { display: flex; justify-content: space-between; font-size: 13px; font-weight: 500; color: #222; padding: 2px 8px 0; }
+  .clock { text-align: center; font-size: 66px; font-weight: 400; letter-spacing: -0.02em; margin-top: 26px; line-height: 1.05; }
+  .date { text-align: center; font-size: 15px; color: #444; margin-top: 4px; }
+  .card { background: #fff; border-radius: 22px; padding: 14px 16px; margin-top: 14px; }
+  .noti .app { font-size: 12px; color: #777; }
+  .noti .who { font-size: 15px; font-weight: 700; margin-top: 4px; }
+  .noti .msg { font-size: 14px; color: #333; margin-top: 2px; line-height: 1.4; }
+  .list { padding: 6px 16px; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 9px 0; }
+  .row + .row { border-top: 0.5px solid #ececec; }
+  .ic { width: 30px; height: 30px; border-radius: 50%; flex: none; }
+  .row .t { font-size: 15.5px; }
+  .row .s { font-size: 12.5px; color: #7a7a7a; margin-top: 1px; }
+  .para p { font-size: 14.5px; line-height: 1.45; }
+  .para p + p { margin-top: 3px; }
+  .para .bold { font-weight: 700; }
+  .caption { margin-top: 14px; padding: 0 4px; }
+  .caption .name { font-size: 18px; font-weight: 700; }
+  .caption .file { font-size: 13px; color: #666; margin-top: 3px; }
+  .caption .note { font-size: 13px; color: #191919; margin-top: 6px; line-height: 1.45; }
+
+  section.block { margin-top: 36px; background: #fff; border-radius: 20px; border: 1px solid rgba(11,11,11,.08); padding: 24px 28px; }
+  section.block h2 { font-size: 20px; font-weight: 700; }
+  section.block .sub { font-size: 14px; color: #666; margin-top: 4px; }
+
+  .ramp { margin-top: 18px; }
+  .ramp .label { font-size: 13.5px; color: #666; margin: 14px 0 6px; }
+  .ramp .cells { display: grid; grid-template-columns: repeat(9, 1fr); gap: 6px; }
+  .ramp .cell { text-align: center; }
+  .ramp .cell .g { font-size: 34px; line-height: 1.2; }
+  .ramp .cell .w { font-size: 12px; color: #666; margin-top: 2px; font-family: 'PT-Var'; font-weight: 400; }
+
+  .cmp { margin-top: 16px; display: grid; grid-template-columns: 210px 1fr; row-gap: 10px; align-items: center; }
+  .cmp .who { font-size: 14px; color: #666; }
+  .cmp .who b { display: block; color: #191919; font-size: 15px; }
+  .cmp .sample { position: relative; font-size: 40px; line-height: 1.3; padding: 2px 0; white-space: nowrap; }
+  .cmp .guide { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid rgba(37,125,224,.45); pointer-events: none; }
+  .hanja { font-family: 'PT-GOV'; font-size: 34px; margin-top: 4px; }
+
+  .chart { margin-top: 18px; }
+  .bar-row { display: grid; grid-template-columns: 210px 1fr; align-items: center; height: 44px; }
+  .bar-row .rl { font-size: 14.5px; }
+  .bar-row .rl span { display: block; font-size: 12.5px; color: #666; }
+  .plot { position: relative; height: 44px; margin-right: 96px; }
+  .bar { position: absolute; left: 0; top: 10px; height: 24px; border-radius: 0 4px 4px 0; }
+  .bar-val { position: absolute; top: 12px; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .axis { display: grid; grid-template-columns: 210px 1fr; margin-top: 4px; }
+  .ticks { position: relative; height: 20px; border-top: 1px solid #c2c2c2; margin-right: 96px; }
+  .tick { position: absolute; top: 4px; font-size: 12px; color: #666; transform: translateX(-50%); font-variant-numeric: tabular-nums; }
+  .gridline { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px solid #e7e7e7; }
+  .chart-wrap { position: relative; }
+  table.metrics { margin-top: 18px; border-collapse: collapse; width: 100%; font-size: 13.5px; }
+  table.metrics th, table.metrics td { text-align: left; padding: 7px 10px; border-bottom: 1px solid #e7e7e7; font-variant-numeric: tabular-nums; }
+  table.metrics th { color: #666; font-weight: 500; }
+  footer { margin-top: 24px; font-size: 12.5px; color: #666; line-height: 1.6; }
+</style>
+</head>
+<body class="viz-root">
+<header>
+  <h1>Pretendard 3종 — 갤럭시 S25 시스템 글꼴용</h1>
+  <p>공식 v1.3.9 TrueType 파일을 수정 없이 검사·렌더링했습니다. 아래 폰 화면은 각 글꼴로 실제 그린 결과입니다.</p>
+  <div class="badges">
+    <span class="badge"><b>✓</b>TrueType(glyf) 윤곽선</span>
+    <span class="badge"><b>✓</b>한글 11,172자 전부</span>
+    <span class="badge"><b>✓</b>설치 제한 없음(fsType 0)</span>
+    <span class="badge"><b>✓</b>가변 기본 굵기 400</span>
+    <span class="badge"><b>✓</b>줄 높이 삼성 기본 대비 +1.8%</span>
+  </div>
+</header>
+
+<div class="phones" id="phones"></div>
+
+<section class="block">
+  <h2>가변 글꼴 굵기 범위 (45 ~ 930)</h2>
+  <p class="sub">폰에 적용하면 기본 굵기 400(Regular)으로 보입니다. 아래는 같은 파일 한 개로 낼 수 있는 굵기입니다.</p>
+  <div class="ramp" id="ramp"></div>
+</section>
+
+<section class="block">
+  <h2>Pretendard GOV는 무엇이 다른가요</h2>
+  <p class="sub">공공 서비스용 판입니다. ① 대문자 I·소문자 l·숫자 1 모양을 뚜렷이 구분 ② 숫자 폭 고정(시계·표에서 자리가 흔들리지 않음) ③ 괄호·콜론을 한글 가운데 높이로 ④ 한자 7,490자(통합 7,138 + 호환 352) 추가. 파란 선 = 한글 글자 가운데 높이.</p>
+  <div class="cmp" id="cmp"></div>
+  <div class="cmp">
+    <div class="who"><b>한자</b>GOV만 포함 (일반판은 폰 기본 글꼴로 대신 표시)</div>
+    <div class="hanja">大韓民國 憲法 第一條 ①</div>
+  </div>
+</section>
+
+<section class="block">
+  <h2>줄 높이 — 삼성 기본 글꼴과 비교</h2>
+  <p class="sub">글자 크기 대비 한 줄 높이(em). 값이 비슷할수록 앱 화면에서 글자가 잘리거나 줄 간격이 어색해질 일이 적습니다.</p>
+  <div class="chart-wrap chart" id="chart"></div>
+  <table class="metrics">
+    <thead><tr><th>글꼴</th><th>한 줄 높이</th><th>위 여백 기준(ascent)</th><th>아래 여백 기준(descent)</th><th>가장 높은/낮은 글자 경계</th></tr></thead>
+    <tbody>
+      <tr><td>삼성 기본 글꼴 (Roboto와 같은 값)</td><td>1.172 em</td><td>0.928</td><td>−0.244</td><td>1.056 / −0.271</td></tr>
+      <tr><td>Pretendard-Regular · Pretendard Variable</td><td>1.193 em</td><td>0.952</td><td>−0.241</td><td>1.061 / −0.294</td></tr>
+      <tr><td>Pretendard GOV Variable</td><td>1.193 em</td><td>0.952</td><td>−0.241</td><td>1.061 / −0.324</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<footer>
+  렌더링: Chromium(Skia·FreeType·HarfBuzz — 안드로이드와 같은 계열의 글꼴 엔진). 실제 폰 화면은 One UI 버전과 앱에 따라 조금 다를 수 있습니다.<br>
+  삼성 기본 글꼴 값은 Roboto(UPM 2048, 1900/−500)와 One UI 시스템 글꼴을 분석한 공개 자료의 값(928/−244, 1000 단위)입니다. 글꼴: Pretendard © Kil Hyung-jin, SIL Open Font License 1.1.
+</footer>
+
+<script>
+const PHONES = [
+  { family: 'PT-Static', name: 'Pretendard-Regular', file: 'Pretendard-Regular.ttf · 2.6 MB',
+    note: '고정 굵기(400). 굵은 글씨는 함께 드린 Pretendard-Bold.ttf를 Bold로 붙였을 때 모습입니다.' },
+  { family: 'PT-Var', name: 'Pretendard Variable', file: 'PretendardVariable.ttf · 6.4 MB',
+    note: '굵기 45~930 가변. 폰 기본 표시는 400, 굵은 글씨는 700으로 그렸습니다.' },
+  { family: 'PT-GOV', name: 'Pretendard GOV Variable', file: 'PretendardGOVVariable.ttf · 12.8 MB',
+    note: '굵기 45~930 가변 + 한자. I·l·1 구분, 숫자 폭 고정, 문장부호가 한글 가운데에 맞춰집니다.' },
+];
+const ICONS = ['#3e91ff', '#25b36b', '#f3a33a', '#7a62e6'];
+const ROWS = [
+  ['연결', 'Wi-Fi · 블루투스 · 비행기 탑승 모드'],
+  ['디스플레이', '밝기 · 눈 보호 모드 · 글자 크기와 스타일'],
+  ['배터리', '절전 모드 · 충전 · 87% (약 21시간 남음)'],
+  ['보안 및 개인정보 보호', '생체 인식 · 권한 관리자'],
+];
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+const phones = document.getElementById('phones');
+for (const p of PHONES) {
+  const col = el('div', 'col');
+  const ph = el('div', 'phone'); ph.style.fontFamily = `'${p.family}'`;
+  const inner = el('div', 'inner');
+  const st = el('div', 'status'); st.append(el('span', null, '12:30'), el('span', null, '5G  87%'));
+  inner.append(st, el('div', 'clock', '12:30'), el('div', 'date', '12월 11일 금요일'));
+  const noti = el('div', 'card noti');
+  noti.append(el('div', 'app', '메시지 · 지금'), el('div', 'who', '김민지'), el('div', 'msg', '오늘 저녁 7시에 강남역 11번 출구에서 만나요! 늦으면 연락 주세요.'));
+  const list = el('div', 'card list');
+  ROWS.forEach(([t, s], i) => {
+    const r = el('div', 'row'); const ic = el('div', 'ic'); ic.style.background = ICONS[i];
+    const tx = el('div'); tx.append(el('div', 't', t), el('div', 's', s)); r.append(ic, tx); list.append(r);
+  });
+  const para = el('div', 'card para');
+  para.append(el('p', null, '다람쥐 헌 쳇바퀴에 타고파.'), el('p', null, 'The quick brown fox jumps over the lazy dog.'),
+              el('p', null, '0123456789 · ₩12,500 (50%) · 3~5℃'), el('p', 'bold', '굵은 글씨 · Bold 가나다 123'));
+  inner.append(noti, list, para);
+  ph.append(inner);
+  const cap = el('div', 'caption');
+  cap.append(el('div', 'name', p.name), el('div', 'file', p.file), el('div', 'note', p.note));
+  col.append(ph, cap);
+  phones.append(col);
+}
+
+const ramp = document.getElementById('ramp');
+for (const [fam, label] of [['PT-Var', 'Pretendard Variable'], ['PT-GOV', 'Pretendard GOV Variable']]) {
+  ramp.append(el('div', 'label', label));
+  const cells = el('div', 'cells');
+  for (let w = 100; w <= 900; w += 100) {
+    const c = el('div', 'cell'); const g = el('div', 'g', '가Aa'); g.style.fontFamily = `'${fam}'`; g.style.fontWeight = w;
+    c.append(g, el('div', 'w', String(w) + (w === 400 ? ' 기본' : ''))); cells.append(c);
+  }
+  ramp.append(cells);
+}
+
+const cmp = document.getElementById('cmp');
+const SAMPLE = 'Il1 · 11:11 · (가)「나」 · 3~5';
+for (const [fam, who, sub] of [['PT-Var', 'Pretendard Variable', '라틴 기준 위치'], ['PT-GOV', 'Pretendard GOV Variable', '한글 가운데 기준']]) {
+  const w = el('div', 'who'); w.append(el('b', null, who), document.createTextNode(sub));
+  const s = el('div', 'sample'); s.style.fontFamily = `'${fam}'`; s.dataset.family = fam;
+  const t = el('span', 'txt', SAMPLE); const probe = el('span', 'probe'); probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+  s.append(t, probe);
+  cmp.append(w, s);
+}
+
+// 막대 차트: 강조형(Pretendard = 강조색, 삼성 기본 = 회색 맥락), 0부터 시작
+const MAX = 1.25;
+const DATA = [
+  { label: '삼성 기본 글꼴', sub: 'Roboto 계열 (기준)', v: 1.172, color: 'var(--context)' },
+  { label: 'Pretendard 3종', sub: 'Regular · Variable · GOV', v: 1.193, color: 'var(--accent)' },
+];
+const chart = document.getElementById('chart');
+for (const d of DATA) {
+  const row = el('div', 'bar-row');
+  const rl = el('div', 'rl', d.label); rl.append(el('span', null, d.sub));
+  const plot = el('div', 'plot');
+  for (const t of [0.25, 0.5, 0.75, 1.0, 1.25]) { const gl = el('div', 'gridline'); gl.style.left = (t / MAX * 100) + '%'; plot.append(gl); }
+  const bar = el('div', 'bar'); bar.style.width = (d.v / MAX * 100) + '%'; bar.style.background = d.color;
+  const val = el('div', 'bar-val', d.v.toFixed(3) + ' em'); val.style.left = `calc(${d.v / MAX * 100}% + 8px)`;
+  plot.append(bar, val); row.append(rl, plot); chart.append(row);
+}
+const ax = el('div', 'axis'); ax.append(el('div'));
+const ticks = el('div', 'ticks');
+for (const t of [0, 0.25, 0.5, 0.75, 1.0, 1.25]) { const k = el('div', 'tick', t.toFixed(2)); k.style.left = (t / MAX * 100) + '%'; ticks.append(k); }
+ax.append(ticks); chart.append(ax);
+
+// 글꼴이 다 읽힌 뒤 한글 가운데 높이 안내선을 그린다 (가: yMax 1616, yMin -162, UPM 2048)
+window.drawGuides = () => {
+  const center = (1616 + -162) / 2 / 2048;
+  document.querySelectorAll('.cmp .sample').forEach(s => {
+    const probe = s.querySelector('.probe');
+    const fs = parseFloat(getComputedStyle(s).fontSize);
+    const top = probe.getBoundingClientRect().top - s.getBoundingClientRect().top - center * fs;
+    const g = el('div', 'guide'); g.style.top = top + 'px'; s.append(g);
+  });
+};
+</script>
+</body>
+</html>
