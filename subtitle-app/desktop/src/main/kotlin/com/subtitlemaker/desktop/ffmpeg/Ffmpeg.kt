@@ -29,10 +29,22 @@ class FfmpegTools(val ffmpeg: File, val ffprobe: File) {
         return exec(cmd) { line -> FfmpegProgress.outTimeMs(line)?.let(onTimeMs) }.let { FfmpegResult(it.first, it.third) }
     }
 
-    /** 동영상 길이·소리 트랙 수·화면 크기. 파일을 동영상으로 열 수 없으면 null과 오류 출력. */
+    private var encoders: Set<String>? = null
+
+    /** 이 ffmpeg에 [name] 인코더가 들어 있는지. */
+    suspend fun hasEncoder(name: String): Boolean {
+        val known = encoders ?: exec(listOf(ffmpeg.path, "-hide_banner", "-encoders")) {}.second.lines()
+            .mapNotNull { line -> line.trim().split(Regex("\\s+")).getOrNull(1) }.toSet().also { encoders = it }
+        return name in known
+    }
+
+    /**
+     * 동영상 길이·소리 트랙 수·화면 크기. 파일을 동영상으로 열 수 없으면 null과 오류 출력.
+     * 휴대폰으로 세워 찍은 영상(회전 정보 90°/270°)은 ffmpeg가 돌려서 풀므로, 그 방향의 가로·세로를 돌려준다.
+     */
     suspend fun probe(file: File): Pair<MediaInfo?, String> {
         val (code, out, err) = exec(
-            listOf(ffprobe.path, "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", file.path),
+            listOf(ffprobe.path, "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height:stream_side_data=rotation:stream_tags=rotate", "-of", "json", file.path),
         ) {}
         if (code != 0) return null to err
         return try {
@@ -41,11 +53,18 @@ class FfmpegTools(val ffmpeg: File, val ffprobe: File) {
             val video = streams.firstOrNull { it["codec_type"]?.jsonPrimitive?.contentOrNull == "video" }
             val duration = root["format"]?.jsonObject?.get("duration")?.jsonPrimitive?.doubleOrNull
             if (streams.isEmpty()) return null to err
+            val w = video?.get("width")?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+            val h = video?.get("height")?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+            val rotation = video?.let { v ->
+                v["side_data_list"]?.jsonArray?.firstNotNullOfOrNull { it.jsonObject["rotation"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() }
+                    ?: v["tags"]?.jsonObject?.get("rotate")?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
+            } ?: 0.0
+            val sideways = Math.floorMod(Math.round(rotation).toInt(), 180) == 90
             MediaInfo(
                 durationMs = duration?.takeIf { it > 0 }?.let { (it * 1000).toLong() },
                 audioStreams = streams.count { it["codec_type"]?.jsonPrimitive?.contentOrNull == "audio" },
-                width = video?.get("width")?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
-                height = video?.get("height")?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
+                width = if (sideways) h else w,
+                height = if (sideways) w else h,
             ) to err
         } catch (_: Exception) {
             null to err
