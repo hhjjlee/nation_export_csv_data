@@ -38,7 +38,7 @@ class DesktopSettingsTest {
         val file = File(dir, "settings.json")
         val s = DesktopSettings(file, box)
         s.update { it.copy(translator = TranslatorId.CLAUDE, sourceLanguage = "ja", defaultMode = SubtitleMode.DUAL, autoBurnIn = true, theme = ThemeMode.DARK) }
-        s.updateDesktop { it.copy(outputDir = "D:\\자막") }
+        s.updateDesktop { it.copy(outputDir = "D:\\자막", autoSaveSrt = false) }
         s.setApiKey(ApiKeyType.CLAUDE, fakeKey)
 
         val again = DesktopSettings(file, box)
@@ -48,6 +48,7 @@ class DesktopSettingsTest {
         assertEquals(true, again.current().autoBurnIn)
         assertEquals(ThemeMode.DARK, again.current().theme)
         assertEquals("D:\\자막", again.desktop.value.outputDir)
+        assertEquals(false, again.desktop.value.autoSaveSrt)
         assertEquals(fakeKey, again.apiKey(ApiKeyType.CLAUDE))
         assertNull(again.apiKey(ApiKeyType.GEMINI))
         assertFalse(file.readText().contains(fakeKey))

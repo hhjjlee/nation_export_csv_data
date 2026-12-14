@@ -35,8 +35,21 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
 }
 
-/** Windows 배포판에 넣을 화면 엔진(skiko Windows x64). */
-val windowsRuntime: Configuration = configurations.create("windowsRuntime")
+/**
+ * Windows 배포판의 실행 jar 묶음. 프로그램 의존성(implementation)을 그대로 이어받고, 화면 엔진만 Windows x64용(skiko)을 쓴다.
+ * runtimeClasspath와 같은 속성으로 풀어서 라이브러리 버전이 Linux에서 시험한 것과 같게 한다.
+ */
+val windowsRuntime: Configuration = configurations.create("windowsRuntime") {
+    extendsFrom(configurations.implementation.get())
+    isCanBeConsumed = false
+    val source = configurations.runtimeClasspath.get().attributes
+    attributes {
+        source.keySet().forEach { key ->
+            @Suppress("UNCHECKED_CAST")
+            attribute(key as Attribute<Any>, source.getAttribute(key)!!)
+        }
+    }
+}
 
 dependencies {
     windowsRuntime(libs.cmp.desktop.windows.x64)
@@ -51,4 +64,18 @@ compose.desktop {
 tasks.test {
     // 한글 파일 이름을 만들 수 있게(Linux에서 테스트할 때). Windows는 원래 유니코드 경로를 쓴다.
     environment("LC_ALL", "C.UTF-8")
+}
+
+/** 이 작업 환경(Linux)에서 바로 실행해 볼 때 쓰는 jar 모음: build/app-linux. */
+tasks.register<Sync>("linuxAppJars") {
+    from(tasks.jar)
+    from(configurations.runtimeClasspath)
+    into(layout.buildDirectory.dir("app-linux"))
+}
+
+/** Windows 배포판에 넣을 jar 모음: Linux 화면 엔진을 빼고 Windows 것을 넣는다. build/app-windows. */
+tasks.register<Sync>("windowsAppJars") {
+    from(tasks.jar)
+    from(windowsRuntime)
+    into(layout.buildDirectory.dir("app-windows"))
 }

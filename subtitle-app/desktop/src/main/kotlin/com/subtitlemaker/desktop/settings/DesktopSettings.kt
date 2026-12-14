@@ -23,6 +23,8 @@ import kotlinx.serialization.json.Json
 data class DesktopPrefs(
     /** SRT·자막 입힌 동영상을 둘 폴더. null이면 원본 동영상과 같은 폴더. */
     val outputDir: String? = null,
+    /** 자막이 완성되면 SRT를 바로 저장한다(기본 자막 종류로). */
+    val autoSaveSrt: Boolean = true,
 )
 
 /**
@@ -33,7 +35,7 @@ class DesktopSettings(private val file: File, private val box: SecretBox) {
     private val lock = Mutex()
     private var stored: Stored = load()
     private val _settings = MutableStateFlow(stored.toSettings())
-    private val _desktop = MutableStateFlow(DesktopPrefs(stored.outputDir))
+    private val _desktop = MutableStateFlow(stored.toPrefs())
     val settings: StateFlow<AppSettings> = _settings
     val desktop: StateFlow<DesktopPrefs> = _desktop
 
@@ -44,7 +46,8 @@ class DesktopSettings(private val file: File, private val box: SecretBox) {
     }
 
     suspend fun updateDesktop(f: (DesktopPrefs) -> DesktopPrefs) = lock.withLock {
-        save(stored.copy(outputDir = f(_desktop.value).outputDir?.takeIf { it.isNotBlank() }))
+        val next = f(_desktop.value)
+        save(stored.copy(outputDir = next.outputDir?.takeIf { it.isNotBlank() }, autoSaveSrt = next.autoSaveSrt))
     }
 
     fun apiKey(type: ApiKeyType): String? = stored.keys[type.name]?.let(box::open)?.takeIf { it.isNotBlank() }
@@ -61,7 +64,7 @@ class DesktopSettings(private val file: File, private val box: SecretBox) {
     private suspend fun save(next: Stored) {
         stored = next
         _settings.value = next.toSettings()
-        _desktop.value = DesktopPrefs(next.outputDir)
+        _desktop.value = next.toPrefs()
         withContext(NonCancellable + Dispatchers.IO) {
             try {
                 file.parentFile?.mkdirs()
@@ -96,6 +99,7 @@ class DesktopSettings(private val file: File, private val box: SecretBox) {
         val autoBurnIn: Boolean = false,
         val theme: String = ThemeMode.SYSTEM.name,
         val outputDir: String? = null,
+        val autoSaveSrt: Boolean = true,
         val keys: Map<String, String> = emptyMap(),
     ) {
         fun toSettings(): AppSettings = sanitize(
@@ -113,6 +117,8 @@ class DesktopSettings(private val file: File, private val box: SecretBox) {
                 theme = enumOr(theme, ThemeMode.SYSTEM),
             ),
         )
+
+        fun toPrefs() = DesktopPrefs(outputDir, autoSaveSrt)
 
         fun withSettings(s: AppSettings) = copy(
             transcriber = s.transcriber.name, translator = s.translator.name, geminiTranscribeModel = s.geminiTranscribeModel,
