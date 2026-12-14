@@ -1,0 +1,54 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+// Windows 11용 자막 만들기(PC 프로그램). 핵심 코드는 :core를 휴대폰 앱과 함께 쓴다.
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.compose.multiplatform)
+}
+
+version = "1.0.0"
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
+dependencies {
+    implementation(project(":core"))
+    implementation(libs.cmp.desktop)
+    implementation(libs.cmp.material3)
+    implementation(libs.cmp.material.icons.core)
+    implementation(libs.kotlinx.coroutines.swing)
+    implementation(libs.jna.platform)
+    // 이 작업 환경(Linux)에서 실행·테스트할 때 쓰는 화면 엔진. Windows 배포판에는 windowsRuntime의 것을 넣는다.
+    runtimeOnly(libs.cmp.desktop.linux.x64)
+    testImplementation(libs.cmp.desktop.linux.x64)
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+}
+
+/** Windows 배포판에 넣을 화면 엔진(skiko Windows x64). */
+val windowsRuntime: Configuration = configurations.create("windowsRuntime")
+
+dependencies {
+    windowsRuntime(libs.cmp.desktop.windows.x64)
+}
+
+compose.desktop {
+    application {
+        mainClass = "com.subtitlemaker.desktop.MainKt"
+    }
+}
+
+tasks.test {
+    // 한글 파일 이름을 만들 수 있게(Linux에서 테스트할 때). Windows는 원래 유니코드 경로를 쓴다.
+    environment("LC_ALL", "C.UTF-8")
+}
