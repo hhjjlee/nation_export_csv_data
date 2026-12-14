@@ -202,10 +202,14 @@ private fun KeyField(app: AppContainer, type: ApiKeyType, label: String) {
         TextButton(enabled = text.isNotBlank(), onClick = {
             val key = text
             scope.launch {
-                app.settings.setApiKey(type, key)
-                text = ""
-                saved = app.settings.hasKey(type)
-                app.messages.tryEmit("${label}를 저장했어요.")
+                try {
+                    app.settings.setApiKey(type, key)
+                    text = ""
+                    saved = app.settings.hasKey(type)
+                    app.messages.tryEmit(if (saved) "${label}를 저장했어요." else "${label}를 저장했지만 다시 읽지 못했어요.")
+                } catch (e: Exception) {
+                    app.messages.tryEmit("${label}를 저장하지 못했어요(${e.message ?: e.javaClass.simpleName}).")
+                }
             }
         }) { Text("저장") }
         if (saved) {

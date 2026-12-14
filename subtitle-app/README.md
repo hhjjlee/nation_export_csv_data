@@ -7,6 +7,24 @@
 - 받아쓰기 엔진: **Gemini(기본)** / Groq Whisper / 폰 안에서 처리(whisper.cpp)
 - 번역 엔진: **Gemini(기본)** / Claude(Opus 5.5 기본, Sonnet 5.5·Haiku 5.5 선택 가능)
 
+## Windows 11용 PC 프로그램 (자막 만들기 1.0.0)
+
+휴대폰 앱과 같은 받아쓰기·번역 코드(`:core`)를 쓰는 Windows 11(64비트) 프로그램입니다. 설치 없이 zip을 풀어 실행합니다.
+
+- 동영상(또는 폴더)을 창에 **끌어다 놓으면** 하나씩 차례로 받아쓰고 한국어로 번역해 원본 옆에 SRT로 저장
+- **편집·싱크**: 영상 미리보기를 보며 자막 고치기, 전체 옮기기, 말소리에 자동 맞추기, ◎로 한 줄 맞추기
+- **자막 입힌 동영상(MP4)** 만들기, 여러 개 한꺼번에 저장·다시 시도·지우기
+- 받아쓰기: Gemini / Groq, 번역: Gemini / Claude (PC 안에서 받아쓰기는 다음 버전 예정)
+- 키는 Windows 사용자 계정으로 암호화(DPAPI)해 `%APPDATA%\SubtitleMaker`에 저장
+
+zip 안: `SubtitleMaker.exe`(실행기), `app\`(프로그램), `runtime\`(Java 21), `ffmpeg\`(FFmpeg 7.1.1, GPL), `debug-run.bat`.
+
+만들기(Linux에서): `desktop/packaging/build-windows-zip.sh [출력 폴더]`
+— Gradle로 jar를 모으고, conda-forge의 Windows용 OpenJDK에서 jlink로 Java를, Maven Central에서 ffmpeg를 받고,
+zig로 실행기를 빌드해 `SubtitleMaker-<버전>-windows-x64.zip`을 만듭니다.
+이 작업 환경(Linux)에서 실행하고 시험할 수 있으며(`./gradlew :desktop:test`, `:desktop:run`),
+배포판과 같은 모듈만 든 Java로 시험하려면 `TEST_JAVA=<jlink로 만든 java> ./gradlew :desktop:test`.
+
 ## 설치
 
 1. [Releases](https://github.com/hhjjlee/nation_export_csv_data/releases)에서 최신 APK(예: `subtitle-app-v1.0.1.apk`)를 휴대폰으로 내려받습니다.

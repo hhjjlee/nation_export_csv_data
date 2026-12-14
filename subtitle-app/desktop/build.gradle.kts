@@ -64,6 +64,8 @@ compose.desktop {
 tasks.test {
     // 한글 파일 이름을 만들 수 있게(Linux에서 테스트할 때). Windows는 원래 유니코드 경로를 쓴다.
     environment("LC_ALL", "C.UTF-8")
+    // 배포판에 넣는 것과 같은 모듈만 든 Java로 시험할 때: TEST_JAVA=<jlink로 만든 java>
+    System.getenv("TEST_JAVA")?.let { executable = it }
 }
 
 /** 이 작업 환경(Linux)에서 바로 실행해 볼 때 쓰는 jar 모음: build/app-linux. */
