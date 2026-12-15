@@ -1,5 +1,6 @@
 package com.photorenamer.desktop
 
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.Assert.assertEquals
@@ -59,7 +60,8 @@ class SelfCheckTest {
     }
 
     @Test fun selfCheck_whenAGivenPathIsNotThere_fails_andShowsWhatArrived() {
-        val missing = tmp.root.toPath().resolve("?? ??.jpg").toString()
+        // 깨져서 온 경로는 흔히 이런 모양이다. 윈도우에서는 경로로 쓸 수조차 없는 글자라 글로 이어 붙인다.
+        val missing = tmp.root.toPath().toString() + File.separator + "?? ??.jpg"
 
         val code = SelfCheck.run(report, dataDir = tmp.root.toPath().resolve("데이터"), received = listOf(missing))
 
