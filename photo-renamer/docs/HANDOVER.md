@@ -1,20 +1,21 @@
-# 사진 이름 정리 — 인수인계 (2026-12-15 기준)
+# 사진 이름 정리 — 인수인계 (2026-12-16 기준)
 
 이 문서 하나로 다음 사람(또는 새 대화)이 이어서 일할 수 있게 적었습니다.
-자세한 사용법은 [README](../README.md), 설계와 검토 기록은 설계 문서
+자세한 사용법은 [안드로이드 README](../README.md)와 [윈도우 README](../desktop/README.md), 설계와 검토 기록은 설계 문서
 ([v1.0](../../docs/superpowers/specs/2026-12-15-photo-renamer-design.md),
-[v1.1](../../docs/superpowers/specs/2026-12-15-photo-renamer-share-in-design.md))에 있습니다.
+[v1.1](../../docs/superpowers/specs/2026-12-15-photo-renamer-share-in-design.md),
+[윈도우 11용](../../docs/superpowers/specs/2026-12-16-photo-renamer-windows-design.md))에 있습니다.
 
 ## 1. 한눈에
 
 | 항목 | 내용 |
 |---|---|
-| 무엇 | 사진 내용을 AI가 보고 파일 이름을 바꿔 주는 개인용 안드로이드 앱 |
-| 지금 상태 | **v1.1.0 완성, APK 전달함.** 실제 폰에서는 한 번도 돌려 보지 못함 |
+| 무엇 | 사진 내용을 AI가 보고 파일 이름을 바꿔 주는 개인용 앱. **안드로이드용**과 **윈도우 11용** 두 가지 |
+| 지금 상태 | 안드로이드 **v1.1.0 완성, APK 전달함**(실제 폰에서는 한 번도 돌려 보지 못함). 윈도우 **1.0.0 완성, GitHub 윈도우 서버에서 실행 파일을 만들어 올려 둠**(사람이 실제 윈도우에서 눌러 보지는 못함) |
 | 코드 위치 | 저장소 `hhjjlee/nation_export_csv_data`(공개), 폴더 `photo-renamer/` |
-| 브랜치 | `claude/blissful-keller-kqiezz` — **기본 브랜치 `master`에는 이 앱이 없음**(19커밋 앞서 있고 PR 없음) |
-| 마지막 기능 커밋 | `5b35ff6` |
-| 다음 일 | 윈도우 11용 만들기 — 요청만 받았고 **아직 시작하지 않음**(9장) |
+| 브랜치 | `claude/blissful-keller-kqiezz` — **기본 브랜치 `master`에는 이 앱이 없음**(PR 없음) |
+| 마지막 기능 커밋 | 안드로이드 `5b35ff6`, 윈도우 `4408362` |
+| 다음 일 | 정해진 것 없음. 소유자가 실제로 써 보고 주는 이야기를 기다림(8장, 9장) |
 
 새 대화에서 이어 가려면 먼저 이 브랜치를 가져와야 합니다.
 `git fetch origin claude/blissful-keller-kqiezz && git checkout claude/blissful-keller-kqiezz`
@@ -26,7 +27,10 @@
 | v1.0.0 | 갤러리에서 사진을 골라 → AI가 이름 제안 → 미리보기에서 고치고 확인 → 이름 바꾸기 → 기록에서 되돌리기. Gemini 기본, Claude 선택. 이름 모양 `핵심내용_날짜` |
 | v1.1.0 | ① 다른 앱의 **공유**로 사진 넘겨받기 ② 이름 바꿀 때 뜨는 시스템 허용 창 건너뛰기(설정에서 켜고 끔) ③ 여러 장 한 번에 선택(전체·길게 눌러 끌기·날짜별·범위, 최대 100장) ④ 고친 이름에서 규칙을 배워 확인 후 저장(최대 20개) |
 
-앱 정보: `com.photorenamer.app`, versionCode 2, minSdk 30(Android 11), targetSdk 36.
+| 윈도우 1.0.0 | 같은 일을 PC에서. 폴더 열기·창에 끌어다 놓기·탐색기 '보내기'로 사진을 받고, 미리보기에서 확인하면 **제자리에서 이름만** 바꿈. 기록에서 되돌리기, 규칙 학습, Gemini 기본 + Claude 선택. 폰과 PC는 설정·규칙·기록을 따로 가짐 |
+
+앱 정보: 안드로이드 `com.photorenamer.app`, versionCode 2, minSdk 30(Android 11), targetSdk 36.
+윈도우 `PhotoRenamer.exe`(설치 없이 폴더째 실행, 자바 포함, x64 — ARM 윈도우 11에서도 돎).
 
 ## 3. 사용자가 정한 것 (바꾸려면 다시 물어볼 것)
 
@@ -35,6 +39,7 @@
 - AI는 **Gemini 기본 + Claude 선택**. API 키는 앱 설정에 넣는다.
 - 규칙 학습은 **자동으로 찾되, 확인한 것만 저장**.
 - **GitHub 릴리스에 올리지 않기, PR 만들지 않기.** APK는 대화에서 파일로 전달.
+- 윈도우용: 확인은 **GitHub의 윈도우 서버**에서(저장소가 공개라 무료, 빌드 기록도 공개). 실행 파일은 그 서버의 빌드 산출물로 받는다.
 - 일하는 방식: 설명은 한국어로, 물어볼 때는 누를 수 있는 카드로, 그림·표를 곁들여서.
 
 절대 일어나면 안 되는 것:
@@ -47,7 +52,15 @@
 
 ## 4. 코드 구조
 
-`app/src/main/java/com/photorenamer/app/` 아래입니다. 본 코드 약 5,800줄, 테스트 약 8,400줄.
+모듈이 셋입니다(윈도우용을 만들면서 나눴습니다).
+
+| 모듈 | 무엇 | 본 코드 / 테스트 |
+|---|---|---|
+| `core` | 폰과 PC가 함께 쓰는 부분(순수 Kotlin/JVM). 꾸러미 이름은 그대로 `com.photorenamer.app.*` | 약 2,500줄 / 3,000줄 |
+| `app` | 안드로이드 앱. `core`에 기대고, 안드로이드에 묶인 부분만 가짐 | 약 3,400줄 / 5,400줄 |
+| `desktop` | 윈도우 앱(`com.photorenamer.desktop`). Compose Multiplatform 1.13.0 | 약 4,100줄 / 3,200줄 |
+
+아래 표에서 "아니오"인 것은 `core/src/main/kotlin/com/photorenamer/app/`에, "예"·"일부"의 안드로이드 쪽은 `app/src/main/java/com/photorenamer/app/`에 있습니다.
 
 | 폴더 | 하는 일 | 안드로이드에 묶임 |
 |---|---|---|
@@ -62,16 +75,33 @@
 | `history` | 바꾼 기록(Room) | 예 |
 | `ui` | 화면 전부(Compose) | 예 |
 
-"아니오"인 폴더에는 `android`·`androidx` import가 하나도 없습니다(2026-12-15에 확인).
+"아니오"인 폴더에는 `android` import가 하나도 없습니다(`core`는 안드로이드 없이 컴파일됩니다).
+`core`에는 화면에 묶이지 않는 화면 로직(`ui/…ViewModel`)과 저장소의 약속(`history`, `settings`의 인터페이스)도 들어 있습니다.
+
+윈도우 쪽(`desktop/src/main/kotlin/com/photorenamer/desktop/`):
+
+| 폴더·파일 | 하는 일 |
+|---|---|
+| `files` | 파일을 가리키는 표시(`FileRef`: 폴더+이름+만든 시각+크기), 폴더 읽기·제자리 이름 바꾸기(`FolderGateway`), 윈도우가 받지 않는 이름 거르기, 촬영 시각·회전 읽기, 그림 줄이기, 작은 그림 |
+| `store` | 저장 위치(`%APPDATA%\PhotoRenamer`), 설정(`settings.json`), 기록(`history.jsonl`, 한 줄씩 덧붙임), API 키 암호화(DPAPI) |
+| `shell` | 받은 것 추리기(`Intake`), 한 창만 뜨기(`SingleInstance`), 탐색기 '보내기' 바로 가기(`SendTo`, `ShellLinks`), 시작 순서(`Launch`), 윈도우의 원래 명령줄 읽기(`WindowsProcess`) |
+| `ui` | 화면 전부와 화면 사이 이동(`App.kt`) |
+| `AppGraph.kt` · `Main.kt` · `SelfCheck.kt` | 조립, 창 띄우기, 실행 파일의 자기 점검(`--self-check=<결과 파일>`) |
 
 ## 5. 빌드와 테스트
 
 ```bash
 cd photo-renamer
 export ANDROID_HOME=/opt/android-sdk
-./gradlew --no-daemon :app:testDebugUnitTest      # 테스트 582개
+./gradlew --no-daemon :core:test :desktop:test :app:testDebugUnitTest   # 테스트 781개(공용 284 + 윈도우 197 + 안드로이드 300)
 ./gradlew --no-daemon :app:assembleRelease        # 서명 속성이 있을 때만 서명됨
+./gradlew --no-daemon -PdesktopOnly :core:test :desktop:test            # Android SDK 없이 윈도우 쪽만
+./gradlew --no-daemon -PdesktopOnly :desktop:createDistributable        # 실행 폴더(윈도우에서 돌려야 .exe가 나옴)
 ```
+
+윈도우 쪽은 푸시할 때마다 `.github/workflows/photo-renamer-windows.yml`이 Windows Server 2025(x64)와
+Windows 11(ARM64)에서 테스트를 돌리고, x64에서 실행 파일을 만들어 **만든 실행 파일의 자기 점검**을 두 곳에서 실행한 뒤
+`PhotoRenamer-windows-x64`라는 이름으로 올립니다(90일 보관). 이 클라우드 환경에서는 그 산출물을 내려받을 수 없습니다(막혀 있음).
 
 - 도구 버전: JDK 21, Gradle 9.9.3, AGP 9.5.3, Kotlin 2.5.0, compileSdk 37.2.
 - 테스트는 기기 없이 JVM에서 돕니다(Robolectric 4.18.1, 가짜 서버, 가짜 갤러리).
@@ -86,6 +116,10 @@ export ANDROID_HOME=/opt/android-sdk
 - 테스트에서 같은 가짜 객체를 반복해서 쓰면 뒤쪽 경우가 엉뚱하게 통과합니다. 경우마다 새로 만들 것.
 - Robolectric에는 "이 주소를 읽을 권한을 받았는가"를 흉내 내는 기능이 없습니다. 그래서 `App.sharedWithReadAccess`를 테스트에서 바꿔 끼웁니다.
 - 이 클라우드 환경에서는 Maven Central이 큰 파일을 막을 때가 있어 미러 설정이 필요했습니다(부록).
+- (윈도우) 자바가 `main`에 건네주는 실행 인자는 시스템 글자표를 거쳐 와서 한글·이모지가 물음표로 깨질 수 있습니다. 실행 파일로 떴을 때는 윈도우의 원래 명령줄을 읽습니다(`shell/WindowsProcess.kt`).
+- (윈도우) 영문 윈도우에서는 한글 경로에 `.lnk`를 만드는 흔한 방법(WScript.Shell)이 실패합니다. 그래서 윈도우의 기능(IShellLinkW)을 직접 부릅니다(`shell/ShellLinks.kt`).
+- (윈도우) 화면 테스트가 그린 그림은 `desktop/build/shots/`에 생깁니다. 바탕이 투명하니 볼 때는 밝은 바탕 위에 올려 볼 것.
+- `:app:kspDebugKotlin`이 "Number of loaded files in snapshots differs"로 실패하면 코드 문제가 아니라 묵은 캐시입니다. `app/build/kspCaches/debug`를 지우면 됩니다.
 
 ## 6. 새 대화에서는 사라지는 것 (중요)
 
@@ -125,19 +159,38 @@ export ANDROID_HOME=/opt/android-sdk
 | 끌어서 고르기가 어색하다 | `ui/gallery/Selection.kt`, `GalleryScreen.kt` |
 | 엉뚱한 규칙이 나온다 | `learn/RulePrompt.kt`(지시문), `learn/TitleCorrections.kt`(고친 것 가려내기) |
 
-## 9. 다음 요청: 윈도우 11용
+## 9. 윈도우 11용 (2026-12-16 완성)
 
-"이 어플을 윈도우 11 용으로 만들어줘."라는 요청을 받았습니다. 소유자가 곧바로 멈추고
-인수인계 정리를 요청해서 **설계도 코드도 시작하지 않았습니다.**
+"이 어플을 윈도우 11 용으로 만들어줘."라는 요청으로 만들었습니다. 사용법·제약·확인 범위는
+[윈도우 README](../desktop/README.md), 설계와 만들면서 내린 판단은
+[설계 문서](../../docs/superpowers/specs/2026-12-16-photo-renamer-windows-design.md)(12장)에 있습니다.
 
-시작할 때 알아 둘 것:
+소유자가 정한 것: 사진·이미지만 / 폴더 열기 + 끌어다 놓기 + 탐색기 '보내기' / 미리보기에서 확인해야 바뀜,
+제자리에서 이름만 / 기록에서 되돌리기, 규칙 학습 / Gemini 기본 + Claude 선택 / 폰과 PC는 따로 /
+확인은 GitHub 윈도우 서버에서.
 
-- 만들기 전에 범위부터 물어야 합니다. 아직 정해지지 않은 것: 사진만 다룰지 다른 파일도
-  다룰지, 폴더를 어떻게 고를지, 설치 파일의 모양, 안드로이드 앱의 기능 중 어디까지 넣을지.
-- 4장에서 "아니오"인 폴더(이름 규칙, AI 요청, 오류 처리, 제안 흐름, 규칙 학습)는 JVM에서
-  그대로 돕니다. 갤러리·넘겨받기·키 암호화·기록·화면은 윈도우에 맞게 새로 만들어야 합니다.
-- 이 클라우드 환경은 Linux라서 **윈도우 프로그램을 직접 실행해 볼 수 없습니다.**
-  어디까지 확인할 수 있는지를 설계 때 먼저 밝혀야 합니다.
+절대 일어나면 안 되는 것(윈도우): 확인 없이 이름이 바뀌는 것, 확인한 것과 다른 파일이 바뀌는 것,
+있는 파일을 덮어쓰는 것, 파일이 다른 폴더로 옮겨지거나 내용이 바뀌는 것, 버튼을 누르기 전에 사진이 AI로 가는 것,
+API 키가 암호화되지 않은 채 디스크에 남는 것.
+
+내려받는 곳: 저장소 → Actions → "사진 이름 정리 (윈도우)" → 초록색 실행 → Artifacts → `PhotoRenamer-windows-x64`
+(로그인 필요, 90일 보관). 다시 만들려면 그 화면의 **Run workflow**를 누르거나 `photo-renamer/` 아래를 고쳐 푸시하면 됩니다.
+
+확인하지 못한 것(전체 목록은 윈도우 README): 사람이 실제 윈도우에서 눌러 보는 것 전부(끌어다 놓기, '보내기' 메뉴),
+한국어 윈도우, 실제 AI 서버, 일반 x64 윈도우 11 PC(x64는 Server 2025에서, 윈도우 11은 ARM 서버에서 확인).
+
+써 본 뒤 들어올 만한 이야기와 볼 곳:
+
+| 들어올 이야기 | 볼 곳 |
+|---|---|
+| 실행해도 아무 창도 안 뜬다 | 프로그램 폴더 경로에 시스템 글자표 밖의 글자가 있는지(README "알려진 제약"). `PhotoRenamer.exe --self-check=파일`의 결과를 받아 볼 것 |
+| '보내기'로 넘긴 사진이 안 보인다 / 일부만 보인다 | `shell/WindowsProcess.kt`(원래 명령줄), `shell/Intake.kt`(추리기, 100장), `shell/SingleInstance.kt`(떠 있는 창에 넘기기) |
+| '보내기' 메뉴에 항목이 안 생긴다 | `shell/SendTo.kt`, `shell/ShellLinks.kt`. 윈도우 11은 "더 많은 옵션 표시" 안에 있음 |
+| 되돌리기가 "파일 없음"이라고 한다 | `files/FolderGateway.kt`의 `find`(같은 폴더에서 만든 시각+크기가 같은 파일이 정확히 하나일 때만 찾음) |
+| 이름이 안 바뀌는 사진이 있다 | 결과 창에 적힌 이유. `files/WindowsNames.kt`(예약 이름·긴 경로), `FolderGateway.rename` |
+| 사진이 많은 폴더에서 느리다 | `files/FolderGateway.kt`의 목록 읽기, `files/Thumbnails.kt` |
+| 키를 저장했는데 다시 넣으라고 한다 | `store/Dpapi.kt`, `store/DesktopSettings.kt`(다른 윈도우 계정·PC에서는 풀리지 않음) |
+| 아이폰 사진(HEIC)이 안 된다 | 알고 둔 제약. 읽으려면 그림 해석기를 더해야 함(`files/Pictures.kt`) |
 
 ## 부록: 이 환경에서 쓴 설정
 
@@ -163,7 +216,8 @@ allprojects {
 
 테스트 결과는 `app/build/test-results/testDebugUnitTest/TEST-*.xml`에 생깁니다.
 파일마다 `tests`, `failures`, `errors`, `skipped` 값을 더하면 전체 수가 나옵니다
-(2026-12-15 기준 582 / 0 / 0 / 0).
+(2026-12-15 기준 582 / 0 / 0 / 0. 그 뒤 일부가 `core`로 옮겨져, 2026-12-16 기준 `core` 284 + `app` 300).
+`core/build/test-results/test/`, `desktop/build/test-results/test/`도 같은 모양입니다.
 
 릴리스 APK를 내보내기 전에 본 것: 서명 검증(`apksigner verify`), v1.0.0과 같은 인증서인지,
 버전(코드 2, 1.1.0), 권한 목록, 공유 받기 설정, 키·설정 파일이 APK에 섞여 들어가지 않았는지.

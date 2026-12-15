@@ -8,6 +8,9 @@
 - 바꾼 이름은 **기록 화면에서 언제든 원래 이름으로 되돌릴 수** 있습니다.
 - 사진을 지우거나 옮기지 않고, 내용도 건드리지 않습니다. **이름만** 바꿉니다.
 
+> **윈도우 11용도 있습니다.** PC의 폴더에 있는 사진을 같은 방식으로 정리합니다(폴더 열기 · 창에 끌어다 놓기 · 탐색기 '보내기').
+> 내려받는 법과 사용법은 **[윈도우용 안내](desktop/README.md)** 를 보세요. 폰과 PC는 설정·이름 규칙·기록을 따로 가집니다.
+
 **v1.1에서 더해진 것**
 
 | 기능 | 한 줄 설명 |
@@ -156,7 +159,7 @@
 
 ## 검증 범위
 
-기기·에뮬레이터 없이 JVM에서 **테스트 582개**로 확인했습니다.
+기기·에뮬레이터 없이 JVM에서 **테스트 582개**로 확인했습니다(v1.1.0을 전달할 때의 수입니다. 그 뒤 윈도우용을 만들면서 폰과 PC가 함께 쓰는 부분을 `core` 모듈로 옮겨, 지금은 공용 284개 + 안드로이드 300개로 나뉘어 있고 모두 통과합니다. APK는 다시 만들지 않았습니다).
 
 | 영역 | 확인한 방법 |
 |---|---|
@@ -188,12 +191,14 @@
 
 ```bash
 cd photo-renamer
-./gradlew :app:testDebugUnitTest :app:assembleDebug
+./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
 ```
 
 필요: JDK 17+, Android SDK(compileSdk 37). 화면 그림은 테스트를 돌리면 `app/build/outputs/roborazzi/`에 생깁니다.
+코드는 세 모듈입니다: `core`(폰과 PC가 함께 쓰는 부분) · `app`(안드로이드) · `desktop`([윈도우](desktop/README.md)).
 릴리스 서명은 `~/.gradle/gradle.properties`에 `photorenamer.keystore`, `photorenamer.keystore.password`, `photorenamer.key.alias`, `photorenamer.key.password`가 있을 때만 적용됩니다.
 
 설계 문서:
 [v1.0](../docs/superpowers/specs/2026-12-15-photo-renamer-design.md) ·
-[v1.1 (넘겨받기·허용 창·여러 장 선택·규칙 학습)](../docs/superpowers/specs/2026-12-15-photo-renamer-share-in-design.md)
+[v1.1 (넘겨받기·허용 창·여러 장 선택·규칙 학습)](../docs/superpowers/specs/2026-12-15-photo-renamer-share-in-design.md) ·
+[윈도우 11용](../docs/superpowers/specs/2026-12-16-photo-renamer-windows-design.md)
