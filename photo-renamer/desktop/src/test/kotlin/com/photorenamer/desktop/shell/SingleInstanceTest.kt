@@ -56,13 +56,17 @@ class SingleInstanceTest {
 
             val answer = Socket(InetAddress.getLoopbackAddress(), port).use { s ->
                 s.soTimeout = 3000
-                DataOutputStream(s.getOutputStream()).apply {
-                    writeUTF("틀린 열쇠")
-                    writeInt(1)
-                    writeUTF("C:\\몰래.jpg")
-                    flush()
-                }
-                runCatching { DataInputStream(s.getInputStream()).readBoolean() }.getOrDefault(false)
+                // 틀린 열쇠를 본 쪽은 곧바로 끊는다. 그래서 나머지를 보내는 도중에 끊긴 것으로 나타날 수도 있다
+                // (윈도우에서 실제로 그랬다). 답을 못 받은 것과 마찬가지로 "받아 주지 않음"이다.
+                runCatching {
+                    DataOutputStream(s.getOutputStream()).apply {
+                        writeUTF("틀린 열쇠")
+                        writeInt(1)
+                        writeUTF("C:\\몰래.jpg")
+                        flush()
+                    }
+                    DataInputStream(s.getInputStream()).readBoolean()
+                }.getOrDefault(false)
             }
 
             assertFalse(answer)
