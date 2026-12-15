@@ -10,8 +10,9 @@ import java.nio.file.Path
 import java.util.Locale
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -46,7 +47,7 @@ class DesktopSettings(
     private val memoryKeys = java.util.concurrent.ConcurrentHashMap<ApiKeyType, String>()
 
     private val state = MutableStateFlow(stored.settings)
-    override val settings: Flow<AppSettings> = state
+    override val settings: StateFlow<AppSettings> = state.asStateFlow()
 
     /** 키를 다음 실행에도 기억하는지. */
     val keepsKeys: Boolean get() = cipher != null

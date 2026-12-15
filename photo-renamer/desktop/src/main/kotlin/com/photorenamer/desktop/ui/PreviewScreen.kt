@@ -167,7 +167,7 @@ private fun ProposalRow(
     val settled = item.status == ItemStatus.READY || item.status == ItemStatus.FAILED
     val name = item.photo.name
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.Top) {
-        Thumb(item.photo, graph, Modifier.padding(top = 2.dp).size(72.dp).clip(RoundedCornerShape(6.dp)))
+        Thumb(item.photo.uri, name, graph, Modifier.padding(top = 2.dp).size(72.dp).clip(RoundedCornerShape(6.dp)))
         Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 "지금 이름: $name",

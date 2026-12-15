@@ -19,6 +19,7 @@ import com.photorenamer.desktop.files.Thumbnails
 import com.photorenamer.desktop.shell.SendTo
 import com.photorenamer.desktop.store.DesktopSettings
 import com.photorenamer.desktop.store.JsonHistoryStore
+import com.photorenamer.desktop.ui.SettingsModel
 import java.nio.file.Path
 import java.time.LocalDate
 import java.time.ZoneId
@@ -76,6 +77,8 @@ class AppGraph(
     )
 
     fun historyModel() = HistoryViewModel(media, history, scope)
+
+    fun settingsModel() = SettingsModel(settings, sendTo, scope, dataDir)
 
     fun close() = scope.cancel()
 

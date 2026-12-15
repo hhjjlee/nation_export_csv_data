@@ -131,7 +131,7 @@ private fun PhotoCell(photo: Photo, selected: Boolean, graph: AppGraph, onClick:
             .padding(6.dp),
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-            Thumb(photo, graph, Modifier.fillMaxSize())
+            Thumb(photo.uri, photo.name, graph, Modifier.fillMaxSize())
             if (selected) CheckMark(Modifier.align(Alignment.TopEnd).padding(6.dp))
         }
         Text(
@@ -157,15 +157,15 @@ private sealed interface ThumbState {
     data object None : ThumbState
 }
 
-/** 사진의 작은 그림. 다른 화면(미리보기)에서도 쓴다. */
+/** 주소가 [uri]인 사진의 작은 그림. 다른 화면(미리보기·기록)에서도 쓴다. [name]은 그릴 수 없을 때 형식을 알려 주는 데 쓴다. */
 @Composable
-fun Thumb(photo: Photo, graph: AppGraph, modifier: Modifier = Modifier) {
-    val thumb by produceState<ThumbState>(graph.thumbnails.cached(photo.uri)?.let { ThumbState.Picture(it) } ?: ThumbState.Loading, photo.uri) {
+fun Thumb(uri: String, name: String, graph: AppGraph, modifier: Modifier = Modifier) {
+    val thumb by produceState<ThumbState>(graph.thumbnails.cached(uri)?.let { ThumbState.Picture(it) } ?: ThumbState.Loading, uri) {
         if (value !is ThumbState.Loading) return@produceState
-        val bitmap = graph.thumbnails.load(photo.uri)
+        val bitmap = graph.thumbnails.load(uri)
         value = when {
             bitmap != null -> ThumbState.Picture(bitmap)
-            isCloudOnly(graph, photo.uri) -> ThumbState.Cloud
+            isCloudOnly(graph, uri) -> ThumbState.Cloud
             else -> ThumbState.None
         }
     }
@@ -174,7 +174,7 @@ fun Thumb(photo: Photo, graph: AppGraph, modifier: Modifier = Modifier) {
             ThumbState.Loading -> Unit
             is ThumbState.Picture -> Image(t.bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             ThumbState.Cloud -> ThumbNote("클라우드에만\n있는 사진")
-            ThumbState.None -> ThumbNote(photo.name.substringAfterLast('.', "").uppercase().ifEmpty { "미리 볼 수 없음" })
+            ThumbState.None -> ThumbNote(name.substringAfterLast('.', "").uppercase().ifEmpty { "미리 볼 수 없음" })
         }
     }
 }
