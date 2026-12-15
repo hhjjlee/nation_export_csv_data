@@ -54,6 +54,19 @@ class RenameExecutorTest {
         assertTrue(history.records.isEmpty())
     }
 
+    /** 조회가 예외로 끝나도 그 항목만 실패하고 나머지는 계속한다(앱이 죽으면 안 된다). */
+    @Test fun rename_whenLookingUpAFileThrows_failsThatItemAndContinues() = runTest {
+        val media = FakeMediaGateway(listOf(p1, p2)).apply { failFind = setOf("u1") }
+
+        val out = executor(media).rename(
+            listOf(PlannedRename("u1", "IMG_1.jpg", "영수증.jpg"), PlannedRename("u2", "IMG_2.jpg", "일출.jpg")),
+        )
+
+        assertTrue(out[0] is Failed)
+        assertEquals(Renamed("u2", "IMG_2.jpg", "일출.jpg"), out[1])
+        assertEquals(listOf("u2"), history.records.map { it.uri })
+    }
+
     @Test fun rename_missingFileFails_andTheRestContinue() = runTest {
         val media = FakeMediaGateway(listOf(p2))
 

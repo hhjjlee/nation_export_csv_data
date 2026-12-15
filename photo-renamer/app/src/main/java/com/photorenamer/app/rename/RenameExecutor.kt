@@ -56,15 +56,17 @@ class RenameExecutor(
     }
 
     private suspend fun change(uri: String, expectedName: String, desiredName: String, folders: FolderNames): RenameOutcome {
-        val current = media.find(uri) ?: return RenameOutcome.Failed(uri, expectedName, MISSING)
-        // 미리보기를 본 뒤 다른 앱이 이름을 바꿨다면, 사용자가 확인한 것과 다른 파일 상태이므로 건드리지 않는다.
-        if (current.name != expectedName) return RenameOutcome.Skipped(uri, current.name, "그 사이 다른 곳에서 이름이 바뀌어 그대로 뒀어요.")
-        if (current.name == desiredName) return RenameOutcome.Skipped(uri, current.name, "이미 같은 이름이에요.")
-        val names = folders.of(current.folderKey)
-        val own = current.name.lowercase(Locale.ROOT)
-        val (base, ext) = FileNames.split(desiredName)
-        val target = Deduper.unique(base, ext) { it != own && it in names }
+        var shownName = expectedName
         return try {
+            val current = media.find(uri) ?: return RenameOutcome.Failed(uri, expectedName, MISSING)
+            shownName = current.name
+            // 미리보기를 본 뒤 다른 앱이 이름을 바꿨다면, 사용자가 확인한 것과 다른 파일 상태이므로 건드리지 않는다.
+            if (current.name != expectedName) return RenameOutcome.Skipped(uri, current.name, "그 사이 다른 곳에서 이름이 바뀌어 그대로 뒀어요.")
+            if (current.name == desiredName) return RenameOutcome.Skipped(uri, current.name, "이미 같은 이름이에요.")
+            val names = folders.of(current.folderKey)
+            val own = current.name.lowercase(Locale.ROOT)
+            val (base, ext) = FileNames.split(desiredName)
+            val target = Deduper.unique(base, ext) { it != own && it in names }
             val actual = media.rename(uri, target)
             names -= own
             names += actual.lowercase(Locale.ROOT)
@@ -72,7 +74,8 @@ class RenameExecutor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            RenameOutcome.Failed(uri, current.name, e.messageKo())
+            // 조회든 변경이든 한 장의 실패가 나머지를 멈추지 않게 한다.
+            RenameOutcome.Failed(uri, shownName, e.messageKo())
         }
     }
 

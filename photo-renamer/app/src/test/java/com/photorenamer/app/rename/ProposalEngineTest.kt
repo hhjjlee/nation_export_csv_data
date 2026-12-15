@@ -198,6 +198,74 @@ class ProposalEngineTest {
         assertEquals(ItemStatus.READY, e.item("u1").status)
     }
 
+    @Test fun retry_ofAnItemThatDidNotFail_doesNothing() = runTest {
+        val namer = FakeNamer { result(titles.getValue(it)) }
+        val e = engine(namer)
+        e.analyze(listOf(p1, p2))
+
+        e.retry("u1")
+
+        assertEquals(2, namer.calls.size)
+    }
+
+    @Test fun retryFailed_reanalyzesOnlyTheFailedItems() = runTest {
+        var broken = true
+        val namer = FakeNamer { if (it == "u2" && broken) throw ApiError.RateLimited(null) else result(titles.getValue(it)) }
+        val e = engine(namer)
+        e.analyze(listOf(p1, p2))
+        assertEquals(ItemStatus.FAILED, e.item("u2").status)
+
+        broken = false
+        e.retryFailed()
+
+        assertEquals(listOf("u1", "u2", "u2"), namer.calls)
+        assertTrue(e.state.value.items.all { it.status == ItemStatus.READY && it.included })
+    }
+
+    /** 키가 여전히 틀렸는데 실패한 사진 수만큼 요청을 보내면 안 된다. */
+    @Test fun retryFailed_whileKeyIsStillWrong_sendsOnlyOneRequest() = runTest {
+        val namer = FakeNamer { throw ApiError.Auth(401) }
+        val e = engine(namer, concurrency = 1)
+        e.analyze(listOf(p1, p2))
+        assertEquals(1, namer.calls.size)
+
+        e.retryFailed()
+
+        assertEquals(2, namer.calls.size)
+        assertTrue(e.state.value.authFailed)
+        assertTrue(e.state.value.items.all { it.status == ItemStatus.FAILED })
+        assertFalse(e.state.value.analyzing)
+    }
+
+    @Test fun retryFailed_afterKeyIsFixed_analyzesEveryFailedItem() = runTest {
+        var keyOk = false
+        val e = engine(FakeNamer { if (keyOk) result(titles.getValue(it)) else throw ApiError.Auth(401) }, concurrency = 1)
+        e.analyze(listOf(p1, p2))
+
+        keyOk = true
+        e.retryFailed()
+
+        assertFalse(e.state.value.authFailed)
+        assertEquals(listOf(ItemStatus.READY, ItemStatus.READY), e.state.value.items.map { it.status })
+    }
+
+    @Test fun retryFailed_showsTheItemsAsInProgress() = runTest {
+        var broken = true
+        val e = engine(FakeNamer { if (broken) throw ApiError.Server(500) else { delay(1_000); result("제목") } })
+        e.analyze(listOf(p1, p2))
+        assertFalse(e.state.value.analyzing)
+
+        broken = false
+        val job = launch { e.retryFailed() }
+        runCurrent()
+
+        assertTrue(e.state.value.analyzing)
+        assertTrue(e.state.value.items.none { it.status == ItemStatus.FAILED })
+        advanceUntilIdle()
+        job.join()
+        assertFalse(e.state.value.analyzing)
+    }
+
     // ── 사용자 수정 ────────────────────────────────────────────
 
     @Test fun edit_replacesTheName() = runTest {

@@ -12,8 +12,10 @@ import com.photorenamer.app.media.ImageUnreadable
 import com.photorenamer.app.media.MediaGateway
 import com.photorenamer.app.media.Photo
 import com.photorenamer.app.model.TokenUsage
+import com.photorenamer.app.settings.SecretCipher
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.Base64
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -37,9 +39,21 @@ class FakeMediaGateway(initial: List<Photo>) : MediaGateway {
     var renameTransform: (String) -> String = { it }
     val renameCalls = mutableListOf<Pair<String, String>>()
 
-    override suspend fun listPhotos(): List<Photo> = photos.values.toList()
+    /** 갤러리를 읽지 못하는 경우(권한 없음 등)를 흉내 낸다. */
+    var failList: Exception? = null
 
-    override suspend fun find(uri: String): Photo? = photos[uri]
+    override suspend fun listPhotos(): List<Photo> {
+        failList?.let { throw it }
+        return photos.values.toList()
+    }
+
+    /** 이 사진들은 조회 자체가 실패한다(권한이 사라짐 등). */
+    var failFind: Set<String> = emptySet()
+
+    override suspend fun find(uri: String): Photo? {
+        if (uri in failFind) throw SecurityException("조회 거부")
+        return photos[uri]
+    }
 
     override suspend fun namesInFolder(folderKey: String): Set<String> =
         photos.values.filter { it.folderKey == folderKey }.map { it.name.lowercase() }.toSet()
@@ -85,6 +99,12 @@ class FakeHistoryStore : HistoryStore {
     private fun publish() {
         flow.value = records.sortedByDescending { it.id }
     }
+}
+
+/** 테스트용 암호화: 뒤집은 뒤 Base64. 평문이 파일에 그대로 남지 않는지만 확인하면 된다. */
+class ReverseBase64Cipher : SecretCipher {
+    override fun encrypt(plain: String): String = Base64.getEncoder().encodeToString(plain.reversed().toByteArray())
+    override fun decrypt(enc: String): String = String(Base64.getDecoder().decode(enc)).reversed()
 }
 
 /** 이미지 대신 주소를 그대로 담아 돌려줘서, 가짜 엔진이 어떤 사진인지 알 수 있게 한다. */

@@ -94,8 +94,38 @@ class ProposalEngine(
         }
     }
 
-    /** 실패한 항목 하나를 다시 분석한다. */
-    suspend fun retry(uri: String) = permits.withPermit { analyzeOne(uri, force = true) }
+    /** 실패한 항목 하나를 다시 분석한다. 실패 상태가 아니면 아무것도 하지 않는다. */
+    suspend fun retry(uri: String) {
+        if (claimFailed(setOf(uri)).isEmpty()) return
+        permits.withPermit { analyzeOne(uri, force = true) }
+    }
+
+    /** 실패한 항목을 모두 다시 분석한다. */
+    suspend fun retryFailed() {
+        val keyWasWrong = _state.value.authFailed
+        val uris = claimFailed(null)
+        if (uris.isEmpty()) return
+        var rest = uris
+        if (keyWasWrong) {
+            // 키가 틀렸던 경우에는 한 장으로 먼저 확인한다. 여전히 틀리면 나머지는 보내지 않고 실패로 돌린다.
+            permits.withPermit { analyzeOne(uris.first(), force = true) }
+            rest = uris.drop(1)
+        }
+        coroutineScope {
+            rest.forEach { uri -> launch { permits.withPermit { analyzeOne(uri, force = false) } } }
+        }
+    }
+
+    /** 실패한 항목([only]가 있으면 그 안에서만)을 "대기 중"으로 바꾸고 그 주소들을 돌려준다. 두 번 눌러도 한 번만 잡힌다. */
+    private fun claimFailed(only: Set<String>?): List<String> {
+        var claimed = emptyList<String>()
+        _state.update { s ->
+            claimed = s.items.filter { it.status == ItemStatus.FAILED && (only == null || it.photo.uri in only) }.map { it.photo.uri }
+            val set = claimed.toSet()
+            s.copy(items = s.items.map { if (it.photo.uri in set) it.copy(status = ItemStatus.WAITING, error = null) else it })
+        }
+        return claimed
+    }
 
     private suspend fun analyzeOne(uri: String, force: Boolean) {
         val photo = _state.value.items.firstOrNull { it.photo.uri == uri }?.photo ?: return

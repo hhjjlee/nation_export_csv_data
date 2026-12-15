@@ -1,0 +1,91 @@
+package com.photorenamer.app.settings
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.photorenamer.app.naming.DateSource
+import com.photorenamer.app.naming.DateStyle
+import com.photorenamer.app.naming.NamePattern
+import com.photorenamer.app.naming.NameRules
+import com.photorenamer.app.testing.ReverseBase64Cipher
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class SettingsRepositoryTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val prefsFile by lazy { File(tmp.root, "s.preferences_pb") }
+    private val store by lazy { PreferenceDataStoreFactory.create(scope = scope) { prefsFile } }
+    private val repo by lazy { SettingsRepository(store, ReverseBase64Cipher()) }
+
+    @After fun tearDown() = scope.cancel()
+
+    @Test fun defaults_matchTheDesign() = runTest {
+        val s = repo.settings.first()
+        assertEquals(Engine.GEMINI, s.engine)
+        assertEquals("gemini-flash-latest", s.geminiModel)
+        assertEquals("claude-opus-5-5", s.claudeModel)
+        assertEquals(NameRules(NamePattern.TITLE_DATE, DateStyle.DASHED, DateSource.FILE), s.rules)
+        assertEquals("", s.extraInstruction)
+    }
+
+    @Test fun update_isRememberedAcrossReads() = runTest {
+        repo.update {
+            it.copy(
+                engine = Engine.CLAUDE, geminiModel = "gemini-x", claudeModel = "claude-haiku-5-5",
+                pattern = NamePattern.DATE_TITLE, dateStyle = DateStyle.SHORT, dateSource = DateSource.CONTENT_FIRST,
+                extraInstruction = "제목은 영어로",
+            )
+        }
+        val s = SettingsRepository(store, ReverseBase64Cipher()).settings.first()
+        assertEquals(Engine.CLAUDE, s.engine)
+        assertEquals("gemini-x", s.geminiModel)
+        assertEquals("claude-haiku-5-5", s.claudeModel)
+        assertEquals(NameRules(NamePattern.DATE_TITLE, DateStyle.SHORT, DateSource.CONTENT_FIRST), s.rules)
+        assertEquals("제목은 영어로", s.extraInstruction)
+    }
+
+    @Test fun apiKey_isStoredEncrypted() = runTest {
+        repo.setApiKey(ApiKeyType.GEMINI, "dummy-value-123")
+        assertEquals("dummy-value-123", repo.apiKey(ApiKeyType.GEMINI))
+        assertNull(repo.apiKey(ApiKeyType.CLAUDE))
+        assertFalse(prefsFile.readBytes().toString(Charsets.ISO_8859_1).contains("dummy-value-123"))
+    }
+
+    @Test fun apiKey_isTrimmed_andBlankRemovesIt() = runTest {
+        repo.setApiKey(ApiKeyType.CLAUDE, "  key \n")
+        assertEquals("key", repo.apiKey(ApiKeyType.CLAUDE))
+        repo.setApiKey(ApiKeyType.CLAUDE, "  ")
+        assertNull(repo.apiKey(ApiKeyType.CLAUDE))
+        repo.setApiKey(ApiKeyType.CLAUDE, "again")
+        repo.setApiKey(ApiKeyType.CLAUDE, null)
+        assertNull(repo.apiKey(ApiKeyType.CLAUDE))
+    }
+
+    @Test fun apiKey_thatCannotBeDecrypted_readsAsMissing() = runTest {
+        store.edit { it[stringPreferencesKey("api_key_gemini")] = "%%%not-base64%%%" }
+        assertNull(repo.apiKey(ApiKeyType.GEMINI))
+    }
+
+    @Test fun unknownStoredValue_fallsBackToDefault() = runTest {
+        store.edit {
+            it[stringPreferencesKey("engine")] = "SOMETHING_OLD"
+            it[stringPreferencesKey("pattern")] = "???"
+        }
+        val s = repo.settings.first()
+        assertEquals(Engine.GEMINI, s.engine)
+        assertEquals(NamePattern.TITLE_DATE, s.pattern)
+    }
+}
