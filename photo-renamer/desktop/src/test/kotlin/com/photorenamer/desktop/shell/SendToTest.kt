@@ -18,41 +18,27 @@ class SendToTest {
     private val exe: Path get() = tmp.root.toPath().resolve("앱 폴더").resolve("PhotoRenamer.exe")
     private val link: Path get() = dir.resolve("사진 이름 정리.lnk")
 
-    @Test fun install_runsPowershellWithTheLinkAndExe() {
-        val scripts = mutableListOf<String>()
-        val sendTo = SendTo(dir, exe) { script ->
-            scripts += script
+    @Test fun install_asksForALinkToTheExe() {
+        val asked = mutableListOf<Pair<Path, Path>>()
+        val sendTo = SendTo(dir, exe) { link, target ->
+            asked += link to target
             Files.write(link, byteArrayOf(1))
-            0
         }
         assertFalse(sendTo.installed())
 
         assertTrue(sendTo.install())
 
         assertTrue(sendTo.installed())
-        val script = scripts.single()
-        assertTrue(script, script.contains("'$link'"))
-        assertTrue(script, script.contains("'$exe'"))
-        assertTrue(script, script.contains("CreateShortcut"))
+        assertEquals(listOf(link to exe), asked)
     }
 
-    @Test fun install_quotesPathsSoTheyCannotBecomeCommands() {
-        val odd = tmp.root.toPath().resolve("it's; rm").resolve("PhotoRenamer.exe")
-        var script = ""
-        SendTo(dir, odd) { script = it; 1 }.install()
-
-        assertTrue(script, script.contains("it''s; rm"))
-        assertFalse(script, script.contains("it's"))
-    }
-
-    @Test fun install_whenPowershellFails_saysSo() {
-        assertFalse(SendTo(dir, exe) { 1 }.install())
-        assertFalse("끝났다고 했지만 바로 가기가 없으면 실패", SendTo(dir, exe) { 0 }.install())
-        assertFalse(SendTo(dir, exe) { error("powershell 없음") }.install())
+    @Test fun install_whenTheLinkCannotBeMade_saysSo() {
+        assertFalse(SendTo(dir, exe) { _, _ -> error("만들 수 없음") }.install())
+        assertFalse("끝났다고 했지만 바로 가기가 없으면 실패", SendTo(dir, exe) { _, _ -> }.install())
     }
 
     @Test fun remove_deletesTheLink() {
-        val sendTo = SendTo(dir, exe) { Files.write(link, byteArrayOf(1)); 0 }
+        val sendTo = SendTo(dir, exe) { link, _ -> Files.write(link, byteArrayOf(1)) }
         sendTo.install()
         val other = Files.write(dir.resolve("다른 것.lnk"), byteArrayOf(2))
 
@@ -63,20 +49,34 @@ class SendToTest {
         assertTrue(Files.exists(other))
     }
 
-    /** 윈도우에서만: 진짜 PowerShell로 바로 가기를 만들고, 그것이 우리 실행 파일을 가리키는지 되읽는다. */
+    /** 윈도우에서만: 진짜 바로 가기를 만들고, 그것이 우리 실행 파일을 가리키는지 되읽는다. 폴더와 바로 가기 이름이 한글이어도 되어야 한다. */
     @Test fun install_createsARealShortcut() {
         assumeTrue(System.getProperty("os.name").startsWith("Windows"))
         Files.createDirectories(exe.parent)
         Files.write(exe, byteArrayOf(0x4D, 0x5A))
-        val sendTo = SendTo(dir, exe, ::runPowershell)
+        val sendTo = SendTo(dir, exe, ShellLinks::create)
 
         assertTrue(sendTo.install())
 
         assertTrue(Files.size(link) > 0)
-        val out = tmp.root.toPath().resolve("target.txt")
-        val read = "(New-Object -ComObject WScript.Shell).CreateShortcut('$link').TargetPath | Out-File -Encoding utf8 -LiteralPath '$out'"
-        assertEquals(0, runPowershell(read))
-        assertEquals(exe.toRealPath().toString(), Path.of(Files.readString(out).trim().removePrefix("\uFEFF")).toRealPath().toString())
+        assertEquals(exe.toRealPath().toString(), Path.of(ShellLinks.targetOf(link)!!).toRealPath().toString())
+    }
+
+    @Test fun install_overAnOldLink_pointsItAtThisExe() {
+        assumeTrue(System.getProperty("os.name").startsWith("Windows"))
+        val old = tmp.root.toPath().resolve("old").resolve("PhotoRenamer.exe")
+        listOf(old, exe).forEach { Files.createDirectories(it.parent); Files.write(it, byteArrayOf(0x4D, 0x5A)) }
+        SendTo(dir, old, ShellLinks::create).install()
+
+        assertTrue(SendTo(dir, exe, ShellLinks::create).install())
+
+        assertEquals(exe.toRealPath().toString(), Path.of(ShellLinks.targetOf(link)!!).toRealPath().toString())
+    }
+
+    @Test fun targetOf_somethingThatIsNotALink_isNull() {
+        assumeTrue(System.getProperty("os.name").startsWith("Windows"))
+
+        assertNull(ShellLinks.targetOf(tmp.root.toPath().resolve("없는 것.lnk")))
     }
 
     @Test fun defaultSendTo_offWindows_isNull() {
