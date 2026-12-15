@@ -24,6 +24,8 @@ dependencies {
     implementation(libs.cmp.ui)
     implementation(libs.cmp.foundation)
     implementation(libs.cmp.material3)
+    // 사진 안에 적힌 촬영 시각과 회전 값을 읽는다.
+    implementation(libs.metadata.extractor)
 
     testImplementation(testFixtures(project(":core")))
     testImplementation(libs.junit)
