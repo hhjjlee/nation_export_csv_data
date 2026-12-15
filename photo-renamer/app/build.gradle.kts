@@ -20,8 +20,8 @@ android {
         // 다른 앱이 만든 사진의 이름을 바꾸는 MediaStore.createWriteRequest가 Android 11(API 30)부터 있다.
         minSdk = 30
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     // 서명키는 공개 저장소에 두지 않는다. ~/.gradle/gradle.properties에 아래 속성이 있을 때만 릴리스에 서명한다.
