@@ -26,6 +26,8 @@ dependencies {
     implementation(libs.cmp.material3)
     // 사진 안에 적힌 촬영 시각과 회전 값을 읽는다.
     implementation(libs.metadata.extractor)
+    // 윈도우의 사용자 계정으로 API 키를 암호화한다(DPAPI).
+    implementation(libs.jna.platform)
 
     testImplementation(testFixtures(project(":core")))
     testImplementation(libs.junit)
