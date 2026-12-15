@@ -56,4 +56,13 @@ class RetryTest {
         assertTrue(httpError(500, null, "") is ApiError.Server)
         assertTrue(httpError(400, null, "bad") is ApiError.BadResponse)
     }
+
+    @Test fun rateLimited_withVeryLongWait_isNotRetried() {
+        // 하루 한도가 끝난 경우처럼 한참 기다려야 하면 붙잡고 있지 않고 바로 알린다.
+        var n = 0
+        assertThrows(ApiError.RateLimited::class.java) {
+            runBlocking { withRetry(sleep = {}) { n++; throw ApiError.RateLimited(3_600_000) } }
+        }
+        assertEquals(1, n)
+    }
 }
