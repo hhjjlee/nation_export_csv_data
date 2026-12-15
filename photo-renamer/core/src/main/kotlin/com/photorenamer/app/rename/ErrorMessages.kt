@@ -6,8 +6,12 @@ import com.photorenamer.app.net.ApiError
 
 const val AUTH_MESSAGE = "API 키가 올바르지 않아요. 설정에서 확인해 주세요."
 
+/** 사용자에게 그대로 보여 줄 말을 이미 골라 담은 오류. 파일을 다루는 쪽이 이유를 가장 잘 알 때 쓴다. */
+class UserFacingError(val text: String, cause: Throwable? = null) : Exception(text, cause)
+
 /** 사용자에게 보여 줄 오류 문구. */
 fun Throwable.messageKo(): String = when (this) {
+    is UserFacingError -> text
     is ApiError.Auth -> AUTH_MESSAGE
     is ApiError.RateLimited -> "요청 한도를 넘었어요. 잠시 후 다시 시도해 주세요."
     is ApiError.Server -> "AI 서버에 문제가 있어요. 잠시 후 다시 시도해 주세요."

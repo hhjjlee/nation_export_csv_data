@@ -10,9 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 
-/** 시스템에 "이 사진들을 수정해도 되는지" 물어봐 달라는 요청. */
-class ConsentRequest(val uris: List<String>)
-
 /**
  * [request]가 생기면 시스템의 수정 허용 창을 한 번 띄우고 결과를 [onResult]로 알린다.
  * 창을 띄우기 직전에 [onShown]을 불러, 화면이 다시 그려져도 창을 또 띄우지 않게 한다.

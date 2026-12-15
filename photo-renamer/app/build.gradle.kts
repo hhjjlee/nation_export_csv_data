@@ -80,6 +80,8 @@ kotlin {
 }
 
 dependencies {
+    // 폰과 PC가 함께 쓰는 부분(이름 규칙, AI 호출, 이름 바꾸기 흐름, 화면 로직)
+    implementation(project(":core"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -100,6 +102,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.coil.compose)
 
+    testImplementation(testFixtures(project(":core")))
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)

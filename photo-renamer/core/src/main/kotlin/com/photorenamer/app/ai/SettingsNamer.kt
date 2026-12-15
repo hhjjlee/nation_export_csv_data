@@ -3,7 +3,7 @@ package com.photorenamer.app.ai
 import com.photorenamer.app.gemini.GeminiClient
 import com.photorenamer.app.net.ApiError
 import com.photorenamer.app.settings.Engine
-import com.photorenamer.app.settings.SettingsRepository
+import com.photorenamer.app.settings.SettingsSource
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -18,7 +18,7 @@ fun createNamer(engine: Engine, apiKey: String, model: String): PhotoNamer = whe
  * 미리보기 도중 설정에서 키를 고치면 다시 시도할 때 바로 반영된다. 설정이 그대로면 같은 엔진 객체를 다시 쓴다.
  */
 class SettingsNamer(
-    private val settings: SettingsRepository,
+    private val settings: SettingsSource,
     private val create: (engine: Engine, apiKey: String, model: String) -> PhotoNamer = ::createNamer,
 ) : PhotoNamer {
     private val lock = Mutex()

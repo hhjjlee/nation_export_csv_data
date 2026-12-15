@@ -12,11 +12,6 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-interface SecretCipher {
-    fun encrypt(plain: String): String
-    fun decrypt(enc: String): String
-}
-
 /**
  * AndroidKeyStore의 AES-256 키로 GCM 암호화한다. 결과는 Base64(IV 12바이트 + 암호문).
  * 풀기에 실패하면 예외를 던지고, 부르는 쪽([SettingsRepository.apiKey])이 '키 없음'으로 다룬다. 풀 때는 키를 새로 만들지 않는다.

@@ -7,7 +7,7 @@ import com.photorenamer.app.media.Photo
 import com.photorenamer.app.naming.NameRules
 import com.photorenamer.app.rename.messageKo
 import com.photorenamer.app.settings.Engine
-import com.photorenamer.app.settings.SettingsRepository
+import com.photorenamer.app.settings.SettingsSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,7 +71,7 @@ sealed interface Prepared {
     data class Ready(val session: PreviewSession) : Prepared
 }
 
-class GalleryViewModel(private val media: MediaGateway, private val settings: SettingsRepository) : ViewModel() {
+class GalleryViewModel(private val media: MediaGateway, private val settings: SettingsSource) : ViewModel() {
     private val _state = MutableStateFlow(GalleryState())
     val state: StateFlow<GalleryState> = _state.asStateFlow()
 

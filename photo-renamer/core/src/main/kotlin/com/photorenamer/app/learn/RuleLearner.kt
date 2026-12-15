@@ -7,7 +7,7 @@ import com.photorenamer.app.net.ApiError
 import com.photorenamer.app.net.Http
 import com.photorenamer.app.net.withRetry
 import com.photorenamer.app.settings.Engine
-import com.photorenamer.app.settings.SettingsRepository
+import com.photorenamer.app.settings.SettingsSource
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -64,7 +64,7 @@ fun createRuleLearner(engine: Engine, apiKey: String, model: String): RuleLearne
 
 /** 요청할 때의 설정(엔진·모델·키)을 읽어, 제목을 짓는 것과 같은 엔진으로 보낸다. */
 class SettingsRuleLearner(
-    private val settings: SettingsRepository,
+    private val settings: SettingsSource,
     private val create: (engine: Engine, apiKey: String, model: String) -> RuleLearner = ::createRuleLearner,
 ) : RuleLearner {
     override suspend fun learn(corrections: List<TitleCorrection>, existingRules: List<String>): List<String> {

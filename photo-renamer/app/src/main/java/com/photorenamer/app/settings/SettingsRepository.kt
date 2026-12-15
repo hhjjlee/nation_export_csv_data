@@ -18,8 +18,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 
 /** 설정과 API 키. API 키는 [SecretCipher]로 암호화해서만 저장한다. */
-class SettingsRepository(private val store: DataStore<Preferences>, private val cipher: SecretCipher) : TitleRuleStore {
-    val settings: Flow<AppSettings> = store.data.map { it.toSettings() }
+class SettingsRepository(private val store: DataStore<Preferences>, private val cipher: SecretCipher) : SettingsSource, TitleRuleStore {
+    override val settings: Flow<AppSettings> = store.data.map { it.toSettings() }
 
     suspend fun update(f: (AppSettings) -> AppSettings) {
         store.edit { prefs -> f(prefs.toSettings()).writeTo(prefs) }
@@ -38,7 +38,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
     }
 
     /** 저장된 키. 없거나 복호화할 수 없으면(예: 키 저장소가 초기화됨) null. */
-    suspend fun apiKey(t: ApiKeyType): String? {
+    override suspend fun apiKey(t: ApiKeyType): String? {
         val enc = store.data.first()[keyOf(t)] ?: return null
         // 폰의 키 저장소를 거치는 일은 느릴 수 있다. 사진마다 한 번씩 부르므로 화면을 그리는 스레드를 막지 않게 한다.
         return withContext(Dispatchers.IO) { runCatching { cipher.decrypt(enc) }.getOrNull() }?.takeIf { it.isNotBlank() }
