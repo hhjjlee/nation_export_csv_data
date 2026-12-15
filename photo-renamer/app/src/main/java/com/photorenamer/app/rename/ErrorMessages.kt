@@ -1,6 +1,7 @@
 package com.photorenamer.app.rename
 
 import com.photorenamer.app.media.ImageUnreadable
+import com.photorenamer.app.media.NotAnImage
 import com.photorenamer.app.net.ApiError
 
 const val AUTH_MESSAGE = "API 키가 올바르지 않아요. 설정에서 확인해 주세요."
@@ -14,6 +15,7 @@ fun Throwable.messageKo(): String = when (this) {
     is ApiError.Network -> "인터넷 연결을 확인한 뒤 다시 시도해 주세요."
     is ApiError.BadResponse -> "AI의 답을 이해하지 못했어요. 다시 시도해 주세요."
     is ImageUnreadable -> "사진을 열 수 없어요."
+    is NotAnImage -> "이미지 파일이 아니라서 저장하지 않았어요."
     is SecurityException -> "이 사진을 수정할 권한이 없어요."
     else -> "문제가 생겼어요: ${message ?: javaClass.simpleName}"
 }

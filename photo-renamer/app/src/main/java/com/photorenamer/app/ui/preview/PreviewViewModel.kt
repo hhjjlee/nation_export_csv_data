@@ -76,7 +76,10 @@ class PreviewViewModel(
         viewModelScope.launch { engine.retryFailed() }
     }
 
-    /** [N장 이름 바꾸기]를 눌렀다. 아직 아무것도 바꾸지 않고, 시스템 허용 창을 요청한다. */
+    /**
+     * 확인 버튼([N장 이름 바꾸기] 등)을 눌렀다. 이름을 바꿀 사진이 있으면 아직 아무것도 하지 않고 시스템 허용 창을 요청한다.
+     * 사본으로 저장할 사진뿐이면(이 앱이 새로 만드는 파일이라 허용이 필요 없다) 바로 저장한다.
+     */
     fun requestRename() {
         if (phase.value != Phase.Editing || pending != null || state.value.analyzing) return
         val plans = engine.plans()
@@ -84,8 +87,13 @@ class PreviewViewModel(
             message.value = "바꿀 이름이 없어요."
             return
         }
+        val originals = plans.filter { !it.copy }
+        if (originals.isEmpty()) {
+            run(plans)
+            return
+        }
         pending = plans
-        consent.value = ConsentRequest(plans.map { it.uri })
+        consent.value = ConsentRequest(originals.map { it.uri })
     }
 
     fun onConsentShown() {
@@ -97,9 +105,14 @@ class PreviewViewModel(
         pending = null
         consent.value = null
         if (!granted) {
-            message.value = "허용하지 않아서 이름을 바꾸지 않았어요."
+            // 사본으로 저장할 사진이 섞여 있어도 따로 저장하지 않는다. 사용자가 확인한 묶음 전체를 하거나, 전혀 하지 않는다.
+            message.value = if (plans.any { it.copy }) "허용하지 않아서 이름을 바꾸지도, 사본을 저장하지도 않았어요." else "허용하지 않아서 이름을 바꾸지 않았어요."
             return
         }
+        run(plans)
+    }
+
+    private fun run(plans: List<PlannedRename>) {
         phase.value = Phase.Renaming
         workScope.launch {
             val outcomes = try {

@@ -7,6 +7,7 @@ import com.photorenamer.app.ai.Suggestion
 import com.photorenamer.app.history.HistoryStore
 import com.photorenamer.app.history.RecordState
 import com.photorenamer.app.history.RenameRecord
+import com.photorenamer.app.media.CopyFolder
 import com.photorenamer.app.media.ImageSource
 import com.photorenamer.app.media.ImageUnreadable
 import com.photorenamer.app.media.MediaGateway
@@ -68,6 +69,28 @@ class FakeMediaGateway(initial: List<Photo>) : MediaGateway {
         }
         photos[uri] = p.copy(name = actual)
         return actual
+    }
+
+    override suspend fun findByName(name: String, size: Long?): List<Photo> = photos.values.filter { it.name == name }
+
+    /** 이 주소의 사진은 사본 저장이 실패한다. */
+    var failCopy: Set<String> = emptySet()
+    val copyCalls = mutableListOf<Pair<String, String>>()
+    private var nextCopyId = 9_001L
+
+    override suspend fun saveCopy(sourceUri: String, name: String): Photo {
+        copyCalls += sourceUri to name
+        if (sourceUri in failCopy) throw IllegalStateException("시스템이 거부함")
+        val actual = renameTransform(name)
+        check(photos.values.none { it.folderKey == CopyFolder.KEY && it.name.equals(actual, ignoreCase = true) }) {
+            "다른 파일을 덮어쓰려 함: $actual"
+        }
+        val saved = Photo(
+            "content://media/external_primary/images/media/${nextCopyId++}", actual, CopyFolder.KEY, CopyFolder.ALBUM,
+            takenMs = null, modifiedSec = 0, addedSec = 0,
+        )
+        photos[saved.uri] = saved
+        return saved
     }
 }
 

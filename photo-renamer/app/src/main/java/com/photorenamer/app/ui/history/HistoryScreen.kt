@@ -169,6 +169,7 @@ private fun RecordRow(record: RenameRecord, busy: Boolean, onUndo: () -> Unit) {
             RecordState.RENAMED -> TextButton(onClick = onUndo, enabled = !busy) { Text("되돌리기") }
             RecordState.REVERTED -> StateLabel("되돌림", MaterialTheme.colorScheme.onSurfaceVariant)
             RecordState.MISSING -> StateLabel("파일 없음", MaterialTheme.colorScheme.error)
+            RecordState.COPIED -> StateLabel("사본 저장", MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

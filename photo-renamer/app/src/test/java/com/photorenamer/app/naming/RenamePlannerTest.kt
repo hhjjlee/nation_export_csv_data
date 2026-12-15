@@ -87,4 +87,31 @@ class RenamePlannerTest {
             emptyMap<String, String>(),
             RenamePlanner.plan(listOf(req("u1", "img_1.jpg", "IMG_1")), mapOf("f" to setOf("img_1.jpg"))),
         )
+
+
+    // ── 사본으로 저장할 사진 (갤러리에 원본이 없는 사진) ──────
+
+    private fun copyReq(uri: String, current: String, base: String) = RenameRequest(uri, current, "사본 폴더", base, copy = true)
+
+    /** 사본은 새로 생기는 파일이라, 저장될 폴더에 같은 이름이 있으면 무조건 번호를 붙인다(넘겨받은 이름과 같아도). */
+    @Test fun plan_copy_numbersAgainstEveryNameInTheTargetFolder() {
+        val plan = RenamePlanner.plan(
+            listOf(copyReq("s1", "영수증.jpg", "영수증"), copyReq("s2", "b.jpg", "풍경")),
+            mapOf("사본 폴더" to setOf("영수증.jpg")),
+        )
+        assertEquals(mapOf("s1" to "영수증 (2).jpg", "s2" to "풍경.jpg"), plan)
+    }
+
+    /** 이름이 넘겨받은 그대로여도 사본은 저장한다(갤러리에 없던 사진을 넣는 일이므로). */
+    @Test fun plan_copy_isKeptEvenWhenTheNameDidNotChange() {
+        assertEquals(mapOf("s1" to "a.jpg"), RenamePlanner.plan(listOf(copyReq("s1", "a.jpg", "a")), emptyMap()))
+    }
+
+    @Test fun plan_copiesAndRenamesInTheSameFolder_doNotCollide() {
+        val plan = RenamePlanner.plan(
+            listOf(RenameRequest("u1", "IMG_1.jpg", "사본 폴더", "영수증"), copyReq("s1", "x.jpg", "영수증")),
+            mapOf("사본 폴더" to setOf("img_1.jpg")),
+        )
+        assertEquals(mapOf("u1" to "영수증.jpg", "s1" to "영수증 (2).jpg"), plan)
+    }
 }

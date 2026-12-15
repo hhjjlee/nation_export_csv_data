@@ -375,6 +375,7 @@ private fun RenameBar(state: PreviewState, phase: Phase, onRename: () -> Unit) {
 @Composable
 private fun ResultDialog(outcomes: List<RenameOutcome>, consentHint: Boolean, onOpenConsentSettings: () -> Unit, onDone: () -> Unit) {
     val problems = remember(outcomes) { OutcomeText.problems(outcomes) }
+    val note = remember(outcomes) { OutcomeText.renameNote(outcomes) }
     AlertDialog(
         onDismissRequest = onDone,
         title = { Text(OutcomeText.renameTitle(outcomes)) },
@@ -383,10 +384,9 @@ private fun ResultDialog(outcomes: List<RenameOutcome>, consentHint: Boolean, on
                 Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (problems.isEmpty()) {
-                    Text("기록 화면에서 언제든 원래 이름으로 되돌릴 수 있어요.")
-                } else {
-                    Text("바꾸지 않은 사진 ${problems.size}장", style = MaterialTheme.typography.titleSmall)
+                if (note.isNotEmpty()) Text(note)
+                if (problems.isNotEmpty()) {
+                    Text("하지 못한 사진 ${problems.size}장", style = MaterialTheme.typography.titleSmall)
                     problems.take(MAX_PROBLEMS).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                     if (problems.size > MAX_PROBLEMS) {
                         Text("그 밖에 ${problems.size - MAX_PROBLEMS}장", style = MaterialTheme.typography.bodySmall)

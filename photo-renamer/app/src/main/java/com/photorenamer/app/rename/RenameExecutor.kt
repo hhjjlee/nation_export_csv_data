@@ -3,6 +3,7 @@ package com.photorenamer.app.rename
 import com.photorenamer.app.history.HistoryStore
 import com.photorenamer.app.history.RecordState
 import com.photorenamer.app.history.RenameRecord
+import com.photorenamer.app.media.CopyFolder
 import com.photorenamer.app.media.MediaGateway
 import com.photorenamer.app.naming.Deduper
 import com.photorenamer.app.naming.FileNames
@@ -15,6 +16,9 @@ sealed interface RenameOutcome {
 
     data class Renamed(override val uri: String, val oldName: String, val newName: String) : RenameOutcome
 
+    /** 새 이름의 사본을 저장했다. [uri]는 넘겨받은 주소, [savedUri]는 갤러리에 생긴 사본의 주소. */
+    data class Copied(override val uri: String, val oldName: String, val newName: String, val savedUri: String) : RenameOutcome
+
     /** 일부러 건드리지 않았다. [name]은 그때의 파일 이름. */
     data class Skipped(override val uri: String, val name: String, val reason: String) : RenameOutcome
 
@@ -22,7 +26,7 @@ sealed interface RenameOutcome {
 }
 
 /**
- * 이름을 실제로 바꾸고 되돌린다. 시스템의 "수정 허용"을 받은 뒤에 부른다.
+ * 이름을 실제로 바꾸고(원본이 없는 사진은 사본으로 저장하고) 되돌린다. 이름 바꾸기는 시스템의 "수정 허용"을 받은 뒤에 부른다.
  * 한 장이 실패해도 나머지는 계속하고, 성공한 것은 곧바로 기록에 남긴다.
  */
 class RenameExecutor(
@@ -34,12 +38,34 @@ class RenameExecutor(
         val batchId = now()
         val folders = FolderNames()
         return plans.map { plan ->
-            val result = change(plan.uri, expectedName = plan.oldName, desiredName = plan.newName, folders)
-            if (result is RenameOutcome.Renamed) {
-                history.add(RenameRecord(batchId = batchId, uri = plan.uri, oldName = result.oldName, newName = result.newName, renamedAt = now()))
+            val result = if (plan.copy) copy(plan, folders) else change(plan.uri, expectedName = plan.oldName, desiredName = plan.newName, folders)
+            when (result) {
+                is RenameOutcome.Renamed -> history.add(
+                    RenameRecord(batchId = batchId, uri = plan.uri, oldName = result.oldName, newName = result.newName, renamedAt = now()),
+                )
+                is RenameOutcome.Copied -> history.add(
+                    RenameRecord(
+                        batchId = batchId, uri = result.savedUri, oldName = result.oldName, newName = result.newName,
+                        renamedAt = now(), state = RecordState.COPIED,
+                    ),
+                )
+                else -> {}
             }
             result
         }
+    }
+
+    /** 갤러리에 원본이 없는 사진을 새 이름의 사본으로 저장한다. 같은 이름이 있으면 덮어쓰지 않고 번호를 붙인다. */
+    private suspend fun copy(plan: PlannedRename, folders: FolderNames): RenameOutcome = try {
+        val names = folders.of(CopyFolder.KEY)
+        val (base, ext) = FileNames.split(plan.newName)
+        val saved = media.saveCopy(plan.uri, Deduper.unique(base, ext) { it in names })
+        names += saved.name.lowercase(Locale.ROOT)
+        RenameOutcome.Copied(plan.uri, plan.oldName, saved.name, saved.uri)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        RenameOutcome.Failed(plan.uri, plan.oldName, e.messageKo())
     }
 
     /** 새 이름 상태인 기록만 원래 이름으로 되돌린다. 나중에 바꾼 것부터 되돌려야 서로의 옛 이름을 막지 않는다. */

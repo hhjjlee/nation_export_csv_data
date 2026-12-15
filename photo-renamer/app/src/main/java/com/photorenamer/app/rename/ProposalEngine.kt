@@ -53,8 +53,11 @@ data class PreviewState(
     val done: Int get() = items.count { it.status == ItemStatus.READY || it.status == ItemStatus.FAILED }
 }
 
-/** 실제로 바꿀 이름 한 건. [oldName]은 미리보기에 보였던 이름이다. */
-data class PlannedRename(val uri: String, val oldName: String, val newName: String)
+/**
+ * 실제로 바꿀 이름 한 건. [oldName]은 미리보기에 보였던 이름이다.
+ * [copy]가 true면 이름을 바꾸지 않고, [uri]의 내용을 [newName]이라는 새 사진으로 저장한다.
+ */
+data class PlannedRename(val uri: String, val oldName: String, val newName: String, val copy: Boolean = false)
 
 /**
  * 선택한 사진들의 새 이름을 제안한다. 사진 한 장당 AI 요청 한 번이며 몇 장씩 동시에 보낸다.
@@ -167,7 +170,9 @@ class ProposalEngine(
     /** 지금 미리보기대로 실제로 바꿀 목록. */
     fun plans(): List<PlannedRename> {
         val s = _state.value
-        return s.items.mapNotNull { item -> s.finalNames[item.photo.uri]?.let { PlannedRename(item.photo.uri, item.photo.name, it) } }
+        return s.items.mapNotNull { item ->
+            s.finalNames[item.photo.uri]?.let { PlannedRename(item.photo.uri, item.photo.name, it, copy = item.photo.copy) }
+        }
     }
 
     private fun change(uri: String, f: (ProposalItem) -> ProposalItem) = _state.update { it.withItem(uri, f).recomputed() }
@@ -177,7 +182,7 @@ class ProposalEngine(
 
     private fun PreviewState.recomputed(): PreviewState {
         val requests = items.filter { it.included && it.base.isNotBlank() }
-            .map { RenameRequest(it.photo.uri, it.photo.name, it.photo.folderKey, it.base) }
+            .map { RenameRequest(it.photo.uri, it.photo.name, it.photo.folderKey, it.base, copy = it.photo.copy) }
         return copy(finalNames = RenamePlanner.plan(requests, folderNames))
     }
 

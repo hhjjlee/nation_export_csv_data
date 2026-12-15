@@ -1,5 +1,8 @@
 package com.photorenamer.app.ui
 
+import com.photorenamer.app.history.RecordState
+import com.photorenamer.app.media.Photo
+import com.photorenamer.app.media.CopyFolder
 import com.photorenamer.app.naming.NameRules
 import com.photorenamer.app.net.ApiError
 import com.photorenamer.app.rename.ItemStatus
@@ -183,5 +186,84 @@ class PreviewViewModelTest {
         vm.retry("u2")
 
         assertEquals(listOf(ItemStatus.FAILED, ItemStatus.READY), vm.state.value.items.map { it.status })
+    }
+
+
+    // ── 다른 앱에서 넘겨받은 사진: 원본이 없으면 사본으로 저장 ──
+
+    private val shared1 = Photo("content://other.app/1", "KakaoTalk_1.jpg", CopyFolder.KEY, CopyFolder.ALBUM, seoulNoonMs(2026, 11, 3), 0, 0, copy = true)
+    private val shared2 = shared1.copy(uri = "content://other.app/2", name = "KakaoTalk_2.png")
+
+    private fun sharedVm(photos: List<Photo>) = PreviewViewModel(
+        photos = photos, namer = FakeNamer { result(titles[it] ?: "모임 안내") }, images = FakeImageSource(), media = media,
+        history = history, rules = NameRules(), extraInstruction = "", zone = SEOUL, workScope = CoroutineScope(main.dispatcher),
+    )
+
+    private fun copies() = media.photos.values.filter { it.folderKey == CopyFolder.KEY }.map { it.name }
+
+    /** 사본은 이 앱이 새로 만드는 파일이라 시스템의 수정 허용이 필요 없다. */
+    @Test fun onlyCopies_areSavedRightAway_withoutAskingTheSystem() = runTest {
+        val vm = sharedVm(listOf(shared1, shared2))
+
+        vm.requestRename()
+
+        assertNull(vm.consent.value)
+        assertEquals(listOf("모임 안내_2026-11-03.jpg", "모임 안내_2026-11-03.png"), copies())
+        val done = vm.phase.value as Phase.Done
+        assertEquals(2, done.outcomes.count { it is RenameOutcome.Copied })
+        assertEquals(originalNames, names().filterKeys { it in originalNames })
+    }
+
+    /** 실패 조건: 확인을 누르기 전에는 아무것도 저장되지 않는다. */
+    @Test fun copies_areNotSavedBeforeTheUserConfirms() = runTest {
+        sharedVm(listOf(shared1))
+
+        assertTrue(copies().isEmpty())
+        assertTrue(history.records.isEmpty())
+    }
+
+    @Test fun mixedBatch_asksConsentOnlyForPhotosThatWillBeRenamed() = runTest {
+        val vm = sharedVm(listOf(p1, shared1))
+
+        vm.requestRename()
+
+        assertEquals(listOf("u1"), vm.consent.value?.uris)
+        assertTrue(copies().isEmpty())
+    }
+
+    @Test fun mixedBatch_afterConsent_renamesAndSaves() = runTest {
+        val vm = sharedVm(listOf(p1, shared1))
+        vm.requestRename()
+        vm.onConsentShown()
+
+        vm.onConsentResult(granted = true)
+
+        assertEquals("스타벅스 영수증_2026-12-10.JPG", media.photos["u1"]!!.name)
+        assertEquals(listOf("모임 안내_2026-11-03.jpg"), copies())
+        assertEquals(listOf(RecordState.RENAMED, RecordState.COPIED), history.records.map { it.state })
+    }
+
+    /** 섞인 묶음에서 허용을 거부하면 아무것도 하지 않는다(사본만 따로 저장하지 않는다). */
+    @Test fun mixedBatch_consentDenied_doesNothingAtAll() = runTest {
+        val vm = sharedVm(listOf(p1, shared1))
+        vm.requestRename()
+        vm.onConsentShown()
+
+        vm.onConsentResult(granted = false)
+
+        assertEquals("IMG_1.JPG", media.photos["u1"]!!.name)
+        assertTrue(copies().isEmpty())
+        assertTrue(history.records.isEmpty())
+        assertEquals(Phase.Editing, vm.phase.value)
+        assertNotNull(vm.message.value)
+    }
+
+    @Test fun excludedCopy_isNotSaved() = runTest {
+        val vm = sharedVm(listOf(shared1, shared2))
+        vm.setIncluded(shared2.uri, false)
+
+        vm.requestRename()
+
+        assertEquals(listOf("모임 안내_2026-11-03.jpg"), copies())
     }
 }

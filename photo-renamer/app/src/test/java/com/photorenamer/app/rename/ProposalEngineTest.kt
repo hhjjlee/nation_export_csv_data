@@ -1,5 +1,6 @@
 package com.photorenamer.app.rename
 
+import com.photorenamer.app.media.CopyFolder
 import com.photorenamer.app.media.Photo
 import com.photorenamer.app.model.TokenUsage
 import com.photorenamer.app.naming.DateSource
@@ -348,5 +349,40 @@ class ProposalEngineTest {
 
         assertTrue(e.item("u1").included)
         assertTrue(e.plans().isEmpty())
+    }
+
+
+    // ── 사본으로 저장할 사진 (다른 앱에서 넘겨받았는데 갤러리에 원본이 없는 사진) ──
+
+    private val shared = Photo(
+        uri = "content://other.app/1", name = "KakaoTalk_1.jpg", folderKey = CopyFolder.KEY, albumName = CopyFolder.ALBUM,
+        takenMs = seoulNoonMs(2026, 11, 3), modifiedSec = 0, addedSec = 0, copy = true,
+    )
+
+    @Test fun copy_isNamedLikeAnyOtherPhoto_usingItsOwnDate() = runTest {
+        val e = engine(FakeNamer { result("모임 안내") })
+
+        e.analyze(listOf(shared))
+
+        assertEquals(mapOf(shared.uri to "모임 안내_2026-11-03.jpg"), e.state.value.finalNames)
+        assertEquals(listOf(PlannedRename(shared.uri, "KakaoTalk_1.jpg", "모임 안내_2026-11-03.jpg", copy = true)), e.plans())
+    }
+
+    /** 사본의 이름은 "저장될 폴더"에 이미 있는 이름과 견준다. */
+    @Test fun copy_isNumberedAgainstTheFolderItWillBeSavedIn() = runTest {
+        val already = Photo("g9", "모임 안내_2026-11-03.jpg", CopyFolder.KEY, CopyFolder.ALBUM, null, 0, 0)
+        val e = engine(FakeNamer { result("모임 안내") }, media = FakeMediaGateway(listOf(p1, already)))
+
+        e.analyze(listOf(shared))
+
+        assertEquals(mapOf(shared.uri to "모임 안내_2026-11-03 (2).jpg"), e.state.value.finalNames)
+    }
+
+    @Test fun originalsAndCopies_canBeInTheSameBatch() = runTest {
+        val e = engine(FakeNamer { result(if (it == "u1") "스타벅스 영수증" else "모임 안내") })
+
+        e.analyze(listOf(p1, shared))
+
+        assertEquals(listOf(false, true), e.plans().map { it.copy })
     }
 }

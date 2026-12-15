@@ -191,4 +191,21 @@ class HistoryViewModelTest {
         assertNotNull(vm.message.value)
         assertFalse(vm.busy.value)
     }
+
+
+    // ── 사본 저장 기록 ─────────────────────────────────────────
+
+    /** 사본은 원래 사진을 바꾸지 않았으므로 되돌릴 수 없다. */
+    @Test fun copies_cannotBeUndone() = runTest {
+        history.add(RenameRecord(batchId = 300, uri = "u3", oldName = "KakaoTalk_1.jpg", newName = "풍경.jpg", renamedAt = 300, state = RecordState.COPIED))
+        val vm = vm()
+        assertFalse(vm.batch(300).undoable)
+
+        vm.undo(vm.batch(300).records)
+
+        assertNull(vm.consent.value)
+        assertFalse(vm.busy.value)
+        assertEquals("풍경.jpg", media.photos["u3"]!!.name)
+        assertEquals(RecordState.COPIED, history.records.single().state)
+    }
 }

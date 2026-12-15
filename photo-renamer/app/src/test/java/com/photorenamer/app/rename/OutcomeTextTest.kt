@@ -74,4 +74,34 @@ class OutcomeTextTest {
     @Test fun undo_nothingToDo() {
         assertEquals("되돌릴 것이 없어요.", OutcomeText.undo(emptyList(), emptyList()))
     }
+
+
+    // ── 사본 저장이 섞인 결과 ─────────────────────────────────
+
+    private val copied = RenameOutcome.Copied("s1", "KakaoTalk_1.jpg", "모임 안내.jpg", "g1")
+
+    @Test fun renameTitle_whenOnlyCopiesWereSaved() {
+        assertEquals("2장을 사본으로 저장했어요.", OutcomeText.renameTitle(listOf(copied, copied.copy(uri = "s2"), skipped)))
+    }
+
+    @Test fun renameTitle_whenBothHappened_saysEachCount() {
+        assertEquals("2장 이름 바꿈, 1장 사본 저장", OutcomeText.renameTitle(listOf(renamed1, copied, renamed2, missing)))
+    }
+
+    @Test fun problems_doNotListSavedCopies() {
+        assertTrue(OutcomeText.problems(listOf(copied, renamed1)).isEmpty())
+    }
+
+    @Test fun renameNote_saysWhereCopiesWent_andThatRenamesCanBeUndone() {
+        assertEquals("기록 화면에서 언제든 원래 이름으로 되돌릴 수 있어요.", OutcomeText.renameNote(listOf(renamed1)))
+        assertEquals(
+            "사본은 갤러리의 '사진 이름 정리' 앨범에 있어요. 넘겨받은 원래 사진은 그대로예요.",
+            OutcomeText.renameNote(listOf(copied)),
+        )
+        assertEquals(
+            "이름을 바꾼 사진은 기록 화면에서 되돌릴 수 있어요. 사본은 갤러리의 '사진 이름 정리' 앨범에 있어요.",
+            OutcomeText.renameNote(listOf(renamed1, copied)),
+        )
+        assertEquals("", OutcomeText.renameNote(listOf(skipped)))
+    }
 }

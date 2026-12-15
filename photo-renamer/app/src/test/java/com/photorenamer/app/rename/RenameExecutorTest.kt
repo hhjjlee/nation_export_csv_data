@@ -1,5 +1,6 @@
 package com.photorenamer.app.rename
 
+import com.photorenamer.app.media.CopyFolder
 import com.photorenamer.app.history.RecordState
 import com.photorenamer.app.history.RenameRecord
 import com.photorenamer.app.rename.RenameOutcome.Failed
@@ -225,5 +226,80 @@ class RenameExecutorTest {
         assertEquals(2, out.count { it is Renamed })
         assertEquals("A.jpg", media.photos["u1"]!!.name)
         assertEquals("B.jpg", media.photos["u2"]!!.name)
+    }
+
+
+    // ── 사본 저장 (갤러리에 원본이 없는 사진) ──────────────────
+
+    private val sharedUri = "content://other.app/1"
+
+    @Test fun copy_savesANewPhoto_andRecordsItAsACopy() = runTest {
+        val media = FakeMediaGateway(listOf(p1))
+
+        val out = executor(media, now = 7_000L).rename(listOf(PlannedRename(sharedUri, "KakaoTalk_1.jpg", "모임 안내.jpg", copy = true)))
+
+        val saved = media.photos.values.single { it.folderKey == CopyFolder.KEY }
+        assertEquals("모임 안내.jpg", saved.name)
+        assertEquals(listOf(RenameOutcome.Copied(sharedUri, "KakaoTalk_1.jpg", "모임 안내.jpg", saved.uri)), out)
+        assertEquals(listOf(sharedUri to "모임 안내.jpg"), media.copyCalls)
+        assertEquals(
+            listOf(RenameRecord(1, 7_000L, saved.uri, "KakaoTalk_1.jpg", "모임 안내.jpg", 7_000L, RecordState.COPIED)),
+            history.records,
+        )
+        // 갤러리에 있던 사진은 그대로다.
+        assertEquals("IMG_1.jpg", media.photos["u1"]!!.name)
+    }
+
+    /** 미리보기 뒤에 같은 이름이 생겼어도 덮어쓰지 않고 번호를 붙인다. 한 묶음 안의 사본끼리도 마찬가지다. */
+    @Test fun copy_neverOverwrites_numbersInstead() = runTest {
+        val existing = photo("g1", "모임 안내.jpg", CopyFolder.KEY)
+        val media = FakeMediaGateway(listOf(existing))
+
+        val out = executor(media).rename(
+            listOf(
+                PlannedRename("content://other.app/1", "a.jpg", "모임 안내.jpg", copy = true),
+                PlannedRename("content://other.app/2", "b.jpg", "모임 안내.jpg", copy = true),
+            ),
+        )
+
+        assertEquals(listOf("모임 안내 (2).jpg", "모임 안내 (3).jpg"), out.map { (it as RenameOutcome.Copied).newName })
+    }
+
+    /** 시스템이 요청한 이름을 조금 바꿔 붙였으면, 실제로 붙은 이름을 결과와 기록에 쓴다. */
+    @Test fun copy_reportsTheNameTheSystemActuallyGave() = runTest {
+        val media = FakeMediaGateway(emptyList()).apply { renameTransform = { it.replace(".jpg", ".jpg.png") } }
+
+        val out = executor(media).rename(listOf(PlannedRename(sharedUri, "a.jpg", "모임 안내.jpg", copy = true)))
+
+        assertEquals("모임 안내.jpg.png", (out.single() as RenameOutcome.Copied).newName)
+        assertEquals("모임 안내.jpg.png", history.records.single().newName)
+    }
+
+    @Test fun copy_failure_isReportedForThatPhoto_andTheRestContinue() = runTest {
+        val media = FakeMediaGateway(listOf(p1)).apply { failCopy = setOf(sharedUri) }
+
+        val out = executor(media).rename(
+            listOf(
+                PlannedRename(sharedUri, "a.jpg", "모임 안내.jpg", copy = true),
+                PlannedRename("content://other.app/2", "b.jpg", "풍경.jpg", copy = true),
+                PlannedRename("u1", "IMG_1.jpg", "영수증.jpg"),
+            ),
+        )
+
+        assertEquals(Failed(sharedUri, "a.jpg", "시스템이 거부함").javaClass, out[0].javaClass)
+        assertTrue(out[1] is RenameOutcome.Copied)
+        assertTrue(out[2] is Renamed)
+        assertEquals(listOf(RecordState.COPIED, RecordState.RENAMED), history.records.map { it.state })
+    }
+
+    /** 사본은 원래 사진을 바꾸지 않았으므로 되돌릴 것이 없다. */
+    @Test fun undo_ignoresCopies() = runTest {
+        val media = FakeMediaGateway(listOf(photo("g1", "모임 안내.jpg", CopyFolder.KEY)))
+        val record = RenameRecord(1, 1_000L, "g1", "KakaoTalk_1.jpg", "모임 안내.jpg", 1_000L, RecordState.COPIED)
+
+        val out = executor(media).undo(listOf(record))
+
+        assertTrue(out.isEmpty())
+        assertEquals("모임 안내.jpg", media.photos["g1"]!!.name)
     }
 }
