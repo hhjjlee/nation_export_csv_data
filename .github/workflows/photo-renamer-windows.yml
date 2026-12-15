@@ -1,0 +1,45 @@
+name: 사진 이름 정리 (윈도우)
+
+on:
+  push:
+    paths:
+      - "photo-renamer/**"
+      - ".github/workflows/photo-renamer-windows.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: photo-renamer-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 어떤 윈도우인지
+        shell: pwsh
+        run: |
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          [System.Environment]::OSVersion.VersionString
+          $env:PROCESSOR_ARCHITECTURE
+
+      - name: 확인용 파일
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          "윈도우에서 만든 파일" | Out-File -Encoding utf8 out/hello.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spike-${{ matrix.os }}
+          path: out/hello.txt
+          if-no-files-found: error
