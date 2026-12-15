@@ -12,6 +12,7 @@ import com.photorenamer.app.media.ImageSource
 import com.photorenamer.app.media.MediaGateway
 import com.photorenamer.app.media.Photo
 import com.photorenamer.app.naming.NameRules
+import com.photorenamer.app.net.ApiError
 import com.photorenamer.app.rename.PlannedRename
 import com.photorenamer.app.rename.PreviewState
 import com.photorenamer.app.rename.ProposalEngine
@@ -23,8 +24,11 @@ import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface Phase {
@@ -45,8 +49,12 @@ sealed interface Learning {
     /** 고친 이름에서 규칙을 찾는 중. */
     data object Working : Learning
 
-    /** 찾은 규칙. 사용자가 골라 저장하기 전에는 어디에도 저장되지 않는다. */
-    data class Proposed(val rules: List<String>) : Learning
+    /**
+     * 찾은 규칙과, 그 가운데 지금 체크되어 있는 것. 사용자가 골라 저장하기 전에는 어디에도 저장되지 않는다.
+     * 무엇이 체크됐는지를 화면이 아니라 여기에 두는 까닭: 화면은 회전·테마 전환 때 다시 만들어지는데,
+     * 그때 "모두 체크"로 돌아가면 사용자가 뺀 규칙이 저장될 수 있다.
+     */
+    data class Proposed(val rules: List<String>, val checked: Set<String> = rules.toSet()) : Learning
 
     data class Saved(val count: Int) : Learning
 
@@ -186,14 +194,34 @@ class PreviewViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Learning.Notice("고친 이름에서 규칙을 찾지 못했어요. ${e.messageKo()}")
+            // 닫기를 눌러 멈춘 요청이 "연결 끊김" 같은 오류로 돌아와도 안내를 띄우지 않는다.
+            currentCoroutineContext().ensureActive()
+            Learning.Notice(learningNotice(e))
         }
     }
 
-    /** 제안된 규칙 가운데 사용자가 고른 것만 저장한다. 제안에 없던 글은 저장하지 않는다. */
-    fun saveRules(selected: List<String>) {
-        val proposed = (learning.value as? Learning.Proposed)?.rules ?: return
-        val chosen = proposed.filter { it in selected }
+    /** 규칙 찾기가 실패했을 때의 안내. 사진 이름 짓기와 달리 다시 시도할 곳이 없으니 이유만 짧게 덧붙인다. */
+    private fun learningNotice(e: Exception): String {
+        val reason = when (e) {
+            is ApiError.Network -> " 인터넷 연결을 확인해 주세요."
+            is ApiError.RateLimited -> " 요청 한도를 넘었어요."
+            is ApiError.Server -> " AI 서버에 문제가 있어요."
+            is ApiError.Auth -> " API 키를 확인해 주세요."
+            else -> ""
+        }
+        return "고친 이름에서 규칙을 찾지 못했어요.$reason"
+    }
+
+    /** 제안된 규칙 하나의 체크를 켜거나 끈다. 제안에 없는 글은 무시한다. */
+    fun toggleRule(rule: String) = learning.update { s ->
+        if (s !is Learning.Proposed || rule !in s.rules) s
+        else s.copy(checked = if (rule in s.checked) s.checked - rule else s.checked + rule)
+    }
+
+    /** [선택한 규칙 저장]: 제안된 규칙 가운데 체크된 것만, 보여 준 순서대로 저장한다. */
+    fun saveRules() {
+        val proposed = learning.value as? Learning.Proposed ?: return
+        val chosen = proposed.rules.filter { it in proposed.checked }
         val store = ruleStore ?: return
         if (chosen.isEmpty()) return
         learning.value = Learning.Working

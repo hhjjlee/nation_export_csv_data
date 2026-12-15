@@ -16,6 +16,15 @@ class RulePromptTest {
         TitleCorrection("이마트 영수증", "이마트 영수증 32000원"),
     )
 
+    /** 방향이 뒤집히면(고친 제목 → AI 제목) 거꾸로 된 규칙을 배운다. 한 줄의 모양을 그대로 못박는다. */
+    @Test fun user_writesEachCorrectionAsAiTitleThenUserTitle() {
+        val lines = RulePrompt.user(corrections, emptyList()).lines()
+
+        assertTrue(lines.toString(), "1. 스타벅스 영수증 → 스타벅스 영수증 4500원" in lines)
+        assertTrue(lines.toString(), "2. 이마트 영수증 → 이마트 영수증 32000원" in lines)
+        assertTrue(lines.first().contains("AI가 지은 제목 → 사용자가 고친 제목"))
+    }
+
     @Test fun user_listsEveryCorrectionAsAiTitleAndUserTitle() {
         val text = RulePrompt.user(corrections, emptyList())
 
@@ -46,6 +55,15 @@ class RulePromptTest {
         listOf("영수증은 가게 이름 뒤에 금액을 붙인다"),
         RulePrompt.parse("""{"rules":["영수증은 가게 이름 뒤에 금액을 붙인다"]}""", emptyList()),
     )
+
+    /** AI가 목록처럼 답하며 앞에 붙인 표시(-, •, 1.)는 뗀다. 사용자가 직접 적은 규칙에는 하지 않는 일이다. */
+    @Test fun parse_dropsListMarkersTheModelAdded() = assertEquals(
+        listOf("영수증은 금액을 붙인다", "스크린샷은 앱 이름을 앞에 쓴다", "제목은 짧게 쓴다"),
+        RulePrompt.parse("""{"rules":["- 영수증은 금액을 붙인다","1. 스크린샷은 앱 이름을 앞에 쓴다","• 제목은 짧게 쓴다"]}""", emptyList()),
+    )
+
+    @Test fun parse_dropsARuleThatIsOnlyAMarker() =
+        assertTrue(RulePrompt.parse("""{"rules":["- ","1. "]}""", emptyList()).isEmpty())
 
     @Test fun parse_noRulesIsAnEmptyList() {
         assertTrue(RulePrompt.parse("""{"rules":[]}""", emptyList()).isEmpty())

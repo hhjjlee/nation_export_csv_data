@@ -5,6 +5,7 @@ import com.photorenamer.app.naming.FileNames
 import com.photorenamer.app.naming.NamePattern
 import com.photorenamer.app.naming.NameRules
 import com.photorenamer.app.rename.ProposalItem
+import java.time.LocalDate
 
 /** AI가 지은 제목과, 사용자가 그것을 고쳐서 실제로 쓴 제목. */
 data class TitleCorrection(val aiTitle: String, val userTitle: String)
@@ -21,16 +22,45 @@ object TitleCorrections {
 
     /**
      * 사용자가 적은 이름([userBase], 확장자 제외)에서 앱이 붙인 날짜([dateText])를 빼고 제목만 남긴다.
-     * 사용자가 그 자리의 날짜를 다른 날짜로 고쳐 적었어도 날짜로 보고 뺀다.
+     *
+     * - 날짜 자리(이름 모양에 따라 맨 뒤 또는 맨 앞)에 날짜가 있으면 뺀다. 사용자가 그 날짜를 다른 날짜로 고쳐 적었거나
+     *   구분 기호를 바꿔 적었어도 날짜로 본다. 다만 달력에 없는 숫자(금액, 주문 번호 등)는 날짜가 아니라 제목의 일부다.
+     * - 날짜 자리에 없으면, 앱이 붙인 날짜가 다른 숫자와 붙지 않고 홀로 적힌 곳을 찾아 뺀다.
      */
     fun userTitle(userBase: String, dateText: String, rules: NameRules): String {
-        var s = FileNames.cleanBase(userBase)
-        if (rules.pattern != NamePattern.TITLE_ONLY) {
-            val date = dateShape(rules.dateStyle)
-            val slot = if (rules.pattern == NamePattern.TITLE_DATE) Regex("_$date$") else Regex("^${date}_")
-            s = if (slot.containsMatchIn(s)) slot.replace(s, "") else if (dateText.isNotEmpty()) s.replace(dateText, "") else s
+        val s = FileNames.cleanBase(userBase)
+        if (rules.pattern == NamePattern.TITLE_ONLY) return s.trim(*SEPARATORS)
+        val shape = dateShape(rules.dateStyle)
+        val slot = if (rules.pattern == NamePattern.TITLE_DATE) Regex("(?:^|[ _-])($shape)$") else Regex("^($shape)(?:[ _-]|$)")
+        val inSlot = slot.find(s)?.takeIf { it.groupValues[1] == dateText || isRealDate(it.groupValues[1], rules.dateStyle) }
+        val rest = when {
+            inSlot != null -> s.removeRange(inSlot.range)
+            dateText.isNotEmpty() -> withoutStandalone(s, dateText)
+            else -> s
         }
-        return s.trim(*SEPARATORS)
+        return rest.trim(*SEPARATORS)
+    }
+
+    /** [s]에서 [date]가 앞뒤로 숫자와 붙지 않고 홀로 적힌 곳을 모두 뺀다. 뺀 자리의 구분 기호는 하나만 남긴다. */
+    private fun withoutStandalone(s: String, date: String): String {
+        val alone = Regex("(?<![0-9])${Regex.escape(date)}(?![0-9])")
+        var rest = s
+        while (true) {
+            val m = alone.find(rest) ?: return rest
+            val left = rest.substring(0, m.range.first)
+            val right = rest.substring(m.range.last + 1)
+            rest = if (left.isNotEmpty() && left.last() in SEPARATORS) left + right.trimStart(*SEPARATORS) else left + right
+        }
+    }
+
+    /** [text]가 [style] 형식으로 읽었을 때 달력에 실제로 있는 날짜인지. */
+    private fun isRealDate(text: String, style: DateStyle): Boolean {
+        val digits = text.filter { it.isDigit() }
+        val (year, month, day) = when (style) {
+            DateStyle.DASHED, DateStyle.COMPACT -> Triple(digits.take(4), digits.substring(4, 6), digits.substring(6, 8))
+            DateStyle.SHORT -> Triple("20" + digits.take(2), digits.substring(2, 4), digits.substring(4, 6))
+        }
+        return runCatching { LocalDate.of(year.toInt(), month.toInt(), day.toInt()) }.isSuccess
     }
 
     /**

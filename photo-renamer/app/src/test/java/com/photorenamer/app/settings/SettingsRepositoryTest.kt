@@ -76,6 +76,14 @@ class SettingsRepositoryTest {
         assertNull(repo.apiKey(ApiKeyType.CLAUDE))
     }
 
+    /** 붙여 넣다 섞인 줄바꿈·공백·보이지 않는 글자는 키가 아니다. 그대로 두면 요청을 만들 수 없다. */
+    @Test fun apiKey_isStoredWithoutLineBreaksSpacesOrInvisibleCharacters() = runTest {
+        repo.setApiKey(ApiKeyType.GEMINI, " dummy-\nvalue\u200B-12 3\t")
+        assertEquals("dummy-value-123", repo.apiKey(ApiKeyType.GEMINI))
+        repo.setApiKey(ApiKeyType.CLAUDE, "\u200B\n ")
+        assertNull(repo.apiKey(ApiKeyType.CLAUDE))
+    }
+
     @Test fun apiKey_thatCannotBeDecrypted_readsAsMissing() = runTest {
         store.edit { it[stringPreferencesKey("api_key_gemini")] = "%%%not-base64%%%" }
         assertNull(repo.apiKey(ApiKeyType.GEMINI))

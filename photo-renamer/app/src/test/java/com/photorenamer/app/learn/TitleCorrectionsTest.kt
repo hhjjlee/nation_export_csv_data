@@ -39,6 +39,31 @@ class TitleCorrectionsTest {
     @Test fun userTitle_dropsTheAppDateEvenWhenTheUserMovedIt() =
         assertEquals("스타벅스 영수증", TitleCorrections.userTitle("2026-12-10 스타벅스 영수증", "2026-12-10", titleDate))
 
+    /** 날짜 자리의 구분 기호까지 바꿔 적어도(밑줄 대신 띄어쓰기) 날짜는 날짜다. */
+    @Test fun userTitle_dropsARetypedDate_evenAfterADifferentSeparator() {
+        assertEquals("스타벅스 영수증", TitleCorrections.userTitle("스타벅스 영수증 2026-12-11", "2026-12-10", titleDate))
+        assertEquals("스타벅스 영수증", TitleCorrections.userTitle("스타벅스 영수증-2026-12-11", "2026-12-10", titleDate))
+        assertEquals("제주 일출", TitleCorrections.userTitle("20261211 제주 일출", "20261210", NameRules(NamePattern.DATE_TITLE, DateStyle.COMPACT)))
+    }
+
+    /** 숫자 여섯·여덟 자리라고 다 날짜는 아니다. 달력에 없는 날짜(금액 등)는 사용자가 적은 제목의 일부다. */
+    @Test fun userTitle_keepsANumberThatIsNotARealDate() {
+        val short = NameRules(NamePattern.TITLE_DATE, DateStyle.SHORT)
+        assertEquals("이체 확인_500000", TitleCorrections.userTitle("이체 확인_500000", "261210", short))
+        assertEquals("주문 12345678", TitleCorrections.userTitle("주문 12345678", "20261210", NameRules(NamePattern.TITLE_DATE, DateStyle.COMPACT)))
+        assertEquals("회의록_2026-13-45", TitleCorrections.userTitle("회의록_2026-13-45", "2026-12-10", titleDate))
+    }
+
+    /** 앱이 붙인 날짜와 같은 숫자가 더 긴 숫자 속에 들어 있을 뿐이면 건드리지 않는다. */
+    @Test fun userTitle_doesNotCutTheDateDigitsOutOfALongerNumber() {
+        val short = NameRules(NamePattern.TITLE_DATE, DateStyle.SHORT)
+        assertEquals("주문 1261210", TitleCorrections.userTitle("주문 1261210", "261210", short))
+        assertEquals("주문 2612109", TitleCorrections.userTitle("주문 2612109", "261210", short))
+    }
+
+    @Test fun userTitle_dropsTheAppDate_whenItStandsAloneInTheMiddle() =
+        assertEquals("스타벅스 영수증", TitleCorrections.userTitle("스타벅스 2026-12-10 영수증", "2026-12-10", titleDate))
+
     @Test fun userTitle_withoutADate_isTheWholeName() {
         assertEquals("스타벅스 영수증 4500원", TitleCorrections.userTitle("스타벅스 영수증 4500원", "2026-12-10", titleDate))
         assertEquals("영수증_스타벅스", TitleCorrections.userTitle("영수증_스타벅스", "", NameRules(NamePattern.TITLE_ONLY, DateStyle.DASHED)))

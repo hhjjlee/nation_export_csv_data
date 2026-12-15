@@ -13,6 +13,7 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -77,6 +78,24 @@ class GeminiNamerTest {
 
         assertEquals("제주 일출", namer().suggest(image, "").suggestion.title)
         assertEquals(2, server.requestCount)
+    }
+
+    /** 요청에 실을 수 없는 글자가 섞인 키: 키 문제로 알리고, 오류 글에 키를 싣지 않는다. */
+    @Test fun aKeyThatCannotBeSent_isAnAuthError_andIsNotEchoed() = runTest {
+        val broken = GeminiClient("dummy-value\n-123", baseUrl = server.url("/"))
+        try {
+            GeminiNamer(broken, "gemini-flash-latest").suggest(image, "")
+            fail("expected Auth")
+        } catch (e: ApiError.Auth) {
+            assertFalse(e.message.orEmpty().contains("dummy-value"))
+        }
+        try {
+            broken.listModels()
+            fail("expected Auth")
+        } catch (e: ApiError.Auth) {
+            assertFalse(e.message.orEmpty().contains("dummy-value"))
+        }
+        assertEquals(0, server.requestCount)
     }
 
     @Test fun invalidKey_isAuthErrorWithoutRetry() = runTest {

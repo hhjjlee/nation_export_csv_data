@@ -198,9 +198,13 @@ class FakeRuleStore(initial: List<String> = emptyList()) : TitleRuleStore {
     var saved: List<String> = initial
     var failOnAdd: Exception? = null
 
+    /** 저장하기 직전에 부른다. 저장이 오래 걸리는 상황을 만들 때 쓴다. */
+    var beforeAdd: suspend () -> Unit = {}
+
     override suspend fun titleRules(): List<String> = saved
 
     override suspend fun addTitleRules(rules: List<String>): Int {
+        beforeAdd()
         failOnAdd?.let { throw it }
         val next = TitleRules.add(saved, rules)
         return (next.size - saved.size).also { saved = next }

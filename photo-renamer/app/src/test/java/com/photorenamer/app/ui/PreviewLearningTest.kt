@@ -1,5 +1,9 @@
 package com.photorenamer.app.ui
 
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.photorenamer.app.learn.RuleLearner
 import com.photorenamer.app.learn.TitleCorrection
 import com.photorenamer.app.learn.TitleRules
@@ -22,6 +26,8 @@ import com.photorenamer.app.testing.seoulNoonMs
 import com.photorenamer.app.ui.preview.Learning
 import com.photorenamer.app.ui.preview.Phase
 import com.photorenamer.app.ui.preview.PreviewViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -88,25 +94,74 @@ class PreviewLearningTest {
         assertEquals(emptyList<String>(), store.saved)
     }
 
-    @Test fun saveRules_storesOnlyTheChosenOnes() = runTest {
+    @Test fun proposedRules_startChecked() = runTest {
+        val vm = vm()
+        vm.fixFirstTitle()
+
+        vm.renameAll()
+
+        assertEquals(found.toSet(), (vm.learning.value as Learning.Proposed).checked)
+    }
+
+    /**
+     * 체크를 푼 것은 화면이 다시 만들어져도(화면 회전, 어두운 테마 전환 등) 풀린 채로 남아야 한다.
+     * 그래서 무엇을 골랐는지는 화면이 아니라 여기(화면보다 오래 사는 곳)에 둔다.
+     */
+    @Test fun toggleRule_unchecksARule_andChecksItAgain() = runTest {
         val vm = vm()
         vm.fixFirstTitle()
         vm.renameAll()
 
-        vm.saveRules(listOf(found[1]))
+        vm.toggleRule(found[0])
+        assertEquals(Learning.Proposed(found, checked = setOf(found[1])), vm.learning.value)
+
+        vm.toggleRule(found[0])
+        assertEquals(Learning.Proposed(found), vm.learning.value)
+    }
+
+    @Test fun toggleRule_ofTextThatWasNotProposed_changesNothing() = runTest {
+        val vm = vm()
+        vm.fixFirstTitle()
+        vm.renameAll()
+
+        vm.toggleRule("제안에 없던 규칙")
+
+        assertEquals(Learning.Proposed(found), vm.learning.value)
+    }
+
+    @Test fun toggleRule_whenNothingIsProposed_changesNothing() = runTest {
+        val vm = vm()
+
+        vm.toggleRule(found[0])
+
+        assertEquals(Learning.None, vm.learning.value)
+    }
+
+    @Test fun saveRules_storesOnlyTheCheckedOnes() = runTest {
+        val vm = vm()
+        vm.fixFirstTitle()
+        vm.renameAll()
+        vm.toggleRule(found[0])
+
+        vm.saveRules()
 
         assertEquals(listOf(found[1]), store.saved)
         assertEquals(Learning.Saved(1), vm.learning.value)
     }
 
-    @Test fun saveRules_ignoresTextThatWasNotProposed() = runTest {
+    @Test fun saveRules_keepsTheOrderTheyWereShownIn() = runTest {
         val vm = vm()
         vm.fixFirstTitle()
         vm.renameAll()
+        // 풀었다가 거꾸로 다시 체크해도 저장 순서는 보여 준 순서다.
+        vm.toggleRule(found[0])
+        vm.toggleRule(found[1])
+        vm.toggleRule(found[1])
+        vm.toggleRule(found[0])
 
-        vm.saveRules(listOf("제안에 없던 규칙", found[0]))
+        vm.saveRules()
 
-        assertEquals(listOf(found[0]), store.saved)
+        assertEquals(found, store.saved)
     }
 
     @Test fun saveRules_withNothingChosen_savesNothing_andKeepsAsking() = runTest {
@@ -114,16 +169,17 @@ class PreviewLearningTest {
         vm.fixFirstTitle()
         vm.renameAll()
 
-        vm.saveRules(emptyList())
+        found.forEach(vm::toggleRule)
+        vm.saveRules()
 
         assertEquals(emptyList<String>(), store.saved)
-        assertEquals(Learning.Proposed(found), vm.learning.value)
+        assertEquals(Learning.Proposed(found, checked = emptySet()), vm.learning.value)
     }
 
     @Test fun saveRules_beforeAnythingWasProposed_doesNothing() = runTest {
         val vm = vm()
 
-        vm.saveRules(found)
+        vm.saveRules()
 
         assertEquals(emptyList<String>(), store.saved)
         assertEquals(Learning.None, vm.learning.value)
@@ -211,6 +267,28 @@ class PreviewLearningTest {
         assertEquals(emptyList<String>(), store.saved)
     }
 
+    /** 규칙 찾기는 글자만 보낸다. 실패를 알릴 때 "사진"이나 "다시 시도" 같은, 여기서는 맞지 않는 말을 하지 않는다. */
+    @Test fun theNotice_saysWhatFitsRuleFinding() = runTest {
+        val base = "고친 이름에서 규칙을 찾지 못했어요."
+        val cases = listOf(
+            ApiError.Blocked("refusal") to base,
+            ApiError.BadResponse("JSON이 아님") to base,
+            IllegalStateException("예상 못 한 오류") to base,
+            ApiError.Network(java.io.IOException("끊김")) to "$base 인터넷 연결을 확인해 주세요.",
+            ApiError.RateLimited(null) to "$base 요청 한도를 넘었어요.",
+            ApiError.Server(503) to "$base AI 서버에 문제가 있어요.",
+            ApiError.Auth(401) to "$base API 키를 확인해 주세요.",
+        )
+        for ((error, expected) in cases) {
+            val learner = FakeRuleLearner { _, _ -> throw error }
+            val vm = vm(learner = learner)
+            vm.fixFirstTitle()
+            vm.renameAll()
+
+            assertEquals(Learning.Notice(expected), vm.learning.value)
+        }
+    }
+
     @Test fun whenFindingRulesCrashes_theResultIsStillShown() = runTest {
         learner.answer = { _, _ -> throw IllegalStateException("예상 못 한 오류") }
         val vm = vm()
@@ -237,8 +315,31 @@ class PreviewLearningTest {
         assertEquals(Learning.Proposed(found), vm.learning.value)
     }
 
-    @Test fun dismissRules_whileStillFinding_stopsWaiting() = runTest {
-        learner.answer = { _, _ -> awaitCancellation() }
+    @Test fun dismissRules_whileStillFinding_stopsWaiting_andALateAnswerChangesNothing() = runTest {
+        learner.answer = { _, _ ->
+            delay(30_000)
+            found
+        }
+        val vm = vm()
+        vm.fixFirstTitle()
+        vm.renameAll()
+        assertEquals(Learning.Working, vm.learning.value)
+
+        vm.dismissRules()
+        advanceUntilIdle()
+
+        assertEquals(Learning.None, vm.learning.value)
+    }
+
+    /** 요청을 끊으면 통신 계층이 그것을 "네트워크 오류"로 알릴 수 있다. 그만둔 것을 실패로 알리면 안 된다. */
+    @Test fun dismissRules_whenTheCancelledRequestReportsANetworkError_showsNothing() = runTest {
+        learner.answer = { _, _ ->
+            try {
+                awaitCancellation()
+            } catch (e: CancellationException) {
+                throw ApiError.Network(java.io.InterruptedIOException("끊김"))
+            }
+        }
         val vm = vm()
         vm.fixFirstTitle()
         vm.renameAll()
@@ -247,6 +348,55 @@ class PreviewLearningTest {
         advanceUntilIdle()
 
         assertEquals(Learning.None, vm.learning.value)
+    }
+
+    // ── 화면을 닫을 때 ──
+
+    /** 화면(ViewModel)을 진짜로 닫아 본다. */
+    private fun owned(make: () -> PreviewViewModel): Pair<PreviewViewModel, ViewModelStore> {
+        val owner = ViewModelStore()
+        val vm = ViewModelProvider(owner, viewModelFactory { initializer { make() } })[PreviewViewModel::class.java]
+        return vm to owner
+    }
+
+    /** [선택한 규칙 저장]을 누르고 곧바로 화면을 닫아도 저장은 끝까지 간다. */
+    @Test fun closingTheScreen_rightAfterSaving_stillSaves() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        store.beforeAdd = { gate.await() }
+        val (vm, owner) = owned { vm() }
+        vm.fixFirstTitle()
+        vm.renameAll()
+        vm.saveRules()
+        assertEquals(emptyList<String>(), store.saved)
+
+        owner.clear()
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(found, store.saved)
+    }
+
+    /** 규칙을 찾는 중에 화면을 닫으면 기다리던 요청을 그만둔다. 보여 주지 못한 규칙은 저장되지 않는다. */
+    @Test fun closingTheScreen_whileFinding_stopsTheRequest_andSavesNothing() = runTest {
+        var cancelled = false
+        learner.answer = { _, _ ->
+            try {
+                delay(30_000)
+                found
+            } catch (e: CancellationException) {
+                cancelled = true
+                throw e
+            }
+        }
+        val (vm, owner) = owned { vm() }
+        vm.fixFirstTitle()
+        vm.renameAll()
+
+        owner.clear()
+        advanceUntilIdle()
+
+        assertTrue(cancelled)
+        assertEquals(emptyList<String>(), store.saved)
     }
 
     @Test fun whenRulesAreAlreadyFull_nothingIsAsked_andTheUserIsTold() = runTest {
@@ -267,7 +417,7 @@ class PreviewLearningTest {
         vm.renameAll()
         store.failOnAdd = java.io.IOException("저장소 오류")
 
-        vm.saveRules(found)
+        vm.saveRules()
 
         assertTrue(vm.phase.value is Phase.Done)
         assertEquals(Learning.Notice("규칙을 저장하지 못했어요."), vm.learning.value)
@@ -279,7 +429,7 @@ class PreviewLearningTest {
         vm.fixFirstTitle()
         vm.renameAll()
 
-        vm.saveRules(found)
+        vm.saveRules()
 
         assertEquals(Learning.Saved(1), vm.learning.value)
         assertEquals(TitleRules.MAX_COUNT, store.saved.size)

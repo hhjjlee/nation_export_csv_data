@@ -40,16 +40,19 @@ AI가 지은 제목을 사용자가 어떻게 고쳤는지 보고, 앞으로 다
         append("\n위에서 찾은 이름 규칙을 rules로 답해 주세요.")
     }
 
+    /** 모델이 목록처럼 답하며 앞에 붙인 표시(-, •, 1.). 사용자가 직접 적은 규칙에서는 떼지 않는다. */
+    private val LIST_MARKER = Regex("^(?:[-•*·]|\\d{1,2}[.)])(?: |$)")
+
     /**
-     * 모델 응답(JSON)을 해석한다. 규칙마다 한 줄로 정리하고, 비었거나 너무 길거나 서로 같거나
-     * 이미 저장된([existingRules]) 것은 버린 뒤 앞에서 [MAX_RULES]개만 돌려준다.
+     * 모델 응답(JSON)을 해석한다. 규칙마다 한 줄로 정리하고 앞의 목록 표시를 뗀 뒤, 비었거나 너무 길거나 서로 같거나
+     * 이미 저장된([existingRules]) 것은 버리고 앞에서 [MAX_RULES]개만 돌려준다.
      */
     fun parse(text: String, existingRules: List<String>): List<String> {
         val cleaned = text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
         val obj = runCatching { Json.parseToJsonElement(cleaned).jsonObject }.getOrNull()
             ?: throw ApiError.BadResponse("JSON이 아님")
         val raw = (obj["rules"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
-        val all = TitleRules.add(existingRules, raw)
+        val all = TitleRules.add(existingRules, raw.map { LIST_MARKER.replace(TitleRules.clean(it), "") })
         return all.drop(existingRules.size).take(MAX_RULES)
     }
 

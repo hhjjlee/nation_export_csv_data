@@ -87,6 +87,20 @@ class ClaudeNamerTest {
         }
     }
 
+    /**
+     * 예전에 저장된 키에 줄바꿈 같은 글자가 섞여 있으면 요청을 만들 수조차 없다.
+     * 알 수 없는 오류가 아니라 키 문제로 알리고, 오류 글에 키를 싣지 않는다.
+     */
+    @Test fun aKeyThatCannotBeSent_isAnAuthError_andIsNotEchoed() = runTest {
+        try {
+            namer(key = "dummy-value\n-123").suggest(image, "")
+            fail("expected Auth")
+        } catch (e: ApiError.Auth) {
+            assertFalse(e.message.orEmpty().contains("dummy-value"))
+        }
+        assertEquals(0, server.requestCount)
+    }
+
     @Test fun wrongKey_isAuthErrorWithoutRetry() = runTest {
         server.enqueue(
             MockResponse.Builder().code(401).addHeader("content-type", "application/json")

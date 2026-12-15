@@ -1,6 +1,7 @@
 package com.photorenamer.app.screens
 
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -9,6 +10,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -41,17 +43,18 @@ class SettingsRulesTest {
 
     private var settings by mutableStateOf(AppSettings())
 
+    @Composable
+    private fun Screen() = PhotoRenamerTheme {
+        SettingsContent(
+            settings = settings, storedKeys = emptySet(), geminiModels = emptyList(), snackbar = SnackbarHostState(),
+            onBack = {}, onUpdate = { f -> settings = f(settings) }, onSaveKey = { _, _ -> }, onLoadGeminiModels = {},
+            consentSkip = ConsentSkip.OFF, onOpenConsentSettings = {}, onGrantConsentPermissions = {},
+        )
+    }
+
     private fun open(vararg rules: String) {
         settings = AppSettings(titleRules = rules.toList())
-        compose.setContent {
-            PhotoRenamerTheme {
-                SettingsContent(
-                    settings = settings, storedKeys = emptySet(), geminiModels = emptyList(), snackbar = SnackbarHostState(),
-                    onBack = {}, onUpdate = { f -> settings = f(settings) }, onSaveKey = { _, _ -> }, onLoadGeminiModels = {},
-                    consentSkip = ConsentSkip.OFF, onOpenConsentSettings = {}, onGrantConsentPermissions = {},
-                )
-            }
-        }
+        compose.setContent { Screen() }
     }
 
     private val newRule get() = compose.onNode(hasSetTextAction() and hasText("새 규칙"))
@@ -117,6 +120,23 @@ class SettingsRulesTest {
         compose.onNodeWithContentDescription("규칙 고치기: $receipt").assertDoesNotExist()
         compose.onNodeWithContentDescription("규칙 고치기: $screenshot").performScrollTo().assertIsDisplayed()
         assertEquals(listOf(receipt, screenshot), settings.titleRules)
+    }
+
+    /** 적는 도중에 화면이 다시 만들어져도(화면 회전 등) 적던 글과 고치던 줄이 그대로 남는다. */
+    @Test fun whatWasBeingTyped_survivesTheScreenBeingBuiltAgain() {
+        settings = AppSettings(titleRules = listOf(receipt, screenshot))
+        val restore = StateRestorationTester(compose)
+        restore.setContent { Screen() }
+        newRule.performScrollTo().performTextInput("제목은 영어로 쓴다")
+        compose.onNodeWithContentDescription("규칙 고치기: $receipt").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction() and hasText(receipt)).performScrollTo().performTextReplacement("영수증은 금액만 쓴다")
+
+        restore.emulateSavedInstanceStateRestore()
+
+        compose.onNode(hasSetTextAction() and hasText("제목은 영어로 쓴다")).performScrollTo().assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and hasText("영수증은 금액만 쓴다")).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("규칙 저장").performScrollTo().performClick()
+        assertEquals(listOf("영수증은 금액만 쓴다", screenshot), settings.titleRules)
     }
 
     @Test fun editingARule_replacesIt() {

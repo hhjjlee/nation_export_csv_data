@@ -7,6 +7,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -176,6 +178,26 @@ class RuleLearningFlowTest {
         compose.waitForIdle()
         assertTrue(app.learner.calls.isEmpty())
         assertTrue(compose.onAllNodesWithText("이런 규칙을 찾았어요").fetchSemanticsNodes().isEmpty())
+    }
+
+    /** 체크를 푼 뒤 화면이 돌아가도(액티비티가 다시 만들어져도) 풀린 채로 남고, 그 규칙은 저장되지 않는다. */
+    @Test fun anUncheckedRule_staysUnchecked_whenTheScreenRotates() {
+        openPreviewOf("KakaoTalk_1.jpg", 1)
+        compose.onNode(hasSetTextAction()).performTextReplacement("동창 모임 안내_$today")
+        waitFor("1장 저장")
+        compose.onNodeWithText("1장 저장").performClick()
+        waitFor("이런 규칙을 찾았어요")
+        compose.onNodeWithText(second).performScrollTo().performClick()
+        compose.onNodeWithText(second).assertIsOff()
+
+        scenario!!.recreate()
+
+        waitFor("이런 규칙을 찾았어요")
+        compose.onNodeWithText(second).performScrollTo().assertIsOff()
+        compose.onNodeWithText(receipt).performScrollTo().assertIsOn()
+        compose.onNodeWithText("선택한 규칙 저장").performScrollTo().performClick()
+        waitFor("규칙 1개를 저장했어요. 설정의 '이름 규칙'에서 고치거나 지울 수 있어요.")
+        assertEquals(listOf(receipt), savedRules())
     }
 
     /** 규칙 엔진이 실패해도 이름 바꾸기 결과는 그대로 보이고 앱은 계속 쓸 수 있다. */

@@ -1,6 +1,9 @@
 package com.photorenamer.app.screens
 
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -35,19 +38,33 @@ class RuleProposalTest {
     private val receipt = "영수증은 가게 이름 뒤에 금액을 붙인다"
     private val screenshot = "스크린샷은 앱 이름을 앞에 쓴다"
 
+    /** 화면은 무엇이 체크됐는지 스스로 기억하지 않는다. 받은 상태를 그리고, 누른 것을 알릴 뿐이다. */
+    private var learning by mutableStateOf<Learning>(Learning.None)
+
+    /** [선택한 규칙 저장]을 눌렀을 때 체크되어 있던 규칙. */
     private var saved: List<String>? = null
     private var dismissed = 0
     private var finished = 0
 
-    private fun result(learning: Learning) = compose.setContent {
-        PhotoRenamerTheme {
-            PreviewContent(
-                state = PreviewState(), phase = Phase.Done(listOf(RenameOutcome.Renamed("u1", "IMG_1.jpg", "스타벅스 영수증 4500원.jpg"))),
-                snackbar = SnackbarHostState(),
-                onBack = {}, onEdit = { _, _ -> }, onInclude = { _, _ -> }, onRetry = {}, onRetryFailed = {},
-                onRename = {}, onOpenSettings = {}, onDone = { finished++ },
-                learning = learning, onSaveRules = { saved = it }, onDismissRules = { dismissed++ },
-            )
+    private fun toggle(rule: String) {
+        val s = learning as Learning.Proposed
+        learning = s.copy(checked = if (rule in s.checked) s.checked - rule else s.checked + rule)
+    }
+
+    private fun result(initial: Learning) {
+        learning = initial
+        compose.setContent {
+            PhotoRenamerTheme {
+                PreviewContent(
+                    state = PreviewState(), phase = Phase.Done(listOf(RenameOutcome.Renamed("u1", "IMG_1.jpg", "스타벅스 영수증 4500원.jpg"))),
+                    snackbar = SnackbarHostState(),
+                    onBack = {}, onEdit = { _, _ -> }, onInclude = { _, _ -> }, onRetry = {}, onRetryFailed = {},
+                    onRename = {}, onOpenSettings = {}, onDone = { finished++ },
+                    learning = learning, onToggleRule = ::toggle,
+                    onSaveRules = { saved = (learning as Learning.Proposed).let { p -> p.rules.filter { it in p.checked } } },
+                    onDismissRules = { dismissed++ },
+                )
+            }
         }
     }
 
@@ -60,6 +77,20 @@ class RuleProposalTest {
         compose.onNodeWithText(screenshot).performScrollTo().assertIsDisplayed().assertIsOn()
         // 보여 주기만 했을 뿐, 아직 아무것도 저장을 요청하지 않았다.
         assertNull(saved)
+    }
+
+    /**
+     * 화면이 다시 만들어진 뒤(화면 회전 등)에도, 풀어 둔 체크는 풀린 채로 보여야 한다.
+     * 화면이 "처음엔 모두 체크"라고 스스로 정하면, 사용자가 뺀 규칙이 다시 체크되어 저장될 수 있다.
+     */
+    @Test fun aRuleThatWasUnchecked_isShownUnchecked_whenTheScreenIsBuiltAgain() {
+        result(Learning.Proposed(listOf(receipt, screenshot), checked = setOf(screenshot)))
+
+        compose.onNodeWithText(receipt).performScrollTo().assertIsOff()
+        compose.onNodeWithText(screenshot).performScrollTo().assertIsOn()
+        compose.onNodeWithText("선택한 규칙 저장").performScrollTo().performClick()
+
+        assertEquals(listOf(screenshot), saved)
     }
 
     @Test fun save_asksToStoreOnlyTheCheckedRules() {

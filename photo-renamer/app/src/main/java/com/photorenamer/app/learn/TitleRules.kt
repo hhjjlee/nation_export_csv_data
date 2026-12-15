@@ -13,13 +13,38 @@ object TitleRules {
     /** 규칙 하나의 최대 글자 수. */
     const val MAX_LENGTH = 100
 
-    private val WHITESPACE = Regex("\\s+")
+    /** 글자 범주로는 걸러지지 않지만 화면에 보이지 않는 글자(한글 채움 문자, 점자 빈칸, 결합 문자 이음표). */
+    private val UNSEEN_OTHERS = setOf(0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800)
 
-    /** AI가 목록처럼 답하며 앞에 붙인 표시(-, •, 1.)를 뗀다. */
-    private val LIST_MARKER = Regex("^(?:[-•*·]|\\d{1,2}[.)])\\s+")
+    /**
+     * 여러 줄·겹친 공백을 한 칸으로 정리하고, 화면에 보이지 않는 글자를 뺀다.
+     * 사용자가 눈으로 확인한 글과 AI에게 전달되는 글이 같아야 하기 때문이다. 여러 번 해도 결과가 같다.
+     */
+    fun clean(raw: String): String {
+        val out = StringBuilder(raw.length)
+        var space = false
+        var i = 0
+        while (i < raw.length) {
+            val cp = raw.codePointAt(i)
+            i += Character.charCount(cp)
+            when {
+                Character.isWhitespace(cp) || Character.isSpaceChar(cp) -> space = true
+                isUnseen(cp) -> Unit
+                else -> {
+                    if (space && out.isNotEmpty()) out.append(' ')
+                    space = false
+                    out.appendCodePoint(cp)
+                }
+            }
+        }
+        return out.toString()
+    }
 
-    /** 여러 줄·겹친 공백을 한 줄로 정리한다. */
-    fun clean(raw: String): String = LIST_MARKER.replace(WHITESPACE.replace(raw, " ").trim(), "").trim()
+    /** 제어 문자, 폭이 없는 서식 문자(방향 바꿈·태그 문자 포함), 짝 없는 대리 문자, 보이지 않는 채움 문자. */
+    private fun isUnseen(cp: Int): Boolean = when (Character.getType(cp)) {
+        Character.CONTROL.toInt(), Character.FORMAT.toInt(), Character.SURROGATE.toInt() -> true
+        else -> cp in UNSEEN_OTHERS || cp in 0xE0100..0xE01EF
+    }
 
     /** 정리한 뒤에 내용이 있고 길이 제한 안인지. */
     fun isValid(raw: String): Boolean = clean(raw).let { it.isNotEmpty() && length(it) <= MAX_LENGTH }

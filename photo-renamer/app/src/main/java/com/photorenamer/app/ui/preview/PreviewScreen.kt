@@ -139,6 +139,7 @@ fun PreviewScreen(onBack: () -> Unit, onDone: () -> Unit, onOpenSettings: () -> 
         onOpenConsentSettings = { openManageMediaSettings(context) },
         fullAccess = remember { photoAccess(context) } == PhotoAccess.FULL,
         learning = learning,
+        onToggleRule = vm::toggleRule,
         onSaveRules = vm::saveRules,
         onDismissRules = vm::dismissRules,
     )
@@ -162,9 +163,10 @@ fun PreviewContent(
     onOpenConsentSettings: () -> Unit = {},
     /** 갤러리의 모든 사진을 볼 수 있는지. 아니면 넘겨받은 사진의 원본을 못 찾았을 수 있다고 알려 준다. */
     fullAccess: Boolean = true,
-    /** 결과 창 아래쪽에 보여 줄 이름 규칙 제안. 사용자가 고른 것만 [onSaveRules]로 넘어온다. */
+    /** 결과 창 아래쪽에 보여 줄 이름 규칙 제안. 체크를 누르면 [onToggleRule], [선택한 규칙 저장]을 누르면 [onSaveRules]. */
     learning: Learning = Learning.None,
-    onSaveRules: (List<String>) -> Unit = {},
+    onToggleRule: (String) -> Unit = {},
+    onSaveRules: () -> Unit = {},
     onDismissRules: () -> Unit = {},
 ) {
     val typing = WindowInsets.isImeVisible
@@ -217,7 +219,7 @@ fun PreviewContent(
                 }
             }
         }
-        is Phase.Done -> ResultDialog(phase.outcomes, consentHint, onOpenConsentSettings, onDone, learning, onSaveRules, onDismissRules)
+        is Phase.Done -> ResultDialog(phase.outcomes, consentHint, onOpenConsentSettings, onDone, learning, onToggleRule, onSaveRules, onDismissRules)
     }
 }
 
@@ -422,7 +424,8 @@ private fun ResultDialog(
     onOpenConsentSettings: () -> Unit,
     onDone: () -> Unit,
     learning: Learning,
-    onSaveRules: (List<String>) -> Unit,
+    onToggleRule: (String) -> Unit,
+    onSaveRules: () -> Unit,
     onDismissRules: () -> Unit,
 ) {
     val problems = remember(outcomes) { OutcomeText.problems(outcomes) }
@@ -448,7 +451,7 @@ private fun ResultDialog(
                     Text("매번 뜨는 허용 창을 없애려면 설정에서 켤 수 있어요.", style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = onOpenConsentSettings) { Text("허용 창 설정 열기") }
                 }
-                RuleLearning(learning, onSaveRules, onDismissRules)
+                RuleLearning(learning, onToggleRule, onSaveRules, onDismissRules)
             }
         },
         confirmButton = { TextButton(onClick = onDone) { Text("확인") } },
@@ -460,7 +463,7 @@ private fun ResultDialog(
  * 찾는 중이거나 실패해도 결과와 [확인]은 그대로다.
  */
 @Composable
-private fun RuleLearning(learning: Learning, onSave: (List<String>) -> Unit, onDismiss: () -> Unit) {
+private fun RuleLearning(learning: Learning, onToggle: (String) -> Unit, onSave: () -> Unit, onDismiss: () -> Unit) {
     if (learning == Learning.None) return
     HorizontalDivider(Modifier.padding(top = 6.dp))
     when (learning) {
@@ -469,7 +472,7 @@ private fun RuleLearning(learning: Learning, onSave: (List<String>) -> Unit, onD
             CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
             Text("고친 이름에서 규칙을 찾는 중…", style = MaterialTheme.typography.bodySmall)
         }
-        is Learning.Proposed -> ProposedRules(learning.rules, onSave, onDismiss)
+        is Learning.Proposed -> ProposedRules(learning, onToggle, onSave, onDismiss)
         is Learning.Saved -> Text(
             if (learning.count > 0) "규칙 ${learning.count}개를 저장했어요. 설정의 '이름 규칙'에서 고치거나 지울 수 있어요."
             else "새로 저장된 규칙이 없어요. 이미 있는 규칙이거나 자리가 없어요.",
@@ -484,19 +487,19 @@ private fun RuleLearning(learning: Learning, onSave: (List<String>) -> Unit, onD
 }
 
 @Composable
-private fun ProposedRules(rules: List<String>, onSave: (List<String>) -> Unit, onDismiss: () -> Unit) {
-    var checked by remember(rules) { mutableStateOf(rules.toSet()) }
+private fun ProposedRules(proposed: Learning.Proposed, onToggle: (String) -> Unit, onSave: () -> Unit, onDismiss: () -> Unit) {
+    // 무엇이 체크됐는지는 여기서 기억하지 않는다. 화면이 다시 만들어져도 달라지지 않도록 받은 상태를 그대로 그린다.
     Text("이런 규칙을 찾았어요", style = MaterialTheme.typography.titleSmall)
     Text(
         "고친 이름을 보고 찾은 규칙이에요. 저장하면 다음부터 AI가 이름을 지을 때 지켜요.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    rules.forEach { rule ->
-        val on = rule in checked
+    proposed.rules.forEach { rule ->
+        val on = rule in proposed.checked
         Row(
             Modifier.fillMaxWidth()
-                .toggleable(value = on, role = Role.Checkbox, onValueChange = { checked = if (it) checked + rule else checked - rule })
+                .toggleable(value = on, role = Role.Checkbox, onValueChange = { onToggle(rule) })
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -505,8 +508,7 @@ private fun ProposedRules(rules: List<String>, onSave: (List<String>) -> Unit, o
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        // 보여 준 순서 그대로, 체크된 것만 넘긴다.
-        Button(onClick = { onSave(rules.filter { it in checked }) }, enabled = checked.isNotEmpty()) { Text("선택한 규칙 저장") }
+        Button(onClick = onSave, enabled = proposed.checked.isNotEmpty()) { Text("선택한 규칙 저장") }
         TextButton(onClick = onDismiss) { Text("저장 안 함") }
     }
 }
