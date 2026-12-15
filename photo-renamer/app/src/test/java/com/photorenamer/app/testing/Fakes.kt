@@ -1,0 +1,115 @@
+package com.photorenamer.app.testing
+
+import com.photorenamer.app.ai.EncodedImage
+import com.photorenamer.app.ai.NamingResult
+import com.photorenamer.app.ai.PhotoNamer
+import com.photorenamer.app.ai.Suggestion
+import com.photorenamer.app.history.HistoryStore
+import com.photorenamer.app.history.RecordState
+import com.photorenamer.app.history.RenameRecord
+import com.photorenamer.app.media.ImageSource
+import com.photorenamer.app.media.ImageUnreadable
+import com.photorenamer.app.media.MediaGateway
+import com.photorenamer.app.media.Photo
+import com.photorenamer.app.model.TokenUsage
+import java.time.LocalDateTime
+import java.time.ZoneId
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+
+val SEOUL: ZoneId = ZoneId.of("Asia/Seoul")
+
+/** 서울 시각 정오의 epoch ms. */
+fun seoulNoonMs(year: Int, month: Int, day: Int): Long =
+    LocalDateTime.of(year, month, day, 12, 0).atZone(SEOUL).toInstant().toEpochMilli()
+
+fun photo(uri: String, name: String, folder: String = "external_primary:Pictures/", takenMs: Long? = seoulNoonMs(2026, 12, 10)) =
+    Photo(uri = uri, name = name, folderKey = folder, albumName = "Pictures", takenMs = takenMs, modifiedSec = 0, addedSec = 0)
+
+fun result(title: String, date: String? = null, usage: TokenUsage = TokenUsage(100, 10)) = NamingResult(Suggestion(title, date), usage)
+
+/** 메모리 안의 갤러리. 같은 폴더에 같은 이름(대소문자 무시)을 만들려 하면 실패해서, 덮어쓰기를 테스트가 잡아낸다. */
+class FakeMediaGateway(initial: List<Photo>) : MediaGateway {
+    val photos = LinkedHashMap<String, Photo>().apply { initial.forEach { put(it.uri, it) } }
+    var failRename: Set<String> = emptySet()
+
+    /** 시스템이 요청한 이름을 조금 바꿔 붙이는 경우를 흉내 낸다. */
+    var renameTransform: (String) -> String = { it }
+    val renameCalls = mutableListOf<Pair<String, String>>()
+
+    override suspend fun listPhotos(): List<Photo> = photos.values.toList()
+
+    override suspend fun find(uri: String): Photo? = photos[uri]
+
+    override suspend fun namesInFolder(folderKey: String): Set<String> =
+        photos.values.filter { it.folderKey == folderKey }.map { it.name.lowercase() }.toSet()
+
+    override suspend fun rename(uri: String, newName: String): String {
+        renameCalls += uri to newName
+        if (uri in failRename) throw IllegalStateException("시스템이 거부함")
+        val p = photos[uri] ?: throw IllegalStateException("없는 파일")
+        val actual = renameTransform(newName)
+        check(photos.values.none { it.uri != uri && it.folderKey == p.folderKey && it.name.equals(actual, ignoreCase = true) }) {
+            "다른 파일을 덮어쓰려 함: $actual"
+        }
+        photos[uri] = p.copy(name = actual)
+        return actual
+    }
+}
+
+class FakeHistoryStore : HistoryStore {
+    val records = mutableListOf<RenameRecord>()
+    private val flow = MutableStateFlow<List<RenameRecord>>(emptyList())
+    private var nextId = 1L
+
+    override fun observeAll(): Flow<List<RenameRecord>> = flow
+
+    override suspend fun add(record: RenameRecord): Long {
+        val id = nextId++
+        records += record.copy(id = id)
+        publish()
+        return id
+    }
+
+    override suspend fun setState(id: Long, state: RecordState) {
+        val i = records.indexOfFirst { it.id == id }
+        if (i >= 0) records[i] = records[i].copy(state = state)
+        publish()
+    }
+
+    override suspend fun clear() {
+        records.clear()
+        publish()
+    }
+
+    private fun publish() {
+        flow.value = records.sortedByDescending { it.id }
+    }
+}
+
+/** 이미지 대신 주소를 그대로 담아 돌려줘서, 가짜 엔진이 어떤 사진인지 알 수 있게 한다. */
+class FakeImageSource(var unreadable: Set<String> = emptySet()) : ImageSource {
+    override suspend fun load(uri: String): EncodedImage =
+        if (uri in unreadable) throw ImageUnreadable() else EncodedImage(base64 = uri)
+}
+
+/** [answer]는 사진 주소를 받아 결과를 돌려주거나 예외를 던진다. 동시에 몇 개가 돌았는지도 센다. */
+class FakeNamer(private val answer: suspend (uri: String) -> NamingResult) : PhotoNamer {
+    val calls = mutableListOf<String>()
+    val instructions = mutableListOf<String>()
+    var maxActive = 0
+        private set
+    private var active = 0
+
+    override suspend fun suggest(image: EncodedImage, extraInstruction: String): NamingResult {
+        calls += image.base64
+        instructions += extraInstruction
+        active++
+        maxActive = maxOf(maxActive, active)
+        try {
+            return answer(image.base64)
+        } finally {
+            active--
+        }
+    }
+}

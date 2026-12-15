@@ -1,0 +1,284 @@
+package com.photorenamer.app.rename
+
+import com.photorenamer.app.media.Photo
+import com.photorenamer.app.model.TokenUsage
+import com.photorenamer.app.naming.DateSource
+import com.photorenamer.app.naming.DateStyle
+import com.photorenamer.app.naming.NamePattern
+import com.photorenamer.app.naming.NameRules
+import com.photorenamer.app.net.ApiError
+import com.photorenamer.app.testing.FakeImageSource
+import com.photorenamer.app.testing.FakeMediaGateway
+import com.photorenamer.app.testing.FakeNamer
+import com.photorenamer.app.testing.SEOUL
+import com.photorenamer.app.testing.photo
+import com.photorenamer.app.testing.result
+import com.photorenamer.app.testing.seoulNoonMs
+import java.time.LocalDate
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ProposalEngineTest {
+    private val p1 = photo("u1", "IMG_1.JPG", takenMs = seoulNoonMs(2026, 12, 10))
+    private val p2 = photo("u2", "Screenshot_2.png", takenMs = seoulNoonMs(2026, 12, 11))
+    private val titles = mapOf("u1" to "스타벅스 영수증", "u2" to "카카오뱅크 이체 확인")
+    private val images = FakeImageSource()
+
+    private fun engine(
+        namer: FakeNamer,
+        media: FakeMediaGateway = FakeMediaGateway(listOf(p1, p2)),
+        rules: NameRules = NameRules(),
+        extra: String = "",
+        concurrency: Int = 3,
+    ) = ProposalEngine(namer, images, media, rules, extra, SEOUL, { LocalDate.of(2026, 12, 15) }, concurrency)
+
+    private fun ProposalEngine.item(uri: String) = state.value.items.first { it.photo.uri == uri }
+
+    // ── 분석 ───────────────────────────────────────────────────
+
+    @Test fun analyze_buildsNamesFromTitleAndFileDate() = runTest {
+        val e = engine(FakeNamer { result(titles.getValue(it)) })
+
+        e.analyze(listOf(p1, p2))
+
+        val s = e.state.value
+        assertEquals(listOf("스타벅스 영수증_2026-12-10", "카카오뱅크 이체 확인_2026-12-11"), s.items.map { it.base })
+        assertTrue(s.items.all { it.status == ItemStatus.READY && it.included })
+        assertEquals(
+            mapOf("u1" to "스타벅스 영수증_2026-12-10.JPG", "u2" to "카카오뱅크 이체 확인_2026-12-11.png"),
+            s.finalNames,
+        )
+        assertFalse(s.analyzing)
+        assertEquals(2, s.done)
+        assertEquals(TokenUsage(200, 20), s.usage)
+    }
+
+    @Test fun analyze_passesExtraInstructionToEngine() = runTest {
+        val namer = FakeNamer { result("제목") }
+        engine(namer, extra = "영수증은 금액도 넣어 줘").analyze(listOf(p1))
+        assertEquals(listOf("영수증은 금액도 넣어 줘"), namer.instructions)
+    }
+
+    @Test fun analyze_ignoresDateWrittenInPhoto_byDefault() = runTest {
+        val e = engine(FakeNamer { result("계약서", date = "2026-11-01") })
+        e.analyze(listOf(p1))
+        assertEquals("계약서_2026-12-10", e.item("u1").base)
+    }
+
+    @Test fun analyze_usesDateWrittenInPhoto_whenSettingSaysSo() = runTest {
+        val e = engine(FakeNamer { result("계약서", date = "2026-11-01") }, rules = NameRules(dateSource = DateSource.CONTENT_FIRST))
+        e.analyze(listOf(p1))
+        assertEquals("계약서_2026-11-01", e.item("u1").base)
+    }
+
+    @Test fun analyze_followsPatternAndDateStyle() = runTest {
+        val e = engine(FakeNamer { result("영수증") }, rules = NameRules(NamePattern.DATE_TITLE, DateStyle.COMPACT))
+        e.analyze(listOf(p1))
+        assertEquals("20261210_영수증", e.item("u1").base)
+    }
+
+    @Test fun analyze_oneFailureDoesNotStopTheOthers() = runTest {
+        val e = engine(FakeNamer { if (it == "u1") throw ApiError.Blocked("SAFETY") else result(titles.getValue(it)) })
+
+        e.analyze(listOf(p1, p2))
+
+        val failed = e.item("u1")
+        assertEquals(ItemStatus.FAILED, failed.status)
+        assertFalse(failed.included)
+        assertNotNull(failed.error)
+        assertEquals(ItemStatus.READY, e.item("u2").status)
+        assertEquals(setOf("u2"), e.state.value.finalNames.keys)
+        assertFalse(e.state.value.analyzing)
+    }
+
+    @Test fun analyze_unreadableImageFailsOnlyThatItem() = runTest {
+        images.unreadable = setOf("u1")
+        val namer = FakeNamer { result(titles.getValue(it)) }
+        val e = engine(namer)
+
+        e.analyze(listOf(p1, p2))
+
+        assertEquals(ItemStatus.FAILED, e.item("u1").status)
+        assertEquals(listOf("u2"), namer.calls)
+        assertEquals(ItemStatus.READY, e.item("u2").status)
+    }
+
+    @Test fun analyze_wrongKeyStopsTheRemainingRequests() = runTest {
+        val photos = (1..5).map { photo("u$it", "IMG_$it.jpg") }
+        val namer = FakeNamer { throw ApiError.Auth(401) }
+        val e = engine(namer, media = FakeMediaGateway(photos), concurrency = 1)
+
+        e.analyze(photos)
+
+        assertEquals(1, namer.calls.size)
+        assertTrue(e.state.value.authFailed)
+        assertTrue(e.state.value.items.all { it.status == ItemStatus.FAILED && it.error != null })
+    }
+
+    @Test fun analyze_neverRunsMoreThanTheConcurrencyLimitAtOnce() = runTest {
+        val photos = (1..6).map { photo("u$it", "IMG_$it.jpg") }
+        val namer = FakeNamer { delay(100); result("제목") }
+
+        engine(namer, media = FakeMediaGateway(photos), concurrency = 2).analyze(photos)
+
+        assertEquals(6, namer.calls.size)
+        assertEquals(2, namer.maxActive)
+    }
+
+    @Test fun analyze_sameTitleInOneFolderGetsNumbers() = runTest {
+        val a = photo("u1", "IMG_1.jpg")
+        val b = photo("u2", "IMG_2.jpg")
+        val e = engine(FakeNamer { result("영수증") }, media = FakeMediaGateway(listOf(a, b)), concurrency = 1)
+
+        e.analyze(listOf(a, b))
+
+        assertEquals(mapOf("u1" to "영수증_2026-12-10.jpg", "u2" to "영수증_2026-12-10 (2).jpg"), e.state.value.finalNames)
+    }
+
+    @Test fun analyze_avoidsNamesAlreadyInTheFolder() = runTest {
+        val other = photo("u9", "스타벅스 영수증_2026-12-10.jpg")
+        val e = engine(FakeNamer { result(titles.getValue(it)) }, media = FakeMediaGateway(listOf(p1, other)))
+
+        e.analyze(listOf(p1))
+
+        assertEquals("스타벅스 영수증_2026-12-10 (2).JPG", e.state.value.finalNames["u1"])
+    }
+
+    @Test fun analyze_showsProgressWhileRunning() = runTest {
+        val e = engine(FakeNamer { delay(100); result(titles.getValue(it)) }, concurrency = 1)
+        val job = launch { e.analyze(listOf(p1, p2)) }
+
+        runCurrent()
+        assertTrue(e.state.value.analyzing)
+        assertEquals(listOf(ItemStatus.ANALYZING, ItemStatus.WAITING), e.state.value.items.map { it.status })
+
+        advanceUntilIdle()
+        job.join()
+        assertFalse(e.state.value.analyzing)
+    }
+
+    // ── 다시 시도 ──────────────────────────────────────────────
+
+    @Test fun retry_reanalyzesAFailedItem() = runTest {
+        var first = true
+        val e = engine(FakeNamer { if (first) { first = false; throw ApiError.Server(503) } else result("스타벅스 영수증") })
+        e.analyze(listOf(p1))
+        assertEquals(ItemStatus.FAILED, e.item("u1").status)
+
+        e.retry("u1")
+
+        val item = e.item("u1")
+        assertEquals(ItemStatus.READY, item.status)
+        assertTrue(item.included)
+        assertNull(item.error)
+        assertEquals("스타벅스 영수증_2026-12-10.JPG", e.state.value.finalNames["u1"])
+    }
+
+    @Test fun retry_thatSucceedsClearsTheWrongKeyFlag() = runTest {
+        var ok = false
+        val e = engine(FakeNamer { if (ok) result("영수증") else throw ApiError.Auth(401) })
+        e.analyze(listOf(p1))
+        assertTrue(e.state.value.authFailed)
+
+        ok = true
+        e.retry("u1")
+
+        assertFalse(e.state.value.authFailed)
+        assertEquals(ItemStatus.READY, e.item("u1").status)
+    }
+
+    // ── 사용자 수정 ────────────────────────────────────────────
+
+    @Test fun edit_replacesTheName() = runTest {
+        val e = engine(FakeNamer { result(titles.getValue(it)) })
+        e.analyze(listOf(p1, p2))
+
+        e.edit("u1", "내가 지은 이름")
+
+        assertEquals("내가 지은 이름", e.item("u1").base)
+        assertEquals("내가 지은 이름.JPG", e.state.value.finalNames["u1"])
+    }
+
+    @Test fun edit_blankTextExcludesTheItem() = runTest {
+        val e = engine(FakeNamer { result(titles.getValue(it)) })
+        e.analyze(listOf(p1, p2))
+
+        e.edit("u1", "  ")
+
+        assertFalse(e.item("u1").included)
+        assertEquals(setOf("u2"), e.state.value.finalNames.keys)
+    }
+
+    @Test fun edit_letsUserNameAFailedItemByHand() = runTest {
+        val e = engine(FakeNamer { throw ApiError.Blocked("SAFETY") })
+        e.analyze(listOf(p1))
+
+        e.edit("u1", "가족 사진")
+
+        assertTrue(e.item("u1").included)
+        assertEquals("가족 사진.JPG", e.state.value.finalNames["u1"])
+    }
+
+    @Test fun edit_madeDuringAnalysisIsNotOverwrittenByTheLateAnswer() = runTest {
+        val e = engine(FakeNamer { delay(100); result(titles.getValue(it)) })
+        val job = launch { e.analyze(listOf(p1, p2)) }
+        runCurrent()
+
+        e.edit("u1", "먼저 적은 이름")
+        advanceUntilIdle()
+        job.join()
+
+        assertEquals("먼저 적은 이름", e.item("u1").base)
+        assertEquals(ItemStatus.READY, e.item("u1").status)
+        assertEquals("먼저 적은 이름.JPG", e.state.value.finalNames["u1"])
+    }
+
+    @Test fun setIncluded_falseTakesItemOutOfTheRename() = runTest {
+        val e = engine(FakeNamer { result(titles.getValue(it)) })
+        e.analyze(listOf(p1, p2))
+
+        e.setIncluded("u1", false)
+
+        assertEquals(setOf("u2"), e.state.value.finalNames.keys)
+        e.setIncluded("u1", true)
+        assertEquals(setOf("u1", "u2"), e.state.value.finalNames.keys)
+    }
+
+    @Test fun setIncluded_cannotIncludeAnItemWithoutAName() = runTest {
+        val e = engine(FakeNamer { throw ApiError.Blocked("SAFETY") })
+        e.analyze(listOf(p1))
+
+        e.setIncluded("u1", true)
+
+        assertFalse(e.item("u1").included)
+    }
+
+    @Test fun plans_listIncludedItemsInOrderWithTheirCurrentAndFinalNames() = runTest {
+        val e = engine(FakeNamer { result(titles.getValue(it)) })
+        e.analyze(listOf(p1, p2))
+        e.setIncluded("u2", false)
+
+        assertEquals(listOf(PlannedRename("u1", "IMG_1.JPG", "스타벅스 영수증_2026-12-10.JPG")), e.plans())
+    }
+
+    @Test fun includedItemWhoseNameWouldNotChangeIsLeftOutOfPlans() = runTest {
+        val same: Photo = photo("u1", "영수증_2026-12-10.jpg")
+        val e = engine(FakeNamer { result("영수증") }, media = FakeMediaGateway(listOf(same)))
+
+        e.analyze(listOf(same))
+
+        assertTrue(e.item("u1").included)
+        assertTrue(e.plans().isEmpty())
+    }
+}

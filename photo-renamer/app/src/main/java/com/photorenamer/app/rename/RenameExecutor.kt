@@ -1,0 +1,90 @@
+package com.photorenamer.app.rename
+
+import com.photorenamer.app.history.HistoryStore
+import com.photorenamer.app.history.RecordState
+import com.photorenamer.app.history.RenameRecord
+import com.photorenamer.app.media.MediaGateway
+import com.photorenamer.app.naming.Deduper
+import com.photorenamer.app.naming.FileNames
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
+
+/** 사진 한 장을 처리한 결과. */
+sealed interface RenameOutcome {
+    val uri: String
+
+    data class Renamed(override val uri: String, val oldName: String, val newName: String) : RenameOutcome
+
+    /** 일부러 건드리지 않았다. [name]은 그때의 파일 이름. */
+    data class Skipped(override val uri: String, val name: String, val reason: String) : RenameOutcome
+
+    data class Failed(override val uri: String, val name: String, val reason: String) : RenameOutcome
+}
+
+/**
+ * 이름을 실제로 바꾸고 되돌린다. 시스템의 "수정 허용"을 받은 뒤에 부른다.
+ * 한 장이 실패해도 나머지는 계속하고, 성공한 것은 곧바로 기록에 남긴다.
+ */
+class RenameExecutor(
+    private val media: MediaGateway,
+    private val history: HistoryStore,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    suspend fun rename(plans: List<PlannedRename>): List<RenameOutcome> {
+        val batchId = now()
+        val folders = FolderNames()
+        return plans.map { plan ->
+            val result = change(plan.uri, expectedName = plan.oldName, desiredName = plan.newName, folders)
+            if (result is RenameOutcome.Renamed) {
+                history.add(RenameRecord(batchId = batchId, uri = plan.uri, oldName = result.oldName, newName = result.newName, renamedAt = now()))
+            }
+            result
+        }
+    }
+
+    /** 새 이름 상태인 기록만 원래 이름으로 되돌린다. 나중에 바꾼 것부터 되돌려야 서로의 옛 이름을 막지 않는다. */
+    suspend fun undo(records: List<RenameRecord>): List<RenameOutcome> {
+        val folders = FolderNames()
+        return records.filter { it.state == RecordState.RENAMED }.sortedByDescending { it.id }.map { record ->
+            val result = change(record.uri, expectedName = record.newName, desiredName = record.oldName, folders)
+            when {
+                result is RenameOutcome.Renamed -> history.setState(record.id, RecordState.REVERTED)
+                result is RenameOutcome.Failed && result.reason == MISSING -> history.setState(record.id, RecordState.MISSING)
+            }
+            result
+        }
+    }
+
+    private suspend fun change(uri: String, expectedName: String, desiredName: String, folders: FolderNames): RenameOutcome {
+        val current = media.find(uri) ?: return RenameOutcome.Failed(uri, expectedName, MISSING)
+        // 미리보기를 본 뒤 다른 앱이 이름을 바꿨다면, 사용자가 확인한 것과 다른 파일 상태이므로 건드리지 않는다.
+        if (current.name != expectedName) return RenameOutcome.Skipped(uri, current.name, "그 사이 다른 곳에서 이름이 바뀌어 그대로 뒀어요.")
+        if (current.name == desiredName) return RenameOutcome.Skipped(uri, current.name, "이미 같은 이름이에요.")
+        val names = folders.of(current.folderKey)
+        val own = current.name.lowercase(Locale.ROOT)
+        val (base, ext) = FileNames.split(desiredName)
+        val target = Deduper.unique(base, ext) { it != own && it in names }
+        return try {
+            val actual = media.rename(uri, target)
+            names -= own
+            names += actual.lowercase(Locale.ROOT)
+            RenameOutcome.Renamed(uri, current.name, actual)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            RenameOutcome.Failed(uri, current.name, e.messageKo())
+        }
+    }
+
+    /** 폴더별로 지금 쓰이는 이름들. 한 묶음 안에서 바꾼 결과를 계속 반영한다. */
+    private inner class FolderNames {
+        private val cache = HashMap<String, MutableSet<String>>()
+
+        suspend fun of(folderKey: String): MutableSet<String> =
+            cache[folderKey] ?: media.namesInFolder(folderKey).toMutableSet().also { cache[folderKey] = it }
+    }
+
+    companion object {
+        const val MISSING = "파일을 찾을 수 없어요."
+    }
+}

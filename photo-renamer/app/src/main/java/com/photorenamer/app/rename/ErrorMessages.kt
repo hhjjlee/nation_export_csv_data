@@ -1,0 +1,19 @@
+package com.photorenamer.app.rename
+
+import com.photorenamer.app.media.ImageUnreadable
+import com.photorenamer.app.net.ApiError
+
+const val AUTH_MESSAGE = "API 키가 올바르지 않아요. 설정에서 확인해 주세요."
+
+/** 사용자에게 보여 줄 오류 문구. */
+fun Throwable.messageKo(): String = when (this) {
+    is ApiError.Auth -> AUTH_MESSAGE
+    is ApiError.RateLimited -> "요청 한도를 넘었어요. 잠시 후 다시 시도해 주세요."
+    is ApiError.Server -> "AI 서버에 문제가 있어요. 잠시 후 다시 시도해 주세요."
+    is ApiError.Blocked -> "AI가 이 사진의 처리를 거절했어요. 이름을 직접 적을 수 있어요."
+    is ApiError.Network -> "인터넷 연결을 확인한 뒤 다시 시도해 주세요."
+    is ApiError.BadResponse -> "AI의 답을 이해하지 못했어요. 다시 시도해 주세요."
+    is ImageUnreadable -> "사진을 열 수 없어요."
+    is SecurityException -> "이 사진을 수정할 권한이 없어요."
+    else -> "문제가 생겼어요: ${message ?: javaClass.simpleName}"
+}
