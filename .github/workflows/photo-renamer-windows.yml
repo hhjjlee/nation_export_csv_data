@@ -50,3 +50,80 @@ jobs:
       # Android SDK가 없는 서버라서 폰 앱(app)은 빼고 돌린다.
       - name: 테스트
         run: ./gradlew --no-daemon -PdesktopOnly :core:test :desktop:test
+
+      # 전달하는 것은 x64용 하나다(ARM 윈도우 11에서도 돈다 — 아래 작업에서 실제로 돌려 본다).
+      - name: 실행 파일 만들기
+        if: matrix.os == 'windows-latest'
+        run: ./gradlew --no-daemon -PdesktopOnly :desktop:createDistributable
+
+      - name: 만든 실행 파일의 자기 점검
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        timeout-minutes: 6
+        run: ./desktop/ci/self-check.ps1 -App desktop/build/compose/binaries/main/app/PhotoRenamer -Out self-check-out
+
+      # 서버는 영문 윈도우라 한국어 윈도우보다 한글 경로에 까다롭다. 결과만 보고, 실패해도 멈추지 않는다.
+      - name: 한글 이름의 폴더에 두고 자기 점검 (참고)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        timeout-minutes: 6
+        continue-on-error: true
+        run: ./desktop/ci/self-check.ps1 -App desktop/build/compose/binaries/main/app/PhotoRenamer -Out self-check-hangul -Hangul
+
+      - name: 자기 점검 결과 올리기
+        if: always() && matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: self-check-windows-x64
+          path: |
+            photo-renamer/self-check-out/report.txt
+            photo-renamer/self-check-out/self-check.png
+            photo-renamer/self-check-hangul/report.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # 자기 점검을 통과한 것만 올린다. 받는 사람은 Actions 실행 화면의 Artifacts에서 내려받는다.
+      - name: 실행 파일 올리기
+        if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhotoRenamer-windows-x64
+          path: photo-renamer/desktop/build/compose/binaries/main/app/PhotoRenamer
+          if-no-files-found: error
+          retention-days: 90
+
+  # 위에서 만든 x64 실행 파일을 진짜 윈도우 11(ARM)에 가져가 그대로 돌려 본다.
+  exe-on-windows-11:
+    name: 만든 실행 파일을 윈도우 11에서 실행
+    needs: windows
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: PhotoRenamer-windows-x64
+          path: downloaded/PhotoRenamer
+
+      - name: 윈도우 버전
+        shell: pwsh
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          "$($os.Caption) $($os.Version) $env:PROCESSOR_ARCHITECTURE"
+
+      - name: 자기 점검
+        shell: pwsh
+        timeout-minutes: 6
+        run: ./photo-renamer/desktop/ci/self-check.ps1 -App downloaded/PhotoRenamer -Out self-check-out
+
+      - name: 자기 점검 결과 올리기
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: self-check-windows-11-arm
+          path: |
+            self-check-out/report.txt
+            self-check-out/self-check.png
+          if-no-files-found: ignore
+          retention-days: 30

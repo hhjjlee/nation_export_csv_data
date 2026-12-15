@@ -28,6 +28,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 
 /**
  * 앱 전체에서 하나만 쓰는 부품들: 폴더, 사진 읽기, 기록, 설정, AI.
@@ -79,6 +81,15 @@ class AppGraph(
     fun historyModel() = HistoryViewModel(media, history, scope)
 
     fun settingsModel() = SettingsModel(settings, sendTo, scope, dataDir)
+
+    /** 진행 중인 일(이름 바꾸기·되돌리기·저장)이 모두 끝나기를 기다린다. 창을 닫을 때 쓴다. */
+    suspend fun awaitWork() {
+        while (true) {
+            val running = scope.coroutineContext.job.children.filter { it.isActive }.toList()
+            if (running.isEmpty()) return
+            running.joinAll()
+        }
+    }
 
     fun close() = scope.cancel()
 

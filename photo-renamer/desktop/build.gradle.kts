@@ -45,5 +45,15 @@ tasks.withType<Test>().configureEach {
 compose.desktop {
     application {
         mainClass = "com.photorenamer.desktop.MainKt"
+        // 설치 파일이 아니라 폴더째로 전달한다: `createDistributable` → build/compose/binaries/main/app/PhotoRenamer.
+        // 그 안의 PhotoRenamer.exe를 실행한다. 자바가 함께 들어 있어 따로 설치할 것이 없다.
+        nativeDistributions {
+            packageName = "PhotoRenamer"
+            packageVersion = "1.0.0"
+            description = "Photo Renamer"
+            vendor = "PhotoRenamer"
+            // 필요한 자바 부품을 고르다 빠뜨리는 일이 없게 전부 넣는다(보안 연결, 윈도우 암호화, 그림 형식 등).
+            includeAllModules = true
+        }
     }
 }

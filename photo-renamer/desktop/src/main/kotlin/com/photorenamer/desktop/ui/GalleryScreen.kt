@@ -67,7 +67,12 @@ suspend fun showIntake(intake: Intake, graph: AppGraph, vm: GalleryViewModel) {
         graph.media.show(source)
         vm.clearSelection()
         if (source is Source.Folder) graph.settings.rememberFolder(source.path.toString())
-        vm.refresh().join()
+        // 다른 곳에서 새로 읽기를 다시 시작하면 먼저 시작한 읽기는 취소된다. 끝까지 읽은 목록이 나올 때까지 기다린다.
+        while (true) {
+            val reading = vm.refresh()
+            reading.join()
+            if (!reading.isCancelled) break
+        }
         if (source is Source.Files) {
             val s = vm.state.value
             if (!s.isGroupSelected(s.visible.map { it.uri })) vm.toggleAll()
