@@ -1,10 +1,13 @@
 name: 사진 이름 정리 (윈도우)
 
+# 윈도우용(photo-renamer/desktop)과 공용 부분(photo-renamer/core)을 실제 윈도우에서 시험한다.
 on:
   push:
     paths:
-      - "photo-renamer/**"
-      - ".github/workflows/photo-renamer-windows.yml"
+      - 'photo-renamer/**'
+      - '!photo-renamer/app/**'
+      - '!photo-renamer/**/*.md'
+      - '.github/workflows/photo-renamer-windows.yml'
   workflow_dispatch:
 
 concurrency:
@@ -16,30 +19,34 @@ permissions:
 
 jobs:
   windows:
+    name: 테스트 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        # windows-latest: x64 서버판, windows-11-arm: 진짜 윈도우 11(ARM)
         os: [windows-latest, windows-11-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: photo-renamer
     steps:
       - uses: actions/checkout@v4
 
-      - name: 어떤 윈도우인지
-        shell: pwsh
-        run: |
-          (Get-CimInstance Win32_OperatingSystem).Caption
-          [System.Environment]::OSVersion.VersionString
-          $env:PROCESSOR_ARCHITECTURE
-
-      - name: 확인용 파일
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force out | Out-Null
-          "윈도우에서 만든 파일" | Out-File -Encoding utf8 out/hello.txt
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/setup-java@v4
         with:
-          name: spike-${{ matrix.os }}
-          path: out/hello.txt
-          if-no-files-found: error
+          distribution: microsoft
+          java-version: '21'
+          cache: gradle
+
+      - name: 윈도우 버전
+        shell: pwsh
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          "$($os.Caption) $($os.Version) $env:PROCESSOR_ARCHITECTURE"
+          java -version
+
+      # Android SDK가 없는 서버라서 폰 앱(app)은 빼고 돌린다.
+      - name: 테스트
+        run: ./gradlew --no-daemon -PdesktopOnly :core:test :desktop:test
