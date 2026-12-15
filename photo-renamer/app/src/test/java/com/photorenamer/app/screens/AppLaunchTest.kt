@@ -67,14 +67,18 @@ class AppLaunchTest {
         scenario!!.onActivity { activity ->
             val request = shadowOf(activity).lastRequestedPermission
             assertEquals(
-                listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED),
+                listOf(
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+                    Manifest.permission.ACCESS_MEDIA_LOCATION,
+                ),
                 request.requestedPermissions.toList(),
             )
             allowPhotos()
             activity.onRequestPermissionsResult(
                 request.requestCode,
                 request.requestedPermissions,
-                intArrayOf(PackageManager.PERMISSION_GRANTED, PackageManager.PERMISSION_DENIED),
+                intArrayOf(PackageManager.PERMISSION_GRANTED, PackageManager.PERMISSION_DENIED, PackageManager.PERMISSION_GRANTED),
             )
         }
 

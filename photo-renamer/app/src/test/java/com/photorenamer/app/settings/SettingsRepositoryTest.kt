@@ -20,6 +20,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -88,6 +89,15 @@ class SettingsRepositoryTest {
         val s = repo.settings.first()
         assertEquals(Engine.GEMINI, s.engine)
         assertEquals(NamePattern.TITLE_DATE, s.pattern)
+    }
+
+    /** "허용 창을 없앨 수 있다"는 안내는 한 번만 보여 준다. 보여 줬다는 사실을 기억해야 한다. */
+    @Test fun consentHintSeen_isRememberedAcrossReads() = runTest {
+        assertFalse(repo.settings.first().consentHintSeen)
+
+        repo.update { it.copy(consentHintSeen = true) }
+
+        assertTrue(SettingsRepository(store, ReverseBase64Cipher()).settings.first().consentHintSeen)
     }
 
     /** 폰의 키 저장소로 푸는 일은 느릴 수 있다. 사진마다 한 번씩 부르므로 화면을 그리는 스레드에서 하면 안 된다. */

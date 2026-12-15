@@ -3,6 +3,7 @@ package com.photorenamer.app.settings
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +46,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
             dateStyle = enumOr(this[DATE_STYLE], d.dateStyle),
             dateSource = enumOr(this[DATE_SOURCE], d.dateSource),
             extraInstruction = this[EXTRA_INSTRUCTION] ?: d.extraInstruction,
+            consentHintSeen = this[CONSENT_HINT_SEEN] ?: d.consentHintSeen,
         )
     }
 
@@ -56,6 +58,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         p[DATE_STYLE] = dateStyle.name
         p[DATE_SOURCE] = dateSource.name
         p[EXTRA_INSTRUCTION] = extraInstruction
+        p[CONSENT_HINT_SEEN] = consentHintSeen
     }
 
     private inline fun <reified T : Enum<T>> enumOr(name: String?, fallback: T): T =
@@ -69,5 +72,6 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         val DATE_STYLE = stringPreferencesKey("date_style")
         val DATE_SOURCE = stringPreferencesKey("date_source")
         val EXTRA_INSTRUCTION = stringPreferencesKey("extra_instruction")
+        val CONSENT_HINT_SEEN = booleanPreferencesKey("consent_hint_seen")
     }
 }

@@ -2,6 +2,8 @@
 
 package com.photorenamer.app.ui.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.photorenamer.app.app
@@ -55,6 +58,11 @@ import com.photorenamer.app.settings.ApiKeyType
 import com.photorenamer.app.settings.AppSettings
 import com.photorenamer.app.settings.CLAUDE_MODELS
 import com.photorenamer.app.settings.Engine
+import com.photorenamer.app.ui.ConsentSkip
+import com.photorenamer.app.ui.gallery.openAppSettings
+import com.photorenamer.app.ui.gallery.photoPermissions
+import com.photorenamer.app.ui.openManageMediaSettings
+import com.photorenamer.app.ui.readConsentSkip
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -75,6 +83,19 @@ fun SettingsScreen(onBack: () -> Unit) {
         }
     }
 
+    // 시스템 설정 화면이나 권한 창에서 돌아올 때마다 허용 창 상태를 다시 읽는다.
+    val context = LocalContext.current
+    var consentSkip by remember { mutableStateOf(readConsentSkip(context)) }
+    LifecycleResumeEffect(Unit) {
+        consentSkip = readConsentSkip(context)
+        onPauseOrDispose { }
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        consentSkip = readConsentSkip(context)
+        // 시스템이 더는 권한 창을 띄우지 않으면(여러 번 거부한 뒤) 앱 설정 화면에서 직접 허용해야 한다.
+        if (consentSkip == ConsentSkip.NEEDS_PERMISSION) openAppSettings(context)
+    }
+
     SettingsContent(
         settings = settings,
         storedKeys = stored,
@@ -84,6 +105,9 @@ fun SettingsScreen(onBack: () -> Unit) {
         onUpdate = vm::update,
         onSaveKey = vm::saveKey,
         onLoadGeminiModels = vm::loadGeminiModels,
+        consentSkip = consentSkip,
+        onOpenConsentSettings = { openManageMediaSettings(context) },
+        onGrantConsentPermissions = { permissionLauncher.launch(photoPermissions()) },
     )
 }
 
@@ -97,6 +121,9 @@ fun SettingsContent(
     onUpdate: ((AppSettings) -> AppSettings) -> Unit,
     onSaveKey: (ApiKeyType, String?) -> Unit,
     onLoadGeminiModels: () -> Unit,
+    consentSkip: ConsentSkip,
+    onOpenConsentSettings: () -> Unit,
+    onGrantConsentPermissions: () -> Unit,
     today: LocalDate = LocalDate.now(),
 ) {
     Scaffold(
@@ -183,6 +210,9 @@ fun SettingsContent(
             ) { v -> onUpdate { it.copy(extraInstruction = v.trim()) } }
             Note("예: 영수증은 가게 이름과 금액을 넣어 줘 / 제목은 영어로")
 
+            Section("이름 바꿀 때 허용 창")
+            ConsentSkipSetting(consentSkip, onOpenConsentSettings, onGrantConsentPermissions)
+
             Section("개인정보")
             Note(
                 "고른 사진은 긴 변 1024px로 줄인 사본만, 고른 엔진의 서비스(Google 또는 Anthropic)로 보내요. " +
@@ -194,6 +224,39 @@ fun SettingsContent(
 }
 
 private const val MAX_INSTRUCTION = 200
+
+/** 안드로이드가 이름을 바꿀 때마다 띄우는 "수정 허용" 창을 건너뛸지. 켜고 끄는 일은 시스템 화면에서 한다. */
+@Composable
+private fun ConsentSkipSetting(state: ConsentSkip, onOpenSystemSettings: () -> Unit, onGrantPermissions: () -> Unit) {
+    val status = when (state) {
+        ConsentSkip.UNSUPPORTED -> "이 폰에서는 지원하지 않음"
+        ConsentSkip.OFF -> "매번 물어봄"
+        ConsentSkip.NEEDS_PERMISSION -> "권한이 더 필요함"
+        ConsentSkip.ON -> "묻지 않고 바꿈"
+    }
+    Text("지금: $status", style = MaterialTheme.typography.bodyLarge)
+    when (state) {
+        ConsentSkip.UNSUPPORTED ->
+            Note("안드로이드 12 이상에서만 허용 창을 건너뛸 수 있어요. 이 폰에서는 이름을 바꿀 때마다 허용 창이 떠요.")
+        ConsentSkip.OFF, ConsentSkip.ON -> {
+            Note(
+                "시스템 설정에서 '미디어 관리 허용'을 켜면 이름을 바꾸거나 되돌릴 때 안드로이드의 '수정 허용' 창이 뜨지 않아요. " +
+                    "이름은 여전히 미리보기에서 확인을 눌러야만 바뀝니다. 같은 화면에서 다시 끌 수 있어요.",
+            )
+            TextButton(onClick = onOpenSystemSettings) { Text("시스템 설정 열기") }
+        }
+        ConsentSkip.NEEDS_PERMISSION -> {
+            Note(
+                "'미디어 관리 허용'은 켜져 있지만, 사진 전체 접근과 사진의 위치 정보 접근 권한이 있어야 허용 창이 생략돼요. " +
+                    "('선택한 사진만 허용' 상태에서는 생략되지 않아요.) 앱은 사진의 위치 정보를 읽거나 쓰지 않습니다.",
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onGrantPermissions) { Text("권한 허용") }
+                TextButton(onClick = onOpenSystemSettings) { Text("시스템 설정 열기") }
+            }
+        }
+    }
+}
 
 private fun claudeLabel(model: String) = when {
     "opus" in model -> "$model (기본, 가장 정확)"

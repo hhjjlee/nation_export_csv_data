@@ -16,6 +16,7 @@ import com.photorenamer.app.settings.ApiKeyType
 import com.photorenamer.app.settings.AppSettings
 import com.photorenamer.app.settings.Engine
 import com.photorenamer.app.testing.SEOUL
+import com.photorenamer.app.ui.ConsentSkip
 import com.photorenamer.app.testing.photo
 import com.photorenamer.app.testing.seoulNoonMs
 import com.photorenamer.app.ui.gallery.Album
@@ -191,6 +192,7 @@ class ScreenshotTest {
         SettingsContent(
             settings = AppSettings(), storedKeys = setOf(ApiKeyType.GEMINI), geminiModels = emptyList(),
             snackbar = SnackbarHostState(), onBack = {}, onUpdate = {}, onSaveKey = { _, _ -> }, onLoadGeminiModels = {},
+            consentSkip = ConsentSkip.OFF, onOpenConsentSettings = {}, onGrantConsentPermissions = {},
             today = LocalDate.of(2026, 12, 15),
         )
     }
@@ -202,6 +204,7 @@ class ScreenshotTest {
             settings = AppSettings(engine = Engine.CLAUDE, extraInstruction = "영수증은 가게 이름과 금액을 넣어 줘"),
             storedKeys = emptySet(), geminiModels = emptyList(),
             snackbar = SnackbarHostState(), onBack = {}, onUpdate = {}, onSaveKey = { _, _ -> }, onLoadGeminiModels = {},
+            consentSkip = ConsentSkip.NEEDS_PERMISSION, onOpenConsentSettings = {}, onGrantConsentPermissions = {},
             today = LocalDate.of(2026, 12, 15),
         )
     }

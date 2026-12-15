@@ -64,9 +64,13 @@ import com.photorenamer.app.rename.OutcomeText
 import com.photorenamer.app.rename.PreviewState
 import com.photorenamer.app.rename.ProposalItem
 import com.photorenamer.app.rename.RenameOutcome
+import com.photorenamer.app.ui.ConsentSkip
 import com.photorenamer.app.ui.Thumbnail
 import com.photorenamer.app.ui.WriteConsentEffect
+import com.photorenamer.app.ui.openManageMediaSettings
+import com.photorenamer.app.ui.readConsentSkip
 import java.util.Locale
+import kotlinx.coroutines.flow.first
 
 @Composable
 fun PreviewScreen(onBack: () -> Unit, onDone: () -> Unit, onOpenSettings: () -> Unit) {
@@ -96,6 +100,17 @@ fun PreviewScreen(onBack: () -> Unit, onDone: () -> Unit, onOpenSettings: () -> 
         }
     }
     WriteConsentEffect(consent, onShown = vm::onConsentShown, onResult = vm::onConsentResult)
+    // 허용 창을 거쳐 이름을 바꿨고, 그 창을 건너뛸 수 있는 폰인데 아직 켜지 않았으면 결과 창에서 한 번만 알려 준다.
+    val context = LocalContext.current
+    var consentHint by remember { mutableStateOf(false) }
+    val done = phase as? Phase.Done
+    LaunchedEffect(done) {
+        if (done == null || done.outcomes.none { it is RenameOutcome.Renamed }) return@LaunchedEffect
+        if (readConsentSkip(context) == ConsentSkip.OFF && !app.settings.settings.first().consentHintSeen) {
+            consentHint = true
+            app.settings.update { it.copy(consentHintSeen = true) }
+        }
+    }
     // 이름을 바꾸는 중에는 나갈 수 없고, 끝난 뒤의 뒤로가기는 [확인]과 같다.
     BackHandler(enabled = phase != Phase.Editing) {
         if (phase is Phase.Done) onDone()
@@ -113,6 +128,8 @@ fun PreviewScreen(onBack: () -> Unit, onDone: () -> Unit, onOpenSettings: () -> 
         onRename = vm::requestRename,
         onOpenSettings = onOpenSettings,
         onDone = onDone,
+        consentHint = consentHint,
+        onOpenConsentSettings = { openManageMediaSettings(context) },
     )
 }
 
@@ -129,6 +146,9 @@ fun PreviewContent(
     onRename: () -> Unit,
     onOpenSettings: () -> Unit,
     onDone: () -> Unit,
+    /** 결과 창에 "허용 창을 없앨 수 있다"는 안내를 보여 줄지. */
+    consentHint: Boolean = false,
+    onOpenConsentSettings: () -> Unit = {},
 ) {
     val typing = WindowInsets.isImeVisible
     Scaffold(
@@ -179,7 +199,7 @@ fun PreviewContent(
                 }
             }
         }
-        is Phase.Done -> ResultDialog(phase.outcomes, onDone)
+        is Phase.Done -> ResultDialog(phase.outcomes, consentHint, onOpenConsentSettings, onDone)
     }
 }
 
@@ -353,7 +373,7 @@ private fun RenameBar(state: PreviewState, phase: Phase, onRename: () -> Unit) {
 }
 
 @Composable
-private fun ResultDialog(outcomes: List<RenameOutcome>, onDone: () -> Unit) {
+private fun ResultDialog(outcomes: List<RenameOutcome>, consentHint: Boolean, onOpenConsentSettings: () -> Unit, onDone: () -> Unit) {
     val problems = remember(outcomes) { OutcomeText.problems(outcomes) }
     AlertDialog(
         onDismissRequest = onDone,
@@ -371,6 +391,11 @@ private fun ResultDialog(outcomes: List<RenameOutcome>, onDone: () -> Unit) {
                     if (problems.size > MAX_PROBLEMS) {
                         Text("그 밖에 ${problems.size - MAX_PROBLEMS}장", style = MaterialTheme.typography.bodySmall)
                     }
+                }
+                if (consentHint) {
+                    HorizontalDivider(Modifier.padding(top = 6.dp))
+                    Text("매번 뜨는 허용 창을 없애려면 설정에서 켤 수 있어요.", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = onOpenConsentSettings) { Text("허용 창 설정 열기") }
                 }
             }
         },

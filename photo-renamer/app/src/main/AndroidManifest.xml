@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 갤러리 사진 읽기: Android 13+는 READ_MEDIA_IMAGES, 11~12는 READ_EXTERNAL_STORAGE. -->
@@ -8,6 +9,15 @@
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+    <!--
+        이름을 바꿀 때마다 뜨는 시스템 "수정 허용" 창을 사용자가 끌 수 있게 한다(Android 12+).
+        사용자가 시스템 설정의 "미디어 관리 허용"을 켜야만 효력이 있고, 위치 정보 접근 권한이 함께 있어야 창이 생략된다.
+        앱은 사진의 위치 정보를 읽거나 쓰지 않는다.
+    -->
+    <uses-permission
+        android:name="android.permission.MANAGE_MEDIA"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
 
     <application
         android:name=".App"

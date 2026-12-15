@@ -22,6 +22,8 @@ data class AppSettings(
     val dateSource: DateSource = DateSource.FILE,
     /** AI에게 덧붙일 한두 줄. 비어 있으면 보내지 않는다. */
     val extraInstruction: String = "",
+    /** "허용 창을 없앨 수 있다"는 안내를 이미 한 번 보여 줬는지. */
+    val consentHintSeen: Boolean = false,
 ) {
     val rules: NameRules get() = NameRules(pattern, dateStyle, dateSource)
 }
