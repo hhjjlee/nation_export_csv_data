@@ -1,0 +1,289 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package com.photorenamer.app.ui.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.photorenamer.app.app
+import com.photorenamer.app.naming.DateSource
+import com.photorenamer.app.naming.DateStyle
+import com.photorenamer.app.naming.FileNames
+import com.photorenamer.app.naming.NamePattern
+import com.photorenamer.app.settings.ApiKeyType
+import com.photorenamer.app.settings.AppSettings
+import com.photorenamer.app.settings.CLAUDE_MODELS
+import com.photorenamer.app.settings.Engine
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+@Composable
+fun SettingsScreen(onBack: () -> Unit) {
+    val app = LocalContext.current.app
+    val vm: SettingsViewModel = viewModel { SettingsViewModel(app.settings) }
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val stored by vm.storedKeys.collectAsStateWithLifecycle()
+    val models by vm.geminiModels.collectAsStateWithLifecycle()
+    val message by vm.message.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+
+    LaunchedEffect(message) {
+        message?.let {
+            snackbar.showSnackbar(it)
+            vm.message.value = null
+        }
+    }
+
+    SettingsContent(
+        settings = settings,
+        storedKeys = stored,
+        geminiModels = models.map { it.id },
+        snackbar = snackbar,
+        onBack = onBack,
+        onUpdate = vm::update,
+        onSaveKey = vm::saveKey,
+        onLoadGeminiModels = vm::loadGeminiModels,
+    )
+}
+
+@Composable
+fun SettingsContent(
+    settings: AppSettings,
+    storedKeys: Set<ApiKeyType>,
+    geminiModels: List<String>,
+    snackbar: SnackbarHostState,
+    onBack: () -> Unit,
+    onUpdate: ((AppSettings) -> AppSettings) -> Unit,
+    onSaveKey: (ApiKeyType, String?) -> Unit,
+    onLoadGeminiModels: () -> Unit,
+    today: LocalDate = LocalDate.now(),
+) {
+    Scaffold(
+        modifier = Modifier.imePadding(),
+        topBar = {
+            TopAppBar(
+                title = { Text("설정") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
+                },
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Section("API 키")
+            Note("쓰는 엔진의 키만 넣으면 돼요. 키는 이 폰 안에서 암호화되어 저장되고, 해당 서비스로만 보내져요.")
+            KeyField(
+                "Gemini", "aistudio.google.com/apikey 에서 발급 (무료 사용량 있음)",
+                stored = ApiKeyType.GEMINI in storedKeys,
+                onSave = { onSaveKey(ApiKeyType.GEMINI, it) }, onClear = { onSaveKey(ApiKeyType.GEMINI, null) },
+            )
+            KeyField(
+                "Claude", "platform.claude.com/settings/keys 에서 발급 (유료)",
+                stored = ApiKeyType.CLAUDE in storedKeys,
+                onSave = { onSaveKey(ApiKeyType.CLAUDE, it) }, onClear = { onSaveKey(ApiKeyType.CLAUDE, null) },
+            )
+
+            Section("제목 엔진")
+            Choice(listOf(Engine.GEMINI to "Gemini (기본)", Engine.CLAUDE to "Claude"), settings.engine) { v ->
+                onUpdate { it.copy(engine = v) }
+            }
+
+            Section("Gemini 모델")
+            ModelField("모델 이름", settings.geminiModel, geminiModels, onLoadGeminiModels) { v ->
+                onUpdate { it.copy(geminiModel = v.trim()) }
+            }
+
+            Section("Claude 모델")
+            Choice(
+                CLAUDE_MODELS.map { it to claudeLabel(it) },
+                settings.claudeModel,
+            ) { v -> onUpdate { it.copy(claudeModel = v) } }
+
+            Section("이름 모양")
+            Choice(
+                listOf(
+                    NamePattern.TITLE_DATE to "핵심내용_날짜 (기본)",
+                    NamePattern.DATE_TITLE to "날짜_핵심내용",
+                    NamePattern.TITLE_ONLY to "핵심내용만",
+                ),
+                settings.pattern,
+            ) { v -> onUpdate { it.copy(pattern = v) } }
+            Note("예: ${FileNames.compose("스타벅스 영수증", today, settings.pattern, settings.dateStyle)}.jpg")
+
+            Section("날짜 형식")
+            Choice(
+                DateStyle.entries.map { style ->
+                    style to today.format(DateTimeFormatter.ofPattern(style.pattern)) + if (style == DateStyle.DASHED) " (기본)" else ""
+                },
+                settings.dateStyle,
+            ) { v -> onUpdate { it.copy(dateStyle = v) } }
+
+            Section("날짜 기준")
+            Choice(
+                listOf(
+                    DateSource.FILE to "촬영·저장 날짜 (기본)",
+                    DateSource.CONTENT_FIRST to "사진 속 날짜 우선",
+                ),
+                settings.dateSource,
+            ) { v -> onUpdate { it.copy(dateSource = v) } }
+            Note("'사진 속 날짜 우선'은 영수증·문서에 적힌 날짜를 AI가 읽어 쓰고, 읽지 못하면 촬영·저장 날짜를 써요.")
+
+            Section("추가 지시 (선택)")
+            TextSetting(
+                label = "AI에게 덧붙일 말",
+                value = settings.extraInstruction,
+                singleLine = false,
+                validate = { it.length <= MAX_INSTRUCTION },
+                errorText = "${MAX_INSTRUCTION}자까지 쓸 수 있어요.",
+            ) { v -> onUpdate { it.copy(extraInstruction = v.trim()) } }
+            Note("예: 영수증은 가게 이름과 금액을 넣어 줘 / 제목은 영어로")
+
+            Section("개인정보")
+            Note(
+                "고른 사진은 긴 변 1024px로 줄인 사본만, 고른 엔진의 서비스(Google 또는 Anthropic)로 보내요. " +
+                    "위치 같은 사진 정보(EXIF)는 보내지 않고, 원본 파일은 이름만 바뀌어요.",
+            )
+            Box(Modifier.padding(bottom = 32.dp))
+        }
+    }
+}
+
+private const val MAX_INSTRUCTION = 200
+
+private fun claudeLabel(model: String) = when {
+    "opus" in model -> "$model (기본, 가장 정확)"
+    "haiku" in model -> "$model (가장 빠르고 저렴)"
+    else -> model
+}
+
+@Composable
+private fun Section(title: String) {
+    HorizontalDivider(Modifier.padding(top = 8.dp))
+    Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+private fun Note(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun <T> Choice(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+    Column {
+        options.forEach { (value, label) ->
+            Row(
+                Modifier.fillMaxWidth().selectable(selected = value == selected, onClick = { onSelect(value) }, role = Role.RadioButton)
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = value == selected, onClick = null)
+                Text(label, Modifier.padding(start = 8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeyField(name: String, help: String, stored: Boolean, onSave: (String) -> Unit, onClear: () -> Unit) {
+    val state = rememberTextFieldState()
+    Column {
+        OutlinedSecureTextField(
+            state = state,
+            label = { Text("$name API 키") },
+            placeholder = { Text(if (stored) "저장된 키 있음 (바꾸려면 새 키 입력)" else "키를 붙여 넣으세요") },
+            supportingText = { Text(if (stored) "저장됨 · $help" else help) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { onSave(state.text.toString()); state.clearText() }, enabled = state.text.isNotBlank()) { Text("저장") }
+            if (stored) TextButton(onClick = onClear) { Text("지우기") }
+        }
+    }
+}
+
+@Composable
+private fun TextSetting(
+    label: String,
+    value: String,
+    singleLine: Boolean = true,
+    validate: (String) -> Boolean = { true },
+    errorText: String = "",
+    onSave: (String) -> Unit,
+) {
+    var text by remember(value) { mutableStateOf(value) }
+    val valid = validate(text)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            label = { Text(label) },
+            singleLine = singleLine,
+            maxLines = if (singleLine) 1 else 4,
+            isError = !valid,
+            supportingText = if (!valid) ({ Text(errorText) }) else null,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = { onSave(text) }, enabled = valid && text != value) { Text("적용") }
+    }
+}
+
+@Composable
+private fun ModelField(label: String, value: String, options: List<String>, onLoad: () -> Unit, onSave: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    TextSetting(label, value, validate = { it.isNotBlank() }, errorText = "모델 이름을 입력해 주세요.", onSave = onSave)
+    Box {
+        TextButton(onClick = { if (options.isEmpty()) onLoad() else open = true }) {
+            Text(if (options.isEmpty()) "목록 불러오기" else "목록에서 고르기")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { id ->
+                DropdownMenuItem(text = { Text(id) }, onClick = { onSave(id); open = false })
+            }
+        }
+    }
+}

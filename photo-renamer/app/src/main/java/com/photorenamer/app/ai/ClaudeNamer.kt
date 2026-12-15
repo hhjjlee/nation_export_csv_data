@@ -1,111 +1,124 @@
 package com.photorenamer.app.ai
 
-import com.anthropic.client.AnthropicClient
-import com.anthropic.client.okhttp.AnthropicOkHttpClient
-import com.anthropic.core.JsonValue
-import com.anthropic.errors.AnthropicInvalidDataException
-import com.anthropic.errors.AnthropicIoException
-import com.anthropic.errors.AnthropicServiceException
-import com.anthropic.models.beta.AnthropicBeta
-import com.anthropic.models.beta.messages.BetaBase64ImageSource
-import com.anthropic.models.beta.messages.BetaContentBlockParam
-import com.anthropic.models.beta.messages.BetaJsonOutputFormat
-import com.anthropic.models.beta.messages.BetaMessage
-import com.anthropic.models.beta.messages.BetaOutputConfig
-import com.anthropic.models.beta.messages.BetaStopReason
-import com.anthropic.models.beta.messages.BetaTextBlockParam
-import com.anthropic.models.beta.messages.MessageCreateParams
 import com.photorenamer.app.model.TokenUsage
 import com.photorenamer.app.net.ApiError
-import com.photorenamer.app.net.httpError
+import com.photorenamer.app.net.Http
+import com.photorenamer.app.net.executeForBody
 import com.photorenamer.app.net.withRetry
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 
-/** Claude로 제목을 짓는다(beta Messages API, 이미지 입력 + 구조화 출력). 재시도는 [withRetry]가 맡으므로 SDK 재시도는 끈다. */
+/**
+ * Claude로 제목을 짓는다(Messages API, 이미지 입력 + 구조화 출력).
+ *
+ * 공식 Java SDK(anthropic-java 3.18.0)가 보내는 요청과 같은 주소·헤더·본문을 직접 만든다.
+ * SDK를 그대로 넣으면 앱이 약 90MB 커져서, 이 앱이 쓰는 요청 하나만 옮겨 왔다.
+ */
 class ClaudeNamer(
     private val apiKey: String,
     private val model: String,
-    private val baseUrl: String? = null,
+    baseUrl: String? = null,
+    private val http: OkHttpClient = Http.client,
 ) : PhotoNamer {
-    private val client: AnthropicClient by lazy {
-        AnthropicOkHttpClient.builder()
-            .apiKey(apiKey)
-            .maxRetries(0)
-            .apply { if (baseUrl != null) baseUrl(baseUrl.trimEnd('/')) }
-            .build()
-    }
+    private val endpoint = (baseUrl ?: "https://api.anthropic.com").trimEnd('/') + "/v1/messages"
+    private val json = Json { ignoreUnknownKeys = true }
+
+    /**
+     * 안전 분류기가 사진 처리를 거절했을 때 다른 모델이 이어받게 한다.
+     * Haiku 5.5에는 서버 측 fallback이 없다(목록은 400, "default"는 효과 없음).
+     */
+    private val useFallback = !model.startsWith("claude-haiku")
 
     override suspend fun suggest(image: EncodedImage, extraInstruction: String): NamingResult {
-        val params = params(image, extraInstruction)
-        val message = withRetry { call(params) }
-        if (message.stopReason().orElse(null) == BetaStopReason.REFUSAL) throw ApiError.Blocked("refusal")
-        val text = message.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("")
-        val u = message.usage()
-        val input = u.inputTokens() + (u.cacheCreationInputTokens().orElse(null) ?: 0L) + (u.cacheReadInputTokens().orElse(null) ?: 0L)
-        return NamingResult(NamingPrompt.parse(text), TokenUsage(input, u.outputTokens()))
+        val request = Request.Builder()
+            .url(endpoint)
+            .header("Authorization", "Bearer $apiKey")
+            .header("anthropic-version", API_VERSION)
+            .apply { if (useFallback) header("anthropic-beta", FALLBACK_BETA) }
+            .post(body(image, extraInstruction).toString().toRequestBody(JSON))
+            .build()
+        val raw = withRetry { http.executeForBody(request) }
+        return parse(raw)
     }
 
-    private fun params(image: EncodedImage, extraInstruction: String): MessageCreateParams {
-        val schema = BetaJsonOutputFormat.Schema.builder()
-            .putAllAdditionalProperties(NamingPrompt.SCHEMA.mapValues { JsonValue.from(it.value.toPlain()) })
-            .build()
-        val source = BetaBase64ImageSource.builder()
-            .mediaType(mediaType(image.mimeType))
-            .data(image.base64)
-            .build()
-        val builder = MessageCreateParams.builder()
-            .model(model)
-            .maxTokens(16000L)
-            .systemOfBetaTextBlockParams(listOf(BetaTextBlockParam.builder().text(NamingPrompt.system(extraInstruction)).build()))
-            .addUserMessageOfContentBlockParams(
-                listOf(BetaContentBlockParam.ofImage(source), BetaContentBlockParam.ofText(NamingPrompt.USER_TEXT)),
-            )
-            .outputConfig(
-                BetaOutputConfig.builder()
-                    .effort(BetaOutputConfig.Effort.LOW)
-                    .format(BetaJsonOutputFormat.builder().schema(schema).build())
-                    .build(),
-            )
-        // 안전 분류기가 사진 처리를 거절했을 때 다른 모델이 이어받게 한다.
-        // Haiku 5.5에는 서버 측 fallback이 없다(목록은 400, "default"는 효과 없음).
-        if (!model.startsWith("claude-haiku")) {
-            builder.fallbacksDefault().addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01)
+    private fun body(image: EncodedImage, extraInstruction: String): JsonObject = buildJsonObject {
+        put("model", model)
+        put("max_tokens", MAX_TOKENS)
+        putJsonArray("system") {
+            addJsonObject {
+                put("type", "text")
+                put("text", NamingPrompt.system(extraInstruction))
+            }
         }
-        return builder.build()
+        putJsonArray("messages") {
+            addJsonObject {
+                put("role", "user")
+                putJsonArray("content") {
+                    addJsonObject {
+                        put("type", "image")
+                        putJsonObject("source") {
+                            put("type", "base64")
+                            put("media_type", mediaType(image.mimeType))
+                            put("data", image.base64)
+                        }
+                    }
+                    addJsonObject {
+                        put("type", "text")
+                        put("text", NamingPrompt.USER_TEXT)
+                    }
+                }
+            }
+        }
+        putJsonObject("output_config") {
+            put("effort", "low")
+            putJsonObject("format") {
+                put("type", "json_schema")
+                put("schema", NamingPrompt.SCHEMA)
+            }
+        }
+        if (useFallback) put("fallbacks", "default")
     }
 
     private fun mediaType(mime: String) = when (mime) {
-        "image/png" -> BetaBase64ImageSource.MediaType.IMAGE_PNG
-        "image/gif" -> BetaBase64ImageSource.MediaType.IMAGE_GIF
-        "image/webp" -> BetaBase64ImageSource.MediaType.IMAGE_WEBP
-        else -> BetaBase64ImageSource.MediaType.IMAGE_JPEG
+        "image/png", "image/gif", "image/webp" -> mime
+        else -> "image/jpeg"
     }
 
-    private suspend fun call(params: MessageCreateParams): BetaMessage = runInterruptible(Dispatchers.IO) {
-        try {
-            client.beta().messages().create(params)
-        } catch (e: AnthropicServiceException) {
-            throw httpError(e.statusCode(), e.headers().values("retry-after").firstOrNull(), e.message.orEmpty())
-        } catch (e: AnthropicIoException) {
-            throw ApiError.Network(e)
-        } catch (e: AnthropicInvalidDataException) {
-            throw ApiError.BadResponse(e.message.orEmpty())
-        }
+    private fun parse(raw: String): NamingResult {
+        val root = try {
+            json.parseToJsonElement(raw) as? JsonObject
+        } catch (e: Exception) {
+            null
+        } ?: throw ApiError.BadResponse("응답이 JSON 객체가 아님")
+        if (root.string("stop_reason") == "refusal") throw ApiError.Blocked("refusal")
+        val text = (root["content"] as? JsonArray).orEmpty()
+            .mapNotNull { block -> (block as? JsonObject)?.takeIf { it.string("type") == "text" }?.string("text") }
+            .joinToString("")
+        val usage = root["usage"] as? JsonObject
+        fun count(key: String) = (usage?.get(key) as? JsonPrimitive)?.longOrNull ?: 0L
+        val input = count("input_tokens") + count("cache_creation_input_tokens") + count("cache_read_input_tokens")
+        return NamingResult(NamingPrompt.parse(text), TokenUsage(input, count("output_tokens")))
     }
 
-    private fun JsonElement.toPlain(): Any? = when (this) {
-        is JsonObject -> mapValues { it.value.toPlain() }
-        is JsonArray -> map { it.toPlain() }
-        JsonNull -> null
-        is JsonPrimitive -> if (isString) content else booleanOrNull ?: longOrNull ?: doubleOrNull
+    private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
+
+    private companion object {
+        const val API_VERSION = "2026-10-21"
+        const val FALLBACK_BETA = "server-side-fallback-2026-07-01"
+        const val MAX_TOKENS = 16000
+        val JSON = "application/json".toMediaType()
     }
 }

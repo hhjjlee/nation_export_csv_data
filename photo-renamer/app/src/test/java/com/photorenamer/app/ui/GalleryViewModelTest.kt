@@ -21,8 +21,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -59,10 +62,15 @@ class GalleryViewModelTest {
     private fun vm(gateway: FakeMediaGateway = media) = GalleryViewModel(gateway, settings).also { created += it }
     private fun loaded() = vm().also { it.refresh() }
 
-    /** 화면 로직이 설정을 지켜보는 일을 먼저 끝낸 뒤 설정 저장소를 닫는다(테스트용 메인 스레드가 사라지기 전에). */
-    @After fun tearDown() {
-        created.forEach { it.viewModelScope.cancel() }
-        ioScope.cancel()
+    /**
+     * 화면 로직이 설정을 지켜보는 일이 "완전히 끝날 때까지" 기다린 뒤 설정 저장소를 닫는다.
+     * 취소만 하고 기다리지 않으면, 설정을 읽던 작업이 테스트용 메인 스레드가 사라진 뒤에 돌아와 다른 테스트를 깨뜨린다.
+     */
+    @After fun tearDown() = runBlocking {
+        withTimeout(10_000) {
+            created.forEach { it.viewModelScope.coroutineContext.job.cancelAndJoin() }
+            ioScope.coroutineContext.job.cancelAndJoin()
+        }
     }
 
     // ── 목록 ───────────────────────────────────────────────────

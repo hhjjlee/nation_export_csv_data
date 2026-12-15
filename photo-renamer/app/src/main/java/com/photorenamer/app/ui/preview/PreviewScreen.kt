@@ -1,0 +1,378 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+
+package com.photorenamer.app.ui.preview
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.photorenamer.app.app
+import com.photorenamer.app.model.TokenUsage
+import com.photorenamer.app.naming.FileNames
+import com.photorenamer.app.rename.ItemStatus
+import com.photorenamer.app.rename.OutcomeText
+import com.photorenamer.app.rename.PreviewState
+import com.photorenamer.app.rename.ProposalItem
+import com.photorenamer.app.rename.RenameOutcome
+import com.photorenamer.app.ui.Thumbnail
+import com.photorenamer.app.ui.WriteConsentEffect
+import java.util.Locale
+
+@Composable
+fun PreviewScreen(onBack: () -> Unit, onDone: () -> Unit, onOpenSettings: () -> Unit) {
+    val app = LocalContext.current.app
+    val session = remember { app.previewSession }
+    if (session == null) {
+        // 앱이 다시 만들어져 고른 사진을 잃었다. 이름은 아직 바뀌지 않았으니 갤러리로 돌아가면 된다.
+        LaunchedEffect(Unit) { onBack() }
+        return
+    }
+    val vm: PreviewViewModel = viewModel {
+        PreviewViewModel(
+            session.photos, app.namer, app.images, app.media, app.history, session.rules, session.extraInstruction,
+            workScope = app.scope,
+        )
+    }
+    val state by vm.state.collectAsStateWithLifecycle()
+    val phase by vm.phase.collectAsStateWithLifecycle()
+    val consent by vm.consent.collectAsStateWithLifecycle()
+    val message by vm.message.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+
+    LaunchedEffect(message) {
+        message?.let {
+            snackbar.showSnackbar(it)
+            vm.message.value = null
+        }
+    }
+    WriteConsentEffect(consent, onShown = vm::onConsentShown, onResult = vm::onConsentResult)
+    // 이름을 바꾸는 중에는 나갈 수 없고, 끝난 뒤의 뒤로가기는 [확인]과 같다.
+    BackHandler(enabled = phase != Phase.Editing) {
+        if (phase is Phase.Done) onDone()
+    }
+
+    PreviewContent(
+        state = state,
+        phase = phase,
+        snackbar = snackbar,
+        onBack = { if (phase == Phase.Editing) onBack() },
+        onEdit = vm::edit,
+        onInclude = vm::setIncluded,
+        onRetry = vm::retry,
+        onRetryFailed = vm::retryFailed,
+        onRename = vm::requestRename,
+        onOpenSettings = onOpenSettings,
+        onDone = onDone,
+    )
+}
+
+@Composable
+fun PreviewContent(
+    state: PreviewState,
+    phase: Phase,
+    snackbar: SnackbarHostState,
+    onBack: () -> Unit,
+    onEdit: (uri: String, text: String) -> Unit,
+    onInclude: (uri: String, included: Boolean) -> Unit,
+    onRetry: (uri: String) -> Unit,
+    onRetryFailed: () -> Unit,
+    onRename: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onDone: () -> Unit,
+) {
+    val typing = WindowInsets.isImeVisible
+    Scaffold(
+        modifier = Modifier.imePadding(),
+        topBar = {
+            TopAppBar(
+                title = { Text("새 이름 미리보기") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
+                },
+            )
+        },
+        // 글자를 치는 동안에는 목록을 넓게 쓰도록 아래 막대를 숨긴다.
+        bottomBar = { if (!typing) RenameBar(state, phase, onRename) },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            ProgressHeader(state, onRetryFailed)
+            if (state.authFailed) AuthBanner(onOpenSettings, onRetryFailed)
+            HorizontalDivider()
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(state.items, key = { it.photo.uri }) { item ->
+                    ProposalRow(
+                        item = item,
+                        finalName = state.finalNames[item.photo.uri],
+                        editable = phase == Phase.Editing,
+                        onEdit = { onEdit(item.photo.uri, it) },
+                        onInclude = { onInclude(item.photo.uri, it) },
+                        onRetry = { onRetry(item.photo.uri) },
+                    )
+                    HorizontalDivider()
+                }
+            }
+        }
+    }
+
+    when (phase) {
+        Phase.Editing -> {}
+        Phase.Renaming -> Dialog(onDismissRequest = {}) {
+            Surface(shape = MaterialTheme.shapes.large, tonalElevation = 6.dp) {
+                Row(
+                    Modifier.padding(24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
+                    Text("이름을 바꾸는 중…")
+                }
+            }
+        }
+        is Phase.Done -> ResultDialog(phase.outcomes, onDone)
+    }
+}
+
+@Composable
+private fun ProgressHeader(state: PreviewState, onRetryFailed: () -> Unit) {
+    val total = state.items.size
+    val failed = state.items.count { it.status == ItemStatus.FAILED }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        if (state.analyzing) {
+            Text("분석 중 ${state.done} / $total", style = MaterialTheme.typography.titleSmall)
+            LinearProgressIndicator(
+                progress = { if (total == 0) 0f else state.done.toFloat() / total },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            )
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (failed == 0) "${total}장 분석 완료" else "${total}장 중 ${failed}장 실패",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                if (failed > 0 && !state.authFailed) TextButton(onClick = onRetryFailed) { Text("실패한 사진 다시 시도") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthBanner(onOpenSettings: () -> Unit, onRetryFailed: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 2.dp)) {
+            Text(
+                "API 키가 올바르지 않아 분석을 멈췄어요. 설정에서 키를 고친 뒤 다시 시도해 주세요.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            Row {
+                TextButton(onClick = onOpenSettings) { Text("설정 열기") }
+                TextButton(onClick = onRetryFailed) { Text("다시 시도") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProposalRow(
+    item: ProposalItem,
+    finalName: String?,
+    editable: Boolean,
+    onEdit: (String) -> Unit,
+    onInclude: (Boolean) -> Unit,
+    onRetry: () -> Unit,
+) {
+    val settled = item.status == ItemStatus.READY || item.status == ItemStatus.FAILED
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.Top) {
+        Thumbnail(item.photo.uri, Modifier.padding(top = 2.dp).size(56.dp).clip(RoundedCornerShape(6.dp)))
+        Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                item.photo.name,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.MiddleEllipsis,
+            )
+            when (item.status) {
+                ItemStatus.WAITING -> Text(
+                    "대기 중",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ItemStatus.ANALYZING -> Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    Text("분석 중…", style = MaterialTheme.typography.bodyMedium)
+                }
+                ItemStatus.READY, ItemStatus.FAILED -> {
+                    if (item.status == ItemStatus.FAILED) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                item.error ?: "실패했어요.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = onRetry, enabled = editable) { Text("다시 시도") }
+                        }
+                    }
+                    NameField(item, editable, onEdit)
+                    NameHint(item, finalName)
+                }
+            }
+        }
+        Checkbox(
+            checked = item.included,
+            onCheckedChange = onInclude,
+            enabled = editable && settled && item.base.isNotBlank(),
+        )
+    }
+}
+
+/** 새 이름 칸. 확장자는 칸 안의 뒤쪽에 고정으로 보여 주고 고칠 수 없다. */
+@Composable
+private fun NameField(item: ProposalItem, editable: Boolean, onEdit: (String) -> Unit) {
+    // 치는 글자가 한 박자 늦게 돌아와 한글 조합이 깨지지 않도록, 칸의 글자는 화면이 직접 들고 있는다.
+    var text by remember { mutableStateOf(item.base) }
+    // 사용자가 손대기 전까지만 AI의 제안을 받아 적는다.
+    LaunchedEffect(item.base, item.edited) {
+        if (!item.edited && text != item.base) text = item.base
+    }
+    OutlinedTextField(
+        value = text,
+        onValueChange = {
+            text = it
+            onEdit(it)
+        },
+        enabled = editable,
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyMedium,
+        placeholder = { if (item.status == ItemStatus.FAILED) Text("직접 이름 적기", style = MaterialTheme.typography.bodyMedium) },
+        suffix = { Text(item.ext, style = MaterialTheme.typography.bodyMedium) },
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/** 칸에 적힌 것과 실제로 붙을 이름이 다를 때(번호가 붙거나 글자가 정리될 때) 알려 준다. */
+@Composable
+private fun NameHint(item: ProposalItem, finalName: String?) {
+    if (!item.included || item.base.isBlank()) return
+    val hint = when {
+        finalName == null && FileNames.cleanBase(item.base).isBlank() -> "이름에 쓸 수 있는 글자가 없어요."
+        finalName == null -> "지금 이름과 같아서 바꾸지 않아요."
+        finalName != item.base + item.ext -> "실제 이름: $finalName"
+        else -> return
+    }
+    Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+private fun RenameBar(state: PreviewState, phase: Phase, onRename: () -> Unit) {
+    val count = state.finalNames.size
+    Surface(tonalElevation = 3.dp) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            if (state.usage != TokenUsage.ZERO) {
+                Text(
+                    String.format(Locale.KOREA, "사용한 토큰: 입력 %,d · 출력 %,d", state.usage.input, state.usage.output),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 6.dp),
+                )
+            }
+            Button(
+                onClick = onRename,
+                enabled = phase == Phase.Editing && !state.analyzing && count > 0,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    when {
+                        state.analyzing -> "분석이 끝나면 바꿀 수 있어요"
+                        count == 0 -> "바꿀 사진이 없어요"
+                        else -> "${count}장 이름 바꾸기"
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResultDialog(outcomes: List<RenameOutcome>, onDone: () -> Unit) {
+    val problems = remember(outcomes) { OutcomeText.problems(outcomes) }
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text(OutcomeText.renameTitle(outcomes)) },
+        text = {
+            Column(
+                Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (problems.isEmpty()) {
+                    Text("기록 화면에서 언제든 원래 이름으로 되돌릴 수 있어요.")
+                } else {
+                    Text("바꾸지 않은 사진 ${problems.size}장", style = MaterialTheme.typography.titleSmall)
+                    problems.take(MAX_PROBLEMS).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    if (problems.size > MAX_PROBLEMS) {
+                        Text("그 밖에 ${problems.size - MAX_PROBLEMS}장", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDone) { Text("확인") } },
+    )
+}
+
+private const val MAX_PROBLEMS = 30
