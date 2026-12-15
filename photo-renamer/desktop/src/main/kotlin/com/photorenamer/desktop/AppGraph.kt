@@ -7,6 +7,10 @@ import com.photorenamer.app.learn.RuleLearner
 import com.photorenamer.app.learn.SettingsRuleLearner
 import com.photorenamer.app.media.ImageSource
 import com.photorenamer.app.settings.SecretCipher
+import com.photorenamer.app.ui.gallery.GalleryViewModel
+import com.photorenamer.app.ui.gallery.PreviewSession
+import com.photorenamer.app.ui.history.HistoryViewModel
+import com.photorenamer.app.ui.preview.PreviewViewModel
 import com.photorenamer.desktop.files.DesktopImageEncoder
 import com.photorenamer.desktop.files.ExifMetaReader
 import com.photorenamer.desktop.files.FolderGateway
@@ -41,13 +45,15 @@ class AppGraph(
     ruleLearner: RuleLearner? = null,
     /** 탐색기 "보내기" 메뉴. 쓸 수 없는 곳(실행 파일로 뜨지 않았을 때 등)에서는 null. */
     val sendTo: SendTo? = null,
+    /** 사진을 줄여 읽는 부품을 감싼다. 테스트가 AI에 가는 것을 들여다볼 때 쓴다. */
+    wrapImages: (real: ImageSource, media: FolderGateway) -> ImageSource = { real, _ -> real },
 ) {
     /** 화면을 닫아도 끝까지 가야 하는 일(이름 바꾸기·되돌리기·규칙 저장)에 쓴다. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val meta: PhotoMetaReader = ExifMetaReader(zone)
     val media = FolderGateway(meta, io)
-    val images: ImageSource = DesktopImageEncoder(media, meta, io = io)
+    val images: ImageSource = wrapImages(DesktopImageEncoder(media, meta, io = io), media)
     val thumbnails = Thumbnails(media, meta, io = io)
     val history: HistoryStore = JsonHistoryStore(dataDir.resolve(HISTORY_FILE), io)
     val settings = DesktopSettings(dataDir.resolve(SETTINGS_FILE), cipher, io)
@@ -57,6 +63,19 @@ class AppGraph(
 
     /** 사용자가 고친 이름에서 이름 규칙을 찾는다. 제목을 짓는 것과 같은 엔진을 쓴다. */
     val ruleLearner: RuleLearner = ruleLearner ?: SettingsRuleLearner(settings)
+
+    // ── 화면 로직. 폰 앱과 같은 것을 쓴다. ─────────────────────
+
+    fun galleryModel() = GalleryViewModel(media, settings)
+
+    /** 고른 사진([session])의 미리보기. 만들자마자 분석(AI 요청)이 시작된다. */
+    fun previewModel(session: PreviewSession) = PreviewViewModel(
+        session.photos, namer, images, media, history, session.rules, session.extraInstruction,
+        zone = zone, workScope = scope, notice = session.notice,
+        titleRules = session.titleRules, learner = ruleLearner, ruleStore = settings,
+    )
+
+    fun historyModel() = HistoryViewModel(media, history, scope)
 
     fun close() = scope.cancel()
 

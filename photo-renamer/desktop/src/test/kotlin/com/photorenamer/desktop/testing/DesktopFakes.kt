@@ -1,7 +1,9 @@
 package com.photorenamer.desktop.testing
 
+import com.photorenamer.app.ai.EncodedImage
 import com.photorenamer.app.ai.PhotoNamer
 import com.photorenamer.app.learn.RuleLearner
+import com.photorenamer.app.media.ImageSource
 import com.photorenamer.app.settings.SecretCipher
 import com.photorenamer.app.testing.FakeNamer
 import com.photorenamer.app.testing.FakeRuleLearner
@@ -21,6 +23,7 @@ val TODAY: LocalDate = LocalDate.of(2026, 12, 10)
 
 /**
  * 화면 테스트가 쓰는 앱 부품. 폴더·기록·설정은 [root] 아래의 진짜 파일이고, AI만 가짜다.
+ * 가짜 AI([FakeNamer])는 사진의 파일 이름을 받는다.
  * 그래서 화면에서 한 일이 디스크에 실제로 어떻게 남는지까지 확인할 수 있다.
  */
 fun testGraph(
@@ -37,6 +40,15 @@ fun testGraph(
     namer = namer,
     ruleLearner = learner,
     sendTo = sendTo,
+    // 진짜로 사진을 읽어 줄이되(그 길이 도는지 보려고), 가짜 AI에는 파일 이름을 건네 어느 사진인지 알게 한다.
+    wrapImages = { real, media ->
+        object : ImageSource {
+            override suspend fun load(uri: String): EncodedImage {
+                real.load(uri)
+                return EncodedImage(base64 = media.pathOf(uri)?.fileName.toString())
+            }
+        }
+    },
 )
 
 /**
