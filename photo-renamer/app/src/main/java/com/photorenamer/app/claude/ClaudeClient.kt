@@ -75,12 +75,22 @@ class ClaudeClient(
         }
         val request = Request.Builder()
             .url(endpoint)
-            .header("Authorization", "Bearer $apiKey")
+            .withKey()
             .header("anthropic-version", API_VERSION)
             .apply { if (useFallback) header("anthropic-beta", FALLBACK_BETA) }
             .post(body.toString().toRequestBody(JSON))
             .build()
         return parse(http.executeForBody(request))
+    }
+
+    /**
+     * 키를 헤더에 싣는다. 키에 헤더로 보낼 수 없는 글자(줄바꿈 등)가 있으면 인증 오류로 알린다.
+     * OkHttp의 오류 글에는 키 값이 들어갈 수 있어 그대로 옮기지 않는다.
+     */
+    private fun Request.Builder.withKey(): Request.Builder = try {
+        header("Authorization", "Bearer $apiKey")
+    } catch (e: IllegalArgumentException) {
+        throw ApiError.Auth(0)
     }
 
     private fun parse(raw: String): ClaudeResult {

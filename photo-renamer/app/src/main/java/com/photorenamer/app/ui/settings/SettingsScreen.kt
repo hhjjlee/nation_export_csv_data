@@ -41,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -273,7 +274,7 @@ private fun ConsentSkipSetting(state: ConsentSkip, onOpenSystemSettings: () -> U
  */
 @Composable
 private fun TitleRulesSetting(rules: List<String>, onChange: ((List<String>) -> List<String>) -> Unit) {
-    var editing by remember { mutableStateOf<String?>(null) }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
     if (rules.isEmpty()) Note("아직 저장된 규칙이 없어요.")
     Column {
         rules.forEach { rule ->
@@ -321,7 +322,7 @@ private fun ruleError(text: String, others: List<String>): String? = when {
 
 @Composable
 private fun NewRuleField(rules: List<String>, onAdd: (String) -> Unit) {
-    var text by remember { mutableStateOf("") }
+    var text by rememberSaveable { mutableStateOf("") }
     val error = ruleError(text, rules)
     Row(verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
@@ -347,7 +348,7 @@ private fun NewRuleField(rules: List<String>, onAdd: (String) -> Unit) {
 /** 목록 안에서 규칙 하나를 고치거나 지우는 칸. */
 @Composable
 private fun RuleEditor(rule: String, others: List<String>, onSave: (String) -> Unit, onDelete: () -> Unit, onCancel: () -> Unit) {
-    var text by remember(rule) { mutableStateOf(rule) }
+    var text by rememberSaveable(rule) { mutableStateOf(rule) }
     val error = ruleError(text, others)
     Column(Modifier.padding(vertical = 4.dp)) {
         OutlinedTextField(

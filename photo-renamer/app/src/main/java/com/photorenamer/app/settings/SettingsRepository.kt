@@ -45,7 +45,8 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
     }
 
     suspend fun setApiKey(t: ApiKeyType, value: String?) {
-        val v = value?.trim()
+        // 키는 눈에 보이는 영문·숫자·기호로만 이루어진다. 붙여 넣다 딸려 온 줄바꿈·공백·보이지 않는 글자는 뺀다.
+        val v = value?.filter { it.code in 0x21..0x7e }
         store.edit { prefs ->
             if (v.isNullOrEmpty()) prefs.remove(keyOf(t)) else prefs[keyOf(t)] = cipher.encrypt(v)
         }

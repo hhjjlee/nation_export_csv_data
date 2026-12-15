@@ -30,10 +30,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -59,6 +60,7 @@ class PreviewLearningTest {
         photos: List<Photo> = listOf(p1, p2),
         learner: RuleLearner? = this.learner,
         store: FakeRuleStore? = this.store,
+        media: FakeMediaGateway = this.media,
     ) = PreviewViewModel(
         photos = photos, namer = FakeNamer { result(titles[it] ?: "모임 안내") }, images = FakeImageSource(), media = media,
         history = FakeHistoryStore(), rules = NameRules(), extraInstruction = "", zone = SEOUL,
@@ -281,11 +283,12 @@ class PreviewLearningTest {
         )
         for ((error, expected) in cases) {
             val learner = FakeRuleLearner { _, _ -> throw error }
-            val vm = vm(learner = learner)
+            // 경우마다 아직 이름이 바뀌지 않은 사진으로 새로 시작한다.
+            val vm = vm(learner = learner, media = FakeMediaGateway(listOf(p1, p2)))
             vm.fixFirstTitle()
             vm.renameAll()
 
-            assertEquals(Learning.Notice(expected), vm.learning.value)
+            assertEquals(error.toString(), Learning.Notice(expected), vm.learning.value)
         }
     }
 
@@ -331,20 +334,25 @@ class PreviewLearningTest {
         assertEquals(Learning.None, vm.learning.value)
     }
 
-    /** 요청을 끊으면 통신 계층이 그것을 "네트워크 오류"로 알릴 수 있다. 그만둔 것을 실패로 알리면 안 된다. */
-    @Test fun dismissRules_whenTheCancelledRequestReportsANetworkError_showsNothing() = runTest {
+    /**
+     * 닫기를 눌러 그만둔 요청이, 끊기지 않고 있다가 나중에 "네트워크 오류"로 돌아올 수 있다.
+     * 그만둔 것을 실패로 알리면 안 된다.
+     */
+    @Test fun dismissRules_whenTheStoppedRequestLaterReportsANetworkError_showsNothing() = runTest {
+        val requestEnds = CompletableDeferred<Unit>()
         learner.answer = { _, _ ->
-            try {
-                awaitCancellation()
-            } catch (e: CancellationException) {
+            // 그만두라는 신호를 받아도 바로 끝나지 않는 통신을 흉내 낸다.
+            withContext(NonCancellable) {
+                requestEnds.await()
                 throw ApiError.Network(java.io.InterruptedIOException("끊김"))
             }
         }
         val vm = vm()
         vm.fixFirstTitle()
         vm.renameAll()
-
         vm.dismissRules()
+
+        requestEnds.complete(Unit)
         advanceUntilIdle()
 
         assertEquals(Learning.None, vm.learning.value)

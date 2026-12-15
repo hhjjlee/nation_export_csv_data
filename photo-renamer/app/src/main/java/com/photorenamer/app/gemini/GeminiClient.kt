@@ -68,10 +68,20 @@ class GeminiClient(
         val url = baseUrl.newBuilder().addPathSegment("v1beta").addPathSegment("models")
             .addPathSegment("$model:generateContent").build()
         val request = Request.Builder().url(url)
-            .header("x-goog-api-key", apiKey)
+            .withKey()
             .post(body.toString().toRequestBody(JSON_TYPE))
             .build()
         return parseGenerate(http.executeForBody(request))
+    }
+
+    /**
+     * 키를 헤더에 싣는다. 키에 헤더로 보낼 수 없는 글자(줄바꿈 등)가 있으면 인증 오류로 알린다.
+     * OkHttp의 오류 글에는 키 값이 들어가므로 그대로 옮기지 않는다.
+     */
+    private fun Request.Builder.withKey(): Request.Builder = try {
+        header("x-goog-api-key", apiKey)
+    } catch (e: IllegalArgumentException) {
+        throw ApiError.Auth(0)
     }
 
     private fun parseGenerate(raw: String): GeminiResult {
@@ -103,7 +113,7 @@ class GeminiClient(
                 .addQueryParameter("pageSize", "1000")
                 .apply { pageToken?.let { addQueryParameter("pageToken", it) } }
                 .build()
-            val raw = http.executeForBody(Request.Builder().url(url).header("x-goog-api-key", apiKey).get().build())
+            val raw = http.executeForBody(Request.Builder().url(url).withKey().get().build())
             val root = json.parseToJsonElement(raw).jsonObject
             root["models"]?.jsonArray?.forEach { m ->
                 val o = m.jsonObject
