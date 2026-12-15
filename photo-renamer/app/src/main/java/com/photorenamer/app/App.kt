@@ -2,6 +2,8 @@ package com.photorenamer.app
 
 import android.app.Application
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStore
 import com.photorenamer.app.ai.PhotoNamer
 import com.photorenamer.app.ai.SettingsNamer
@@ -19,7 +21,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
-private val Context.settingsStore by preferencesDataStore(name = "settings")
+/** 설정 파일이 깨져 읽을 수 없으면(저장 중 전원이 꺼진 경우 등) 앱이 죽는 대신 기본값으로 다시 시작한다. */
+private val Context.settingsStore by preferencesDataStore(
+    name = "settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 /** 앱 전체에서 하나만 쓰는 갤러리 접근·기록·설정. */
 class App : Application() {

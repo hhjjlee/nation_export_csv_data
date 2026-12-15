@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -87,5 +88,22 @@ class SettingsRepositoryTest {
         val s = repo.settings.first()
         assertEquals(Engine.GEMINI, s.engine)
         assertEquals(NamePattern.TITLE_DATE, s.pattern)
+    }
+
+    /** 폰의 키 저장소로 푸는 일은 느릴 수 있다. 사진마다 한 번씩 부르므로 화면을 그리는 스레드에서 하면 안 된다. */
+    @Test fun apiKey_isDecryptedOffTheCallersThread() = runTest {
+        var decryptThread: Thread? = null
+        val watching = object : SecretCipher by ReverseBase64Cipher() {
+            override fun decrypt(enc: String): String {
+                decryptThread = Thread.currentThread()
+                return ReverseBase64Cipher().decrypt(enc)
+            }
+        }
+        val watched = SettingsRepository(store, watching)
+        watched.setApiKey(ApiKeyType.GEMINI, "dummy-value-123")
+
+        assertEquals("dummy-value-123", watched.apiKey(ApiKeyType.GEMINI))
+
+        assertNotEquals(Thread.currentThread(), decryptThread)
     }
 }

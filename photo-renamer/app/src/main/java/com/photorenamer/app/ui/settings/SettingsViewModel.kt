@@ -33,8 +33,15 @@ class SettingsViewModel(private val repo: SettingsRepository) : ViewModel() {
 
     fun saveKey(t: ApiKeyType, value: String?) {
         viewModelScope.launch {
-            repo.setApiKey(t, value)
-            message.value = if (value.isNullOrBlank()) "키를 지웠어요." else "키를 저장했어요."
+            try {
+                repo.setApiKey(t, value)
+                message.value = if (value.isNullOrBlank()) "키를 지웠어요." else "키를 저장했어요."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 폰의 키 저장소가 암호화에 실패하는 경우가 드물게 있다. 앱이 죽지 않게 하고 알려 준다.
+                message.value = "키를 저장하지 못했어요. 폰을 다시 시작한 뒤 한 번 더 시도해 주세요."
+            }
         }
     }
 

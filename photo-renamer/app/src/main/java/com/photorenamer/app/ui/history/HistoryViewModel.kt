@@ -57,7 +57,7 @@ class HistoryViewModel(
         workScope.launch {
             guarded {
                 // 지워진 파일은 허용을 구할 대상이 아니다. 먼저 '파일 없음'으로 표시해 둔다.
-                val (present, gone) = targets.partition { media.find(it.uri) != null }
+                val (gone, present) = targets.partition { isGone(it.uri) }
                 val early = executor.undo(gone)
                 if (present.isEmpty()) {
                     finish(early, targets)
@@ -90,6 +90,18 @@ class HistoryViewModel(
     /** 기록만 지운다. 사진 파일은 건드리지 않는다. */
     fun clear() {
         viewModelScope.launch { history.clear() }
+    }
+
+    /**
+     * 파일이 지워졌는지. 조회 자체가 실패하면(예: SD카드를 뺌) 지워졌다고 단정하지 않는다.
+     * 그 한 장은 되돌릴 때 '실패'로 보고되고, 나머지는 그대로 진행된다.
+     */
+    private suspend fun isGone(uri: String): Boolean = try {
+        media.find(uri) == null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        false
     }
 
     private fun finish(outcomes: List<RenameOutcome>, records: List<RenameRecord>) {

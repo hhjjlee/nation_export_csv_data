@@ -8,6 +8,7 @@ import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.graphics.Rect
 import android.net.Uri
+import android.os.Build
 import com.photorenamer.app.ai.EncodedImage
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -37,7 +38,7 @@ class BitmapImageEncoder(
                     decoder.crop = Rect(plan.cropLeft, plan.cropTop, plan.cropLeft + plan.cropWidth, plan.cropTop + plan.cropHeight)
                 }
             }
-            val opaque = onWhite(decoded)
+            val opaque = onWhite(decoded).apply { dropBrightnessMap() }
             val out = ByteArrayOutputStream()
             val ok = opaque.compress(Bitmap.CompressFormat.JPEG, quality, out)
             opaque.recycle()
@@ -63,4 +64,12 @@ class BitmapImageEncoder(
         src.recycle()
         return out
     }
+}
+
+/**
+ * HDR 사진(Ultra HDR)에 덧붙은 밝기 지도를 떼어 낸다(Android 14 이상에만 있다).
+ * 그대로 압축하면 지도까지 든 파일이 되어 크기가 커지고, 평범한 JPEG를 기대하는 쪽에서 다르게 읽을 수 있다.
+ */
+internal fun Bitmap.dropBrightnessMap() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && hasGainmap()) gainmap = null
 }

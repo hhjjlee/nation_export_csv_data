@@ -80,4 +80,11 @@ class RenamePlannerTest {
 
     @Test fun plan_worksWhenFolderListingIsMissing() =
         assertEquals(mapOf("u1" to "영수증.jpg"), RenamePlanner.plan(listOf(req("u1", "a.jpg", "영수증")), emptyMap()))
+
+    /** 폰의 저장소는 대소문자를 구분하지 않는다. 대소문자만 다른 이름으로 바꾸려 하면 시스템이 "같은 이름이 있다"고 보고 번호를 붙여 버린다. */
+    @Test fun plan_skipsNamesThatDifferOnlyInCase() =
+        assertEquals(
+            emptyMap<String, String>(),
+            RenamePlanner.plan(listOf(req("u1", "img_1.jpg", "IMG_1")), mapOf("f" to setOf("img_1.jpg"))),
+        )
 }

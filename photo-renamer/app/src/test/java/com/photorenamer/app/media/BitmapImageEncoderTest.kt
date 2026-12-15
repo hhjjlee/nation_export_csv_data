@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Gainmap
 import android.graphics.Paint
 import android.provider.MediaStore
 import com.photorenamer.app.testing.FakeMediaProvider
@@ -13,6 +14,7 @@ import java.util.Base64
 import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -118,6 +120,21 @@ class BitmapImageEncoderTest {
 
         assertColor(Color.WHITE, out.getPixel(50, 50))
         assertColor(Color.RED, out.getPixel(150, 50))
+    }
+
+    /**
+     * 요즘 폰의 HDR 사진(Ultra HDR)에는 밝기 지도가 덧붙어 있다. 그대로 다시 압축하면 그 지도까지 따라가
+     * 평범한 JPEG가 아니게 되므로, 보내기 전에 떼어 낸다.
+     * (이 테스트 환경은 HDR 사진 파일을 만들거나 읽지 못해서, 떼어 내는 단계만 확인한다.)
+     */
+    @Test fun brightnessMapOfAnHdrPhoto_isDroppedBeforeSending() {
+        val picture = Bitmap.createBitmap(80, 60, Bitmap.Config.ARGB_8888)
+        picture.gainmap = Gainmap(Bitmap.createBitmap(20, 15, Bitmap.Config.ARGB_8888))
+        assertTrue(picture.hasGainmap())
+
+        picture.dropBrightnessMap()
+
+        assertFalse(picture.hasGainmap())
     }
 
     @Test fun fileThatIsNotAnImage_isReportedAsUnreadable() {

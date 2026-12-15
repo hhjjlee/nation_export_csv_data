@@ -173,4 +173,22 @@ class HistoryViewModelTest {
         assertTrue(vm.batches.value.isEmpty())
         assertEquals(renamedNames, names())
     }
+
+    /** SD카드를 뺀 경우처럼 한 장을 조회할 수 없어도, 나머지는 되돌린다. */
+    @Test fun undo_whenOneFileCannotBeLookedUp_stillRevertsTheOthers() = runTest {
+        seed()
+        val vm = vm()
+        media.failFind = setOf("u1")
+
+        vm.undo(vm.batch(100).records)
+        assertEquals(listOf("u1", "u2"), vm.consent.value?.uris?.sorted())
+        vm.onConsentShown()
+        vm.onConsentResult(granted = true)
+
+        assertEquals(mapOf("u1" to "영수증.JPG", "u2" to "Screenshot_2.png", "u3" to "풍경.jpg"), names())
+        assertEquals(RecordState.RENAMED, states()["u1"])
+        assertEquals(RecordState.REVERTED, states()["u2"])
+        assertNotNull(vm.message.value)
+        assertFalse(vm.busy.value)
+    }
 }

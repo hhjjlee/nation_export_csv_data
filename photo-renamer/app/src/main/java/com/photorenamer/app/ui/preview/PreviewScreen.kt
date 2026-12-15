@@ -312,6 +312,9 @@ private fun NameHint(item: ProposalItem, finalName: String?) {
     if (!item.included || item.base.isBlank()) return
     val hint = when {
         finalName == null && FileNames.cleanBase(item.base).isBlank() -> "이름에 쓸 수 있는 글자가 없어요."
+        // 폰의 저장소는 대소문자를 구분하지 않아서, 대소문자만 고친 이름은 같은 이름으로 친다.
+        finalName == null && FileNames.fit(FileNames.cleanBase(item.base), item.ext) + item.ext != item.photo.name ->
+            "대소문자만 다른 이름으로는 바꿀 수 없어요."
         finalName == null -> "지금 이름과 같아서 바꾸지 않아요."
         finalName != item.base + item.ext -> "실제 이름: $finalName"
         else -> return
