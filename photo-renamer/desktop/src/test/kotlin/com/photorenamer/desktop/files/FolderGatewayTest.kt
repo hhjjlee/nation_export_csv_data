@@ -365,6 +365,36 @@ class FolderGatewayTest {
         assertFalse(g.isOnlineOnly(photos.single { it.name == "local.jpg" }.uri))
     }
 
+    /** [이름 제안받기]를 누른 사진은 내용을 읽어도 된다. 그때 비로소 촬영 시각을 채운다. */
+    @Test fun withTakenDates_readsOnlineOnlyPhotos_onlyWhenAsked() = runBlocking {
+        file("local.jpg", 11)
+        file("cloud.jpg", 12)
+        file("cloud2.jpg", 13)
+        val meta = FakeMeta(mapOf("cloud.jpg" to 2_000_000L, "cloud2.jpg" to 3_000_000L))
+        val facts = FileFactsReader { p -> RealFileFacts.read(p)?.copy(onlineOnly = p.fileName.toString().startsWith("cloud")) }
+        val g = FolderGateway(meta, facts = facts).also { it.show(Source.Folder(dir)) }
+        val photos = g.listPhotos()
+        meta.read.clear()
+        val asked = photos.filter { it.name != "cloud2.jpg" }
+
+        val dated = g.withTakenDates(asked)
+
+        assertEquals("청한 사진 가운데 클라우드에만 있던 것만 읽는다", listOf("cloud.jpg"), meta.read.toList())
+        assertEquals(asked.map { it.uri }, dated.map { it.uri })
+        assertEquals(2_000_000L, dated.single { it.name == "cloud.jpg" }.takenMs)
+        assertNull("PC에 있는데 촬영 시각이 없는 사진은 다시 읽지 않는다", dated.single { it.name == "local.jpg" }.takenMs)
+    }
+
+    @Test fun withTakenDates_ofAPhotoThatIsGone_leavesItAsItWas() = runBlocking {
+        val gone = file("cloud.jpg", 12)
+        val facts = FileFactsReader { p -> RealFileFacts.read(p)?.copy(onlineOnly = true) }
+        val g = FolderGateway(FakeMeta(), facts = facts).also { it.show(Source.Folder(dir)) }
+        val photos = g.listPhotos()
+        Files.delete(gone)
+
+        assertEquals(photos, g.withTakenDates(photos))
+    }
+
     @Test fun otherGalleryFeatures_areNotOnWindows() = runBlocking {
         val g = gateway()
 

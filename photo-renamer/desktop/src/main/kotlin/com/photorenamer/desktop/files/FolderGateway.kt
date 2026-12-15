@@ -99,6 +99,26 @@ class FolderGateway(
         false
     }
 
+    /**
+     * 사용자가 이름 제안을 청한 사진들의 촬영 시각을 채운다. 클라우드에만 있어 폴더를 열 때는 읽지 않았던 사진을 이제 연다
+     * (이때 내려받기가 시작된다). 그 밖의 사진과 찾을 수 없는 사진은 그대로 돌려준다.
+     */
+    suspend fun withTakenDates(photos: List<Photo>): List<Photo> = withContext(io) {
+        coroutineScope {
+            photos.map { photo ->
+                async(readers) {
+                    if (photo.takenMs != null) return@async photo
+                    val file = try {
+                        locate(photo.uri)
+                    } catch (e: UserFacingError) {
+                        null
+                    }
+                    if (file == null || facts.read(file)?.onlineOnly != true) photo else photo.copy(takenMs = meta.read(file).takenMs)
+                }
+            }.awaitAll()
+        }
+    }
+
     override suspend fun findById(id: Long): Photo? = null
 
     override suspend fun namesInFolder(folderKey: String): Set<String> = withContext(io) {

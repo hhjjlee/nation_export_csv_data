@@ -24,6 +24,8 @@ dependencies {
     implementation(libs.cmp.ui)
     implementation(libs.cmp.foundation)
     implementation(libs.cmp.material3)
+    // 화면을 그리는 스레드에서 화면 로직(ViewModel)이 돌게 한다.
+    implementation(libs.kotlinx.coroutines.swing)
     // 사진 안에 적힌 촬영 시각과 회전 값을 읽는다.
     implementation(libs.metadata.extractor)
     // 윈도우의 사용자 계정으로 API 키를 암호화한다(DPAPI).

@@ -498,4 +498,14 @@ class GalleryViewModelTest {
         assertEquals("제목은 영어로", ready.session.extraInstruction)
         assertEquals(listOf("영수증은 금액을 붙인다"), ready.session.titleRules)
     }
+
+    /** PC 화면은 목록을 다 읽은 뒤에 이어서 할 일(받은 사진을 모두 고르기)이 있어, 읽는 일을 기다릴 수 있어야 한다. */
+    @Test fun refresh_handsBackTheWork_soCallersCanWaitForTheList() = runTest {
+        val vm = GalleryViewModel(media, settings)
+
+        vm.refresh().join()
+
+        assertEquals(3, vm.state.value.photos.size)
+        vm.viewModelScope.coroutineContext.job.cancelAndJoin()
+    }
 }

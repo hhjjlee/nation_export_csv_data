@@ -83,10 +83,10 @@ class GalleryViewModel(private val media: MediaGateway, private val settings: Se
 
     private var loading: Job? = null
 
-    /** 갤러리를 다시 읽는다. 화면에 돌아올 때마다 불러서 바뀐 이름을 반영한다. */
-    fun refresh() {
+    /** 갤러리를 다시 읽는다. 화면에 돌아올 때마다 불러서 바뀐 이름을 반영한다. 돌려주는 것으로 다 읽기를 기다릴 수 있다. */
+    fun refresh(): Job {
         loading?.cancel()
-        loading = viewModelScope.launch {
+        return viewModelScope.launch {
             try {
                 val photos = media.listPhotos()
                 val albums = albumsOf(photos)
@@ -108,7 +108,7 @@ class GalleryViewModel(private val media: MediaGateway, private val settings: Se
                 _state.update { it.copy(loading = false) }
                 message.value = "사진을 불러오지 못했어요. ${e.messageKo()}"
             }
-        }
+        }.also { loading = it }
     }
 
     fun showAlbum(folderKey: String?) {
