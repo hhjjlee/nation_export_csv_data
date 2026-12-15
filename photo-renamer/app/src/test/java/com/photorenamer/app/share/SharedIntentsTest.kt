@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.Intent
 import android.content.pm.ProviderInfo
 import android.net.Uri
+import android.os.Bundle
+import android.os.Parcelable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -114,6 +116,40 @@ class SharedIntentsTest {
 
         assertEquals(SharedBatch(emptyList()), read(one))
         assertEquals(SharedBatch(emptyList()), read(many))
+    }
+
+    /**
+     * 안드로이드 13 이하에서는 목록에 주소가 아닌 것이 섞여 와도 시스템이 걸러 주지 않는다.
+     * 주소만 받고, 앱이 죽으면 안 된다.
+     */
+    @Config(sdk = [33])
+    @Test fun listWithThingsThatAreNotAddresses_onOlderAndroid_takesOnlyTheAddresses() {
+        val mixed = arrayListOf<Parcelable>(Bundle(), Uri.parse(a), Intent("com.other.SOMETHING"))
+        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/*").putParcelableArrayListExtra(Intent.EXTRA_STREAM, mixed)
+
+        assertEquals(SharedBatch(listOf(a)), read(intent))
+    }
+
+    // ── 보낸 앱이 읽을 권한을 함께 넘겨줬는지 ─────────────────
+
+    private val gallery7 = "content://media/external/images/media/7"
+    private val gallery8 = "content://0@media/external/images/media/8"
+
+    /**
+     * 이 앱은 갤러리 사진을 자기 권한으로 읽을 수 있다. 그래서 보낸 앱이 읽을 권한을 함께 넘겨주지 않은 갤러리 주소는,
+     * 보낸 앱이 그 사진을 읽을 수 있었는지(사용자가 거기서 고른 사진인지) 알 길이 없다. 몇 장인지 세어 둔다.
+     * 다른 앱의 주소는 권한을 받지 못했으면 어차피 읽을 수 없으니 세지 않는다.
+     */
+    @Test fun galleryAddresses_theSenderGaveNoReadAccessTo_areCounted() {
+        val batch = SharedIntents.read(sendMany(gallery7, a, gallery8), isOwn = { false }, sharedWithReadAccess = { false })
+
+        assertEquals(SharedBatch(listOf(gallery7, a, gallery8), unvouched = 2), batch)
+    }
+
+    @Test fun galleryAddresses_theSenderGaveReadAccessTo_areNotCounted() {
+        val batch = SharedIntents.read(sendMany(gallery7, a, gallery8), isOwn = { false }, sharedWithReadAccess = { it != Uri.parse(gallery8) })
+
+        assertEquals(SharedBatch(listOf(gallery7, a, gallery8), unvouched = 1), batch)
     }
 
     // ── 이 앱의 주소인지 ───────────────────────────────────────

@@ -45,6 +45,18 @@ class SharedUrisTest {
         assertNull(id(otherUser, ownUser = 0))
     }
 
+    /**
+     * 다른 프로필(업무 프로필 등)의 앱이 넘겨줄 때 시스템은 바깥 주소에 그쪽 사용자 번호를 붙인다.
+     * 그 안에 적힌 갤러리 번호는 그쪽 갤러리의 것이라, 이 갤러리의 같은 번호 사진과는 다른 사진이다.
+     */
+    @Test fun galleryAddressCarriedInsideAnAddressFromAnotherUser_isNotThisGallery() {
+        val fromWork = "content://10@com.google.android.apps.photos.contentprovider/-1/1/" +
+            "content%3A%2F%2Fmedia%2Fexternal%2Fimages%2Fmedia%2F123/ORIGINAL/NONE/1"
+        assertNull(id(fromWork, ownUser = 0))
+        assertEquals(123L, id(fromWork, ownUser = 10))
+        assertEquals(123L, id(fromWork.replace("10@", "0@"), ownUser = 0))
+    }
+
     @Test fun otherAddresses_areNotGalleryPhotos() {
         assertNull(id("content://com.kakao.talk.FileProvider/external_files/emulated/0/Pictures/KakaoTalk/1.jpg"))
         assertNull(id("content://com.android.providers.downloads.documents/document/42"))

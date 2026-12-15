@@ -34,7 +34,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun accept(intent: Intent?) {
-        val batch = SharedIntents.read(intent) { authority -> ownsProvider(this, authority) } ?: return
+        val batch = SharedIntents.read(
+            intent,
+            isOwn = { authority -> ownsProvider(this, authority) },
+            sharedWithReadAccess = { uri -> app.sharedWithReadAccess(uri) },
+        ) ?: return
         app.sharedBatch = batch
         shares++
     }

@@ -1,5 +1,6 @@
 package com.photorenamer.app.testing
 
+import android.net.Uri
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.photorenamer.app.App
 import com.photorenamer.app.ai.PhotoNamer
@@ -25,6 +26,10 @@ class TestApp : App() {
     val titles = HashMap<String, String>()
     var defaultTitle = "모임 안내"
     override val namer: PhotoNamer = FakeNamer { uri -> result(titles[uri] ?: defaultTitle) }
+
+    /** 다른 앱이 읽을 권한을 함께 넘겨주지 않은 것으로 칠 주소. 비어 있으면 모두 권한과 함께 온 것이다. */
+    val sharedWithoutReadAccess = HashSet<String>()
+    override fun sharedWithReadAccess(uri: Uri): Boolean = uri.toString() !in sharedWithoutReadAccess
 
     /** 고친 이름에서 규칙을 찾는 엔진. 답은 테스트가 정한다(기본은 "찾은 규칙 없음"). */
     val learner = FakeRuleLearner()

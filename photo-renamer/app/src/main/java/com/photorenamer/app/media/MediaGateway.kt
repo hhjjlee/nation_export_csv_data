@@ -47,6 +47,12 @@ interface MediaGateway {
     /** 지금 상태를 다시 읽는다. 지워졌거나 볼 수 없으면 null. */
     suspend fun find(uri: String): Photo?
 
+    /**
+     * 이 앱이 평소 볼 수 있는 갤러리 목록에서 번호가 [id]인 사진을 찾는다.
+     * 다른 앱이 넘겨준 읽기 권한으로만 열리는 사진은 나오지 않는다.
+     */
+    suspend fun findById(id: Long): Photo?
+
     /** 그 폴더에 지금 있는 사진 이름들(소문자). */
     suspend fun namesInFolder(folderKey: String): Set<String>
 

@@ -84,6 +84,26 @@ class SharedIntakeViewModelTest {
         assertTrue(resolver.calls.isEmpty())
     }
 
+    /**
+     * 보낸 앱이 읽을 권한을 함께 넘겨주지 않은 갤러리 사진이 있으면, 사용자가 "직접 보낸 사진이 맞다"고 하기 전에는
+     * 어느 사진도 읽지 않는다(읽으면 곧 미리보기에서 AI로 보내게 된다).
+     */
+    @Test fun photosTheSenderGaveNoReadAccessTo_areNotLookedUp_untilTheUserConfirms() = runTest {
+        haveKey()
+        val vm = vm(SharedBatch(listOf(a, b), unvouched = 1))
+
+        vm.start()
+        vm.start()
+
+        assertEquals(IntakeState.Unvouched(count = 1, total = 2), vm.state.value)
+        assertTrue(resolver.calls.isEmpty())
+
+        vm.confirm()
+
+        assertEquals(2, vm.ready().photos.size)
+        assertEquals(listOf(a, b), resolver.calls)
+    }
+
     @Test fun start_looksUpEveryPhoto_andHandsThemToThePreviewInOrder() = runTest {
         haveKey()
         settings.update {

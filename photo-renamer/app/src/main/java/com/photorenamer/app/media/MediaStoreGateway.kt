@@ -29,6 +29,12 @@ class MediaStoreGateway(private val resolver: ContentResolver) : MediaGateway {
         query(Uri.parse(uri), null, null).firstOrNull()
     }
 
+    override suspend fun findById(id: Long): Photo? = withContext(Dispatchers.IO) {
+        // 사진 한 장의 주소로 묻지 않고 목록에 조건을 걸어 묻는다. 주소 하나에 붙은 읽기 권한은 목록 조회에는 통하지 않는다.
+        query(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL), "${MediaStore.MediaColumns._ID} = ?", arrayOf(id.toString()))
+            .firstOrNull()
+    }
+
     override suspend fun namesInFolder(folderKey: String): Set<String> = withContext(Dispatchers.IO) {
         val volume = folderKey.substringBefore(SEPARATOR)
         val path = folderKey.substringAfter(SEPARATOR)

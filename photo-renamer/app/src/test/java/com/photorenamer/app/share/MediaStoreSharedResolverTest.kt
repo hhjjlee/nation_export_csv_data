@@ -149,6 +149,23 @@ class MediaStoreSharedResolverTest {
         assertEquals("IMG_9.jpg", photo.name)
     }
 
+    /**
+     * 갤러리 앱이 갤러리 주소 그대로 넘겨주면, 이 앱의 사진 접근 범위 밖의 사진("선택한 사진만 허용"에서 빠졌거나 권한을 거절함)도
+     * 넘겨받은 읽기 권한 덕분에 **그 주소로는** 조회가 된다. 그래도 이 앱의 갤러리 목록에는 없는 사진이라
+     * 이름을 바꿀 수도 다른 주소로 열 수도 없으니, 원본으로 보지 말고 사본으로 저장해야 한다.
+     */
+    @Test fun galleryAddress_readableOnlyThroughTheShare_becomesACopy() {
+        val shared = "content://media/external/images/media/9"
+        gallery.rows += Row(9, "IMG_9.jpg", camera, file = bytes(500, 1), hidden = true)
+        gallery.granted += Uri.parse(shared)
+
+        val photo = resolve(shared)
+
+        assertTrue(photo!!.copy)
+        assertEquals(shared, photo.uri)
+        assertEquals("IMG_9.jpg", photo.name)
+    }
+
     /** 주소의 번호가 가리키는 사진과 넘겨준 앱이 말하는 이름이 다르면, 번호를 믿지 않는다. */
     @Test fun galleryAddress_whenTheNameDoesNotMatch_isNotTrusted() {
         gallery.rows += Row(7, "IMG_7.jpg", camera, file = bytes(500, 1))

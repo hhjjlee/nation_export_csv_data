@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.MediaStore
 import androidx.core.content.IntentCompat
 
 /** 다른 앱이 "공유"로 넘겨준 사진 주소를 추린 것. */
@@ -14,6 +15,11 @@ data class SharedBatch(
     val overLimit: Int = 0,
     /** 받을 수 없는 주소라서 버린 수. */
     val unusable: Int = 0,
+    /**
+     * [uris] 가운데, 보낸 앱이 읽을 권한을 함께 넘겨주지 않은 갤러리 주소의 수.
+     * 이 앱은 갤러리 사진을 자기 권한으로 읽을 수 있어서, 이런 주소는 사용자가 고른 사진인지 확인할 길이 없다.
+     */
+    val unvouched: Int = 0,
 )
 
 object SharedIntents {
@@ -25,8 +31,13 @@ object SharedIntents {
      * - `content://` 주소만 받는다(파일 경로·웹 주소는 이 앱이 읽을 권한을 넘겨받지 못한다).
      * - 이 앱 자신의 주소([isOwn], 사용자 번호를 뗀 주소 이름으로 묻는다)는 받지 않는다. 내부 파일이 갤러리로 복사되면 안 된다.
      * - 같은 주소는 한 번만, 앞에서부터 [MAX]장까지.
+     * - 갤러리 주소인데 보낸 앱이 읽을 권한을 함께 넘겨주지 않은 것([sharedWithReadAccess]가 false)은 세어 둔다.
      */
-    fun read(intent: Intent?, isOwn: (authority: String) -> Boolean): SharedBatch? {
+    fun read(
+        intent: Intent?,
+        isOwn: (authority: String) -> Boolean,
+        sharedWithReadAccess: (Uri) -> Boolean = { true },
+    ): SharedBatch? {
         val action = intent?.action
         if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return null
         // 최근 앱 목록에서 다시 열면 시스템이 예전 공유를 다시 준다. 그때는 넘겨받았던 읽기 권한이 이미 사라졌다.
@@ -38,7 +49,12 @@ object SharedIntents {
             val authority = uri.authority?.substringAfter('@')
             if (uri.scheme != ContentResolver.SCHEME_CONTENT || authority.isNullOrEmpty() || isOwn(authority)) unusable++ else accepted += uri.toString()
         }
-        return SharedBatch(accepted.take(MAX), overLimit = (accepted.size - MAX).coerceAtLeast(0), unusable = unusable)
+        val taken = accepted.take(MAX)
+        val unvouched = taken.count { text ->
+            val uri = Uri.parse(text)
+            uri.authority?.substringAfter('@') == MediaStore.AUTHORITY && !sharedWithReadAccess(uri)
+        }
+        return SharedBatch(taken, overLimit = (accepted.size - MAX).coerceAtLeast(0), unusable = unusable, unvouched = unvouched)
     }
 
     /** 공유가 정식으로 주소를 담는 자리. 엉뚱한 것이 담겨 있으면 없는 것으로 친다. */
@@ -46,7 +62,8 @@ object SharedIntents {
         if (action == Intent.ACTION_SEND) {
             listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
         } else {
-            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty().filterNotNull()
+            // 안드로이드 13 이하에서는 시스템이 목록 안의 것이 주소인지 확인해 주지 않는다.
+            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty().filterIsInstance<Uri>()
         }
     } catch (_: Exception) {
         emptyList()

@@ -61,6 +61,8 @@ class FakeMediaGateway(initial: List<Photo>) : MediaGateway {
         return photos[uri]
     }
 
+    override suspend fun findById(id: Long): Photo? = photos.values.firstOrNull { it.uri.substringAfterLast('/') == id.toString() }
+
     override suspend fun namesInFolder(folderKey: String): Set<String> =
         photos.values.filter { it.folderKey == folderKey }.map { it.name.lowercase() }.toSet()
 

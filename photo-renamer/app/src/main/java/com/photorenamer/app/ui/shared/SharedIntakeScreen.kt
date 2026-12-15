@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,6 +15,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -83,11 +85,11 @@ fun SharedIntakeScreen(onPreview: () -> Unit, onHome: () -> Unit, onOpenSettings
         }
     }
 
-    SharedIntakeContent(state = state, onHome = onHome, onOpenSettings = onOpenSettings)
+    SharedIntakeContent(state = state, onHome = onHome, onOpenSettings = onOpenSettings, onConfirm = vm::confirm)
 }
 
 @Composable
-fun SharedIntakeContent(state: IntakeState, onHome: () -> Unit, onOpenSettings: () -> Unit) {
+fun SharedIntakeContent(state: IntakeState, onHome: () -> Unit, onOpenSettings: () -> Unit, onConfirm: () -> Unit = {}) {
     Scaffold(topBar = { TopAppBar(title = { Text("넘겨받은 사진") }) }) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).padding(horizontal = 32.dp),
@@ -104,6 +106,21 @@ fun SharedIntakeContent(state: IntakeState, onHome: () -> Unit, onOpenSettings: 
                         textAlign = TextAlign.Center,
                     )
                     Button(onClick = onHome) { Text("홈으로") }
+                }
+                is IntakeState.Unvouched -> {
+                    Text("직접 보낸 사진이 맞나요?", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "넘겨받은 사진 ${state.total}장 가운데 ${state.count}장은, 보낸 앱이 그 사진을 읽을 권한을 함께 넘겨주지 않았어요. " +
+                            "보통의 '공유'에서는 드문 일이에요. 방금 직접 보낸 사진이 맞을 때만 계속해 주세요. " +
+                            "아직 아무 사진도 읽거나 AI에 보내지 않았어요.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedButton(onClick = onHome) { Text("취소") }
+                        Button(onClick = onConfirm) { Text("계속") }
+                    }
                 }
                 is IntakeState.Checking -> Checking(state.done, state.total)
                 // 키를 기다리는 동안과 미리보기로 넘어가는 순간에는 확인이 끝난 모습을 보여 준다.

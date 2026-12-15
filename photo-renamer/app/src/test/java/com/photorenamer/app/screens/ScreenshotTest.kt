@@ -243,6 +243,10 @@ class ScreenshotTest {
         SharedIntakeContent(IntakeState.Checking(done = 3, total = 8), onHome = {}, onOpenSettings = {})
     }
 
+    @Test fun shared_unvouched() = shot("shared_unvouched") {
+        SharedIntakeContent(IntakeState.Unvouched(count = 3, total = 3), onHome = {}, onOpenSettings = {})
+    }
+
     @Test fun shared_empty() = shot("shared_empty") {
         SharedIntakeContent(IntakeState.Empty, onHome = {}, onOpenSettings = {})
     }

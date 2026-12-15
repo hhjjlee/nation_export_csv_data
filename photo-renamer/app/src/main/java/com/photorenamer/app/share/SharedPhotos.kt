@@ -1,7 +1,6 @@
 package com.photorenamer.app.share
 
 import android.content.ContentResolver
-import android.content.ContentUris
 import android.media.ExifInterface
 import android.net.Uri
 import android.provider.MediaStore
@@ -41,10 +40,15 @@ object SharedUris {
      * 주소 앞의 사용자 번호(`0@media`)는 이 앱이 도는 사용자([ownUserId])와 같을 때만 받는다.
      * 다른 사용자(업무 프로필·보안 폴더)의 갤러리는 다른 갤러리이고, 같은 번호가 다른 사진일 수 있다.
      */
-    fun galleryImageId(uri: Uri, ownUserId: Int): Long? =
-        direct(uri, ownUserId) ?: uri.pathSegments.firstNotNullOfOrNull { segment ->
+    fun galleryImageId(uri: Uri, ownUserId: Int): Long? {
+        direct(uri, ownUserId)?.let { return it }
+        // 다른 사용자의 앱이 넘겨준 주소면, 그 안에 적힌 갤러리 번호도 그쪽 갤러리의 것이다.
+        val user = uri.userInfo
+        if (user != null && user.toIntOrNull() != ownUserId) return null
+        return uri.pathSegments.firstNotNullOfOrNull { segment ->
             if (segment.startsWith("content://")) direct(Uri.parse(segment), ownUserId) else null
         }
+    }
 
     private fun direct(uri: Uri, ownUserId: Int): Long? {
         if (uri.scheme != ContentResolver.SCHEME_CONTENT || uri.host != MediaStore.AUTHORITY) return null
@@ -66,7 +70,8 @@ object SharedUris {
  * (넘겨받은 사진이 아닌 다른 사진의 이름을 바꾸는 일은 절대 없어야 한다).
  *
  * 1. 주소가 갤러리 사진을 가리키고([SharedUris]), 넘겨준 앱이 알려 준 파일 이름이 그 사진의 이름과 같으면 원본이다.
- *    조회는 이 앱이 평소 쓰는 주소로 다시 하므로, 이 앱이 볼 수 없는 사진은 원본이 될 수 없다.
+ *    조회는 넘겨받은 주소로 직접 묻지 않고 이 앱의 갤러리 목록에서 번호로 찾는다. 넘겨받은 읽기 권한은 그 주소에만 통하므로,
+ *    그 주소로 물으면 이 앱이 평소 볼 수 없는 사진("선택한 사진만 허용"에서 빠진 사진 등)까지 원본으로 잡히기 때문이다.
  * 2. 아니면 이름(과 크기)이 같은 갤러리 사진 가운데 내용이 처음부터 끝까지 똑같은 것이 정확히 한 장일 때 그것이 원본이다.
  */
 class MediaStoreSharedResolver(
@@ -105,8 +110,7 @@ class MediaStoreSharedResolver(
         // 이름을 모르면 확인할 길이 없다.
         val name = described.name ?: return null
         SharedUris.galleryImageId(shared, ownUserId)?.let { id ->
-            val all = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-            val found = gallery { media.find(ContentUris.withAppendedId(all, id).toString()) }
+            val found = gallery { media.findById(id) }
             if (found != null && found.name == name) return found
         }
         val candidates = gallery { media.findByName(name, described.size) }.orEmpty()
@@ -125,15 +129,7 @@ class MediaStoreSharedResolver(
 
     private fun sameContent(shared: Uri, candidate: Uri): Boolean = try {
         val asIs = if (canReadOriginals()) MediaStore.setRequireOriginal(candidate) else candidate
-        val a = resolver.openInputStream(shared)
-        val b = resolver.openInputStream(asIs)
-        if (a == null || b == null) {
-            a?.close()
-            b?.close()
-            false
-        } else {
-            a.use { x -> b.use { y -> sameBytes(x, y) } }
-        }
+        resolver.openInputStream(shared)?.use { a -> resolver.openInputStream(asIs)?.use { b -> sameBytes(a, b) } } ?: false
     } catch (_: Exception) {
         false
     }

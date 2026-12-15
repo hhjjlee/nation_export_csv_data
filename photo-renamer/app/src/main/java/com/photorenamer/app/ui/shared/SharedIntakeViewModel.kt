@@ -17,6 +17,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 sealed interface IntakeState {
+    /**
+     * 넘겨받은 [total]장 가운데 [count]장은, 보낸 앱이 읽을 권한을 함께 넘겨주지 않은 갤러리 사진이다.
+     * 사용자가 직접 보낸 사진이 맞다고 할 때까지 아무 사진도 읽지 않는다.
+     */
+    data class Unvouched(val count: Int, val total: Int) : IntakeState
+
     /** 넘겨받은 사진의 원본을 찾는 중. */
     data class Checking(val done: Int, val total: Int) : IntakeState
 
@@ -44,6 +50,9 @@ class SharedIntakeViewModel(
 
     private var started = false
 
+    /** 사용자가 "직접 보낸 사진이 맞다"고 했는지. 물을 필요가 없는 묶음은 처음부터 true. */
+    private var confirmed = batch.unvouched == 0
+
     /** 확인이 끝난 사진. 끝나기 전에는 null. */
     private var photos: List<Photo>? = null
 
@@ -53,6 +62,10 @@ class SharedIntakeViewModel(
     /** 확인을 시작한다. 사진 접근 권한을 물은 뒤에 부른다(권한이 있어야 원본을 찾을 수 있다). 여러 번 불러도 한 번만 한다. */
     fun start() {
         if (started) return
+        if (!confirmed) {
+            _state.value = IntakeState.Unvouched(batch.unvouched, batch.uris.size)
+            return
+        }
         started = true
         viewModelScope.launch {
             val found = LinkedHashMap<String, Photo>()
@@ -71,6 +84,14 @@ class SharedIntakeViewModel(
             photos = found.values.toList()
             finish()
         }
+    }
+
+    /** [IntakeState.Unvouched]에서 사용자가 [계속]을 눌렀다. */
+    fun confirm() {
+        if (_state.value !is IntakeState.Unvouched) return
+        confirmed = true
+        _state.value = IntakeState.Checking(0, batch.uris.size)
+        start()
     }
 
     /** 설정에 다녀왔을 때: API 키가 생겼으면 이어서 진행한다. */

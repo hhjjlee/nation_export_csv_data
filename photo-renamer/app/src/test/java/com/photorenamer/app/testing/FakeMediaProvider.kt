@@ -46,9 +46,17 @@ class FakeMediaProvider : ContentProvider() {
          * (크기는 원본과 같다.)
          */
         val redacted: File? = null,
+        /**
+         * 이 앱의 사진 접근 범위 밖의 사진이면 true("선택한 사진만 허용"에서 빠졌거나 권한이 없다).
+         * 목록 조회에는 나오지 않고, 다른 앱이 읽을 권한을 넘겨준 바로 그 주소([granted])로 물을 때만 보인다.
+         */
+        val hidden: Boolean = false,
     )
 
     val rows = mutableListOf<Row>()
+
+    /** 다른 앱이 공유하면서 읽을 권한을 넘겨준 주소. 실제 시스템처럼 글자까지 같은 주소에만 통한다. */
+    val granted = mutableSetOf<Uri>()
 
     /** false면 사용자의 허용 없이 고치려는 상황처럼 거부한다. */
     var writable = true
@@ -97,7 +105,8 @@ class FakeMediaProvider : ContentProvider() {
         require(files || (seg.size in 3..4 && seg[1] == "images" && seg[2] == "media")) { "모르는 주소: $uri" }
         val id = seg.getOrNull(if (files) 2 else 3)?.toLong()
         return rows.filter {
-            (files || it.image) && (seg[0] == MediaStore.VOLUME_EXTERNAL || it.volume == seg[0]) && (id == null || it.id == id)
+            (files || it.image) && (seg[0] == MediaStore.VOLUME_EXTERNAL || it.volume == seg[0]) && (id == null || it.id == id) &&
+                (!it.hidden || uri in granted)
         }
     }
 
@@ -108,6 +117,7 @@ class FakeMediaProvider : ContentProvider() {
         val args = selectionArgs.orEmpty()
         when (selection) {
             null -> {}
+            "${MediaStore.MediaColumns._ID} = ?" -> hit = hit.filter { it.id == args[0].toLong() }
             "${MediaStore.MediaColumns.RELATIVE_PATH} = ?" -> hit = hit.filter { it.path == args[0] }
             "${MediaStore.MediaColumns.DISPLAY_NAME} = ?" -> hit = hit.filter { it.name == args[0] }
             "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.SIZE} = ?" ->

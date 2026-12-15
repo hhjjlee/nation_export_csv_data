@@ -21,6 +21,7 @@ import com.photorenamer.app.media.CopyFolder
 import com.photorenamer.app.settings.ApiKeyType
 import com.photorenamer.app.testing.FakeMediaProvider
 import com.photorenamer.app.testing.FakeMediaProvider.Row
+import com.photorenamer.app.testing.FakeNamer
 import com.photorenamer.app.testing.FakeSharingProvider
 import com.photorenamer.app.testing.FakeSharingProvider.Item
 import com.photorenamer.app.testing.TestApp
@@ -168,6 +169,48 @@ class ShareFlowTest {
         // 홈(갤러리)으로 간다. 방금 저장한 사본이 보인다.
         waitFor("모임 안내_$today.jpg")
         compose.onNodeWithText("사진 이름 정리").assertIsDisplayed()
+    }
+
+    // ── 보낸 앱이 읽을 권한을 함께 넘겨주지 않은 갤러리 사진 ──
+
+    /**
+     * 이 앱은 갤러리 사진을 자기 권한으로 읽을 수 있어서, 다른 앱이 사진 번호만 적어 보내도 읽을 수 있다.
+     * 보낸 앱이 읽을 권한을 함께 넘겨주지 않았다면 사용자가 고른 사진인지 알 수 없으니, 먼저 물어본다.
+     * 답하기 전에는 사진을 읽지도, AI에 보내지도 않는다.
+     */
+    @Test fun galleryPhoto_theSenderGaveNoReadAccessTo_isNotReadOrSent_untilTheUserSaysContinue() {
+        allowPhotos()
+        haveKey()
+        gallery.rows += Row(7, "IMG_7.jpg", "DCIM/Camera/", file = jpeg())
+        val shared = "content://media/external/images/media/7"
+        app.sharedWithoutReadAccess += shared
+
+        launch(share(shared))
+
+        waitFor("직접 보낸 사진이 맞나요?")
+        assertTrue((app.namer as FakeNamer).calls.isEmpty())
+
+        compose.onNodeWithText("계속").performClick()
+
+        waitFor("1장 분석 완료")
+        compose.onNodeWithText("IMG_7.jpg").assertIsDisplayed()
+    }
+
+    @Test fun galleryPhoto_theSenderGaveNoReadAccessTo_whenTheUserCancels_goesHomeWithoutSendingAnything() {
+        allowPhotos()
+        haveKey()
+        gallery.rows += Row(7, "IMG_7.jpg", "DCIM/Camera/", file = jpeg())
+        val shared = "content://media/external/images/media/7"
+        app.sharedWithoutReadAccess += shared
+
+        launch(share(shared))
+        waitFor("직접 보낸 사진이 맞나요?")
+        compose.onNodeWithText("취소").performClick()
+
+        waitFor("사진 이름 정리")
+        assertTrue((app.namer as FakeNamer).calls.isEmpty())
+        assertTrue(gallery.consentRequests.isEmpty())
+        assertEquals("IMG_7.jpg", gallery.rows.single().name)
     }
 
     // ── 갤러리에 원본이 있는 사진: 그 자리에서 이름만 ──────────

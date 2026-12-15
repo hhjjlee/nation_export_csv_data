@@ -2,6 +2,9 @@ package com.photorenamer.app
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Process
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.emptyPreferences
@@ -22,8 +25,8 @@ import com.photorenamer.app.settings.SettingsRepository
 import com.photorenamer.app.share.MediaStoreSharedResolver
 import com.photorenamer.app.share.SharedBatch
 import com.photorenamer.app.share.SharedPhotoResolver
-import com.photorenamer.app.ui.gallery.hasMediaLocation
 import com.photorenamer.app.ui.gallery.PreviewSession
+import com.photorenamer.app.ui.gallery.hasMediaLocation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -60,6 +63,16 @@ open class App : Application() {
             ownUserId = Process.myUid() / UIDS_PER_USER,
             canReadOriginals = { hasMediaLocation(this) },
         )
+    }
+
+    /**
+     * 다른 앱이 [uri]를 넘겨주면서 읽을 권한도 함께 넘겨줬는지. 이 앱이 원래 가진 사진 접근 권한은 치지 않는다.
+     * 보통의 공유에서는 시스템이 이 권한을 함께 넘긴다. 확인할 수 없으면 받지 못한 것으로 본다.
+     */
+    open fun sharedWithReadAccess(uri: Uri): Boolean = try {
+        checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
+    } catch (_: Exception) {
+        false
     }
 
     /** 갤러리에서 고른 사진을 미리보기로 넘기는 자리. 앱이 다시 만들어지면 비어 있고, 그때 미리보기는 갤러리로 돌아간다. */
