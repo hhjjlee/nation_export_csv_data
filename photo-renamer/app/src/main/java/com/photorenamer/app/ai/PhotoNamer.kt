@@ -12,5 +12,6 @@ data class NamingResult(val suggestion: Suggestion, val usage: TokenUsage)
 
 /** 사진 한 장을 보고 제목을 짓는 엔진. 한 장당 요청 한 번이라 이름이 서로 뒤섞이지 않는다. */
 interface PhotoNamer {
-    suspend fun suggest(image: EncodedImage, extraInstruction: String): NamingResult
+    /** [titleRules]는 사용자가 저장해 둔 이름 규칙, [extraInstruction]은 설정에 적은 추가 지시다. */
+    suspend fun suggest(image: EncodedImage, extraInstruction: String, titleRules: List<String> = emptyList()): NamingResult
 }

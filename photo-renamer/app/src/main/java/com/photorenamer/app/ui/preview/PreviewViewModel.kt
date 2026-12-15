@@ -4,6 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.photorenamer.app.ai.PhotoNamer
 import com.photorenamer.app.history.HistoryStore
+import com.photorenamer.app.learn.RuleLearner
+import com.photorenamer.app.learn.TitleCorrections
+import com.photorenamer.app.learn.TitleRuleStore
+import com.photorenamer.app.learn.TitleRules
 import com.photorenamer.app.media.ImageSource
 import com.photorenamer.app.media.MediaGateway
 import com.photorenamer.app.media.Photo
@@ -18,6 +22,7 @@ import com.photorenamer.app.ui.ConsentRequest
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -32,8 +37,25 @@ sealed interface Phase {
     data class Done(val outcomes: List<RenameOutcome>) : Phase
 }
 
+/** 결과 창 아래쪽의 "이름 규칙 학습" 상태. 이름 바꾸기 결과([Phase.Done])와는 따로 움직인다. */
+sealed interface Learning {
+    /** 보여 줄 것이 없다(고친 이름이 없거나, 찾은 규칙이 없거나, 사용자가 닫았다). */
+    data object None : Learning
+
+    /** 고친 이름에서 규칙을 찾는 중. */
+    data object Working : Learning
+
+    /** 찾은 규칙. 사용자가 골라 저장하기 전에는 어디에도 저장되지 않는다. */
+    data class Proposed(val rules: List<String>) : Learning
+
+    data class Saved(val count: Int) : Learning
+
+    /** 한 줄로만 알릴 일(찾지 못함, 자리가 없음, 저장 실패). */
+    data class Notice(val text: String) : Learning
+}
+
 /**
- * 미리보기 화면의 흐름: 분석 → (수정·제외) → 시스템 허용 → 이름 바꾸기 → 결과.
+ * 미리보기 화면의 흐름: 분석 → (수정·제외) → 시스템 허용 → 이름 바꾸기 → 결과 → (고친 이름이 있으면) 이름 규칙 제안.
  * 분석은 화면을 나가면 취소되고, 이름 바꾸기는 [workScope]에서 돌아 화면을 닫아도 끝까지 간다.
  */
 class PreviewViewModel(
@@ -48,8 +70,14 @@ class PreviewViewModel(
     private val workScope: CoroutineScope,
     /** 화면이 열릴 때 한 번 알려 줄 말. */
     notice: String? = null,
+    /** 사용자가 저장해 둔 이름 규칙. 제목을 지을 때 AI에게 함께 전달한다. */
+    titleRules: List<String> = emptyList(),
+    /** 고친 이름에서 규칙을 찾는 엔진과 규칙 저장소. 둘 중 하나라도 없으면 규칙을 찾지 않는다. */
+    private val learner: RuleLearner? = null,
+    private val ruleStore: TitleRuleStore? = null,
 ) : ViewModel() {
-    private val engine = ProposalEngine(namer, images, media, rules, extraInstruction, zone)
+    private val nameRules = rules
+    private val engine = ProposalEngine(namer, images, media, rules, extraInstruction, zone, titleRules = titleRules)
     private val executor = RenameExecutor(media, history)
 
     val state: StateFlow<PreviewState> = engine.state
@@ -58,6 +86,10 @@ class PreviewViewModel(
 
     /** 한 번 보여 주고 지우는 안내 문구. */
     val message = MutableStateFlow(notice)
+
+    /** 고친 이름에서 찾은 이름 규칙. 결과 창에서 사용자에게 저장할지 묻는다. */
+    val learning = MutableStateFlow<Learning>(Learning.None)
+    private var learningJob: Job? = null
 
     /** 허용을 기다리는 이름 바꾸기. 사용자가 본 미리보기 그대로다. */
     private var pending: List<PlannedRename>? = null
@@ -127,6 +159,60 @@ class PreviewViewModel(
                 emptyList()
             }
             phase.value = Phase.Done(outcomes)
+            // 결과를 먼저 보여 준 뒤에 시작한다. 규칙 찾기가 느리거나 실패해도 결과 창은 그대로다.
+            learningJob = viewModelScope.launch { findRules(outcomes) }
         }
+    }
+
+    /**
+     * 실제로 바뀐(또는 사본으로 저장된) 사진 가운데 사용자가 AI의 이름을 고친 것이 있으면, 그 제목 글자만 보내 규칙을 찾는다.
+     * 사진은 다시 보내지 않는다. 찾은 규칙은 [Learning.Proposed]로 보여 주기만 한다.
+     */
+    private suspend fun findRules(outcomes: List<RenameOutcome>) {
+        val learner = learner ?: return
+        val store = ruleStore ?: return
+        val done = outcomes.filter { it is RenameOutcome.Renamed || it is RenameOutcome.Copied }.mapTo(HashSet()) { it.uri }
+        val corrections = TitleCorrections.collect(state.value.items, done, nameRules)
+        if (corrections.isEmpty()) return
+        learning.value = Learning.Working
+        learning.value = try {
+            val existing = store.titleRules()
+            if (existing.size >= TitleRules.MAX_COUNT) {
+                Learning.Notice("이름 규칙이 ${TitleRules.MAX_COUNT}개로 가득 차서 새 규칙을 찾지 않았어요. 설정에서 정리할 수 있어요.")
+            } else {
+                val found = learner.learn(corrections, existing)
+                if (found.isEmpty()) Learning.None else Learning.Proposed(found)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Learning.Notice("고친 이름에서 규칙을 찾지 못했어요. ${e.messageKo()}")
+        }
+    }
+
+    /** 제안된 규칙 가운데 사용자가 고른 것만 저장한다. 제안에 없던 글은 저장하지 않는다. */
+    fun saveRules(selected: List<String>) {
+        val proposed = (learning.value as? Learning.Proposed)?.rules ?: return
+        val chosen = proposed.filter { it in selected }
+        val store = ruleStore ?: return
+        if (chosen.isEmpty()) return
+        learning.value = Learning.Working
+        // 저장 직후 화면을 닫아도 끝까지 가도록 화면보다 오래 사는 곳에서 한다.
+        workScope.launch {
+            learning.value = try {
+                Learning.Saved(store.addTitleRules(chosen))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Learning.Notice("규칙을 저장하지 못했어요.")
+            }
+        }
+    }
+
+    /** [저장 안 함]: 아무것도 저장하지 않고 제안을 닫는다. 아직 찾는 중이면 그만둔다. */
+    fun dismissRules() {
+        learningJob?.cancel()
+        learningJob = null
+        learning.value = Learning.None
     }
 }

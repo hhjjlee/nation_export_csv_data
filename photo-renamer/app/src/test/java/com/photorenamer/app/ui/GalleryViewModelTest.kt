@@ -481,7 +481,12 @@ class GalleryViewModelTest {
 
     @Test fun prepare_handsOverSelectedPhotosInGalleryOrder_withCurrentSettings() = runTest {
         settings.setApiKey(ApiKeyType.GEMINI, "g-dummy")
-        settings.update { it.copy(pattern = NamePattern.DATE_TITLE, dateStyle = DateStyle.COMPACT, extraInstruction = "제목은 영어로") }
+        settings.update {
+            it.copy(
+                pattern = NamePattern.DATE_TITLE, dateStyle = DateStyle.COMPACT, extraInstruction = "제목은 영어로",
+                titleRules = listOf("영수증은 금액을 붙인다"),
+            )
+        }
         val vm = loaded()
         vm.toggle("u3")
         vm.toggle("u1")
@@ -491,5 +496,6 @@ class GalleryViewModelTest {
         assertEquals(listOf("u1", "u3"), ready.session.photos.map { it.uri })
         assertEquals(NameRules(NamePattern.DATE_TITLE, DateStyle.COMPACT, DateSource.FILE), ready.session.rules)
         assertEquals("제목은 영어로", ready.session.extraInstruction)
+        assertEquals(listOf("영수증은 금액을 붙인다"), ready.session.titleRules)
     }
 }

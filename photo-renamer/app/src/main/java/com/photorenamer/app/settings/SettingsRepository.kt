@@ -6,18 +6,35 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.photorenamer.app.learn.TitleRuleStore
+import com.photorenamer.app.learn.TitleRules
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 
 /** 설정과 API 키. API 키는 [SecretCipher]로 암호화해서만 저장한다. */
-class SettingsRepository(private val store: DataStore<Preferences>, private val cipher: SecretCipher) {
+class SettingsRepository(private val store: DataStore<Preferences>, private val cipher: SecretCipher) : TitleRuleStore {
     val settings: Flow<AppSettings> = store.data.map { it.toSettings() }
 
     suspend fun update(f: (AppSettings) -> AppSettings) {
         store.edit { prefs -> f(prefs.toSettings()).writeTo(prefs) }
+    }
+
+    override suspend fun titleRules(): List<String> = store.data.first().toSettings().titleRules
+
+    override suspend fun addTitleRules(rules: List<String>): Int {
+        var added = 0
+        update { s ->
+            val next = TitleRules.add(s.titleRules, rules)
+            added = next.size - s.titleRules.size
+            s.copy(titleRules = next)
+        }
+        return added
     }
 
     /** 저장된 키. 없거나 복호화할 수 없으면(예: 키 저장소가 초기화됨) null. */
@@ -47,6 +64,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
             dateSource = enumOr(this[DATE_SOURCE], d.dateSource),
             extraInstruction = this[EXTRA_INSTRUCTION] ?: d.extraInstruction,
             consentHintSeen = this[CONSENT_HINT_SEEN] ?: d.consentHintSeen,
+            titleRules = readRules(this[TITLE_RULES]),
         )
     }
 
@@ -59,6 +77,14 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         p[DATE_SOURCE] = dateSource.name
         p[EXTRA_INSTRUCTION] = extraInstruction
         p[CONSENT_HINT_SEEN] = consentHintSeen
+        p[TITLE_RULES] = JsonArray(TitleRules.sanitize(titleRules).map { JsonPrimitive(it) }).toString()
+    }
+
+    /** 저장된 글(JSON 목록)을 규칙 목록으로 읽는다. 읽을 수 없으면 규칙이 없는 것으로 친다. */
+    private fun readRules(stored: String?): List<String> {
+        if (stored.isNullOrBlank()) return emptyList()
+        val array = runCatching { Json.parseToJsonElement(stored) as? JsonArray }.getOrNull() ?: return emptyList()
+        return TitleRules.sanitize(array.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content })
     }
 
     private inline fun <reified T : Enum<T>> enumOr(name: String?, fallback: T): T =
@@ -73,5 +99,6 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         val DATE_SOURCE = stringPreferencesKey("date_source")
         val EXTRA_INSTRUCTION = stringPreferencesKey("extra_instruction")
         val CONSENT_HINT_SEEN = booleanPreferencesKey("consent_hint_seen")
+        val TITLE_RULES = stringPreferencesKey("title_rules")
     }
 }

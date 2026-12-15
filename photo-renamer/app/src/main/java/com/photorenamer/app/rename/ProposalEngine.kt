@@ -6,6 +6,7 @@ import com.photorenamer.app.media.MediaGateway
 import com.photorenamer.app.media.Photo
 import com.photorenamer.app.model.TokenUsage
 import com.photorenamer.app.naming.FileNames
+import com.photorenamer.app.naming.NamePattern
 import com.photorenamer.app.naming.NameRules
 import com.photorenamer.app.naming.RenamePlanner
 import com.photorenamer.app.naming.RenameRequest
@@ -36,6 +37,10 @@ data class ProposalItem(
     val error: String? = null,
     /** 사용자가 이름을 직접 고쳤는지. 고친 이름은 AI의 답이 덮어쓰지 않는다. */
     val edited: Boolean = false,
+    /** [base]를 만들 때 쓴 AI의 제목. AI의 답이 [base]에 쓰이지 않았으면(실패했거나 사용자가 먼저 적었으면) null. */
+    val aiTitle: String? = null,
+    /** 앱이 [base]에 붙인 날짜 글자. 날짜를 붙이지 않는 이름 모양이면 빈 글. */
+    val dateText: String = "",
 ) {
     /** 점을 포함한 원래 확장자. 절대 바꾸지 않는다. */
     val ext: String get() = FileNames.split(photo.name).second
@@ -81,6 +86,8 @@ class ProposalEngine(
     private val zone: ZoneId,
     private val today: () -> LocalDate = { LocalDate.now(zone) },
     concurrency: Int = DEFAULT_CONCURRENCY,
+    /** 사용자가 저장해 둔 이름 규칙. 사진마다 AI에게 함께 전달한다. */
+    private val titleRules: List<String> = emptyList(),
 ) {
     private val permits = Semaphore(concurrency)
     private val _state = MutableStateFlow(PreviewState())
@@ -147,15 +154,17 @@ class ProposalEngine(
         }
         change(uri) { it.copy(status = ItemStatus.ANALYZING, error = null) }
         try {
-            val result = namer.suggest(images.load(uri), extraInstruction)
+            val result = namer.suggest(images.load(uri), extraInstruction, titleRules)
             val fileDate = FileNames.fileDate(photo.takenMs, photo.modifiedSec, photo.addedSec, zone)
             val date = FileNames.pickDate(rules.dateSource, result.suggestion.contentDate, fileDate, today())
-            val base = FileNames.compose(result.suggestion.title, date, rules.pattern, rules.dateStyle)
+            val title = result.suggestion.title
+            val base = FileNames.compose(title, date, rules.pattern, rules.dateStyle)
+            val dateText = if (rules.pattern == NamePattern.TITLE_ONLY) "" else FileNames.dateText(date, rules.dateStyle)
             _state.update { s ->
                 s.copy(usage = s.usage + result.usage, authFailed = s.authFailed && !force)
                     .withItem(uri) {
                         if (it.edited) it.copy(status = ItemStatus.READY, error = null)
-                        else it.copy(status = ItemStatus.READY, base = base, included = true, error = null)
+                        else it.copy(status = ItemStatus.READY, base = base, included = true, error = null, aiTitle = title, dateText = dateText)
                     }
                     .recomputed()
             }

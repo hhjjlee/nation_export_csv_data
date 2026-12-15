@@ -50,6 +50,18 @@ class GeminiNamerTest {
         assertEquals(NamingPrompt.SCHEMA, config["responseJsonSchema"])
     }
 
+    @Test fun titleRules_areSentInTheSystemInstruction() = runTest {
+        server.enqueueGeminiText("""{"title":"스타벅스 영수증 4500원","date":""}""")
+
+        namer().suggest(image, "", listOf("영수증은 가게 이름 뒤에 금액을 붙인다"))
+
+        val body = Json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject
+        assertEquals(
+            NamingPrompt.system("", listOf("영수증은 가게 이름 뒤에 금액을 붙인다")),
+            body["systemInstruction"]!!.jsonObject["parts"]!!.jsonArray[0].jsonObject["text"]!!.jsonPrimitive.content,
+        )
+    }
+
     @Test fun safetyBlock_isReportedAsBlocked() = runTest {
         server.enqueue(MockResponse.Builder().addHeader("Content-Type", "application/json").body("""{"promptFeedback":{"blockReason":"SAFETY"}}""").build())
         try {

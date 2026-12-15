@@ -58,9 +58,12 @@ object FileNames {
         return if (looksLikeExtension) name.substring(0, dot) to name.substring(dot) else name to ""
     }
 
+    /** 이름에 들어가는 날짜 글자. */
+    fun dateText(date: LocalDate, style: DateStyle): String = date.format(DateTimeFormatter.ofPattern(style.pattern, Locale.ROOT))
+
     /** 제목과 날짜를 [pattern] 모양으로 잇는다(확장자 제외). */
     fun compose(title: String, date: LocalDate, pattern: NamePattern, style: DateStyle): String {
-        val d = date.format(DateTimeFormatter.ofPattern(style.pattern, Locale.ROOT))
+        val d = dateText(date, style)
         return when (pattern) {
             NamePattern.TITLE_DATE -> "${title}_$d"
             NamePattern.DATE_TITLE -> "${d}_$title"

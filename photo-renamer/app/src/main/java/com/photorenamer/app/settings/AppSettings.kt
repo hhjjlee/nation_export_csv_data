@@ -24,6 +24,8 @@ data class AppSettings(
     val extraInstruction: String = "",
     /** "허용 창을 없앨 수 있다"는 안내를 이미 한 번 보여 줬는지. */
     val consentHintSeen: Boolean = false,
+    /** 사용자가 저장해 둔 이름 규칙. 제목을 지을 때 AI에게 함께 전달한다. 폰 안에만 저장한다. */
+    val titleRules: List<String> = emptyList(),
 ) {
     val rules: NameRules get() = NameRules(pattern, dateStyle, dateSource)
 }

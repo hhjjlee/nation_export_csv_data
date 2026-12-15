@@ -86,7 +86,12 @@ class SharedIntakeViewModelTest {
 
     @Test fun start_looksUpEveryPhoto_andHandsThemToThePreviewInOrder() = runTest {
         haveKey()
-        settings.update { it.copy(pattern = NamePattern.DATE_TITLE, dateStyle = DateStyle.COMPACT, extraInstruction = "제목은 영어로") }
+        settings.update {
+            it.copy(
+                pattern = NamePattern.DATE_TITLE, dateStyle = DateStyle.COMPACT, extraInstruction = "제목은 영어로",
+                titleRules = listOf("영수증은 금액을 붙인다"),
+            )
+        }
         val vm = vm(SharedBatch(listOf(b, a)))
 
         vm.start()
@@ -96,6 +101,7 @@ class SharedIntakeViewModelTest {
         assertEquals(listOf(copyOf(b, "받은 사진.png"), original), session.photos)
         assertEquals(NameRules(NamePattern.DATE_TITLE, DateStyle.COMPACT, DateSource.FILE), session.rules)
         assertEquals("제목은 영어로", session.extraInstruction)
+        assertEquals(listOf("영수증은 금액을 붙인다"), session.titleRules)
         assertNull(session.notice)
     }
 

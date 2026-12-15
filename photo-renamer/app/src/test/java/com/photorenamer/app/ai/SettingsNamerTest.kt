@@ -34,7 +34,8 @@ class SettingsNamerTest {
         SettingsNamer(repo) { engine, key, model ->
             created += Triple(engine, key, model)
             object : PhotoNamer {
-                override suspend fun suggest(image: EncodedImage, extraInstruction: String) = result("$engine/$model")
+                override suspend fun suggest(image: EncodedImage, extraInstruction: String, titleRules: List<String>) =
+                    result("$engine/$model/${titleRules.size}")
             }
         }
     }
@@ -46,10 +47,11 @@ class SettingsNamerTest {
         repo.setApiKey(ApiKeyType.GEMINI, "g-dummy")
         repo.setApiKey(ApiKeyType.CLAUDE, "c-dummy")
 
-        assertEquals("GEMINI/gemini-flash-latest", namer.suggest(image, "").suggestion.title)
+        assertEquals("GEMINI/gemini-flash-latest/0", namer.suggest(image, "").suggestion.title)
 
         repo.update { it.copy(engine = Engine.CLAUDE, claudeModel = "claude-haiku-5-5") }
-        assertEquals("CLAUDE/claude-haiku-5-5", namer.suggest(image, "").suggestion.title)
+        // 저장된 이름 규칙도 고른 엔진까지 그대로 전달된다.
+        assertEquals("CLAUDE/claude-haiku-5-5/2", namer.suggest(image, "", listOf("가", "나")).suggestion.title)
 
         assertEquals(
             listOf(Triple(Engine.GEMINI, "g-dummy", "gemini-flash-latest"), Triple(Engine.CLAUDE, "c-dummy", "claude-haiku-5-5")),

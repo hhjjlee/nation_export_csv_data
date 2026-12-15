@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,6 +51,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.photorenamer.app.app
+import com.photorenamer.app.learn.TitleRules
 import com.photorenamer.app.naming.DateSource
 import com.photorenamer.app.naming.DateStyle
 import com.photorenamer.app.naming.FileNames
@@ -210,6 +212,13 @@ fun SettingsContent(
             ) { v -> onUpdate { it.copy(extraInstruction = v.trim()) } }
             Note("예: 영수증은 가게 이름과 금액을 넣어 줘 / 제목은 영어로")
 
+            Section("이름 규칙")
+            Note(
+                "AI가 제목을 지을 때 지키는 규칙이에요. 미리보기에서 AI가 지은 이름을 고쳐서 바꾸면, " +
+                    "고친 내용에서 규칙을 찾아 저장할지 물어봐요. 여기에 직접 적을 수도 있어요.",
+            )
+            TitleRulesSetting(settings.titleRules) { change -> onUpdate { it.copy(titleRules = change(it.titleRules)) } }
+
             Section("이름 바꿀 때 허용 창")
             ConsentSkipSetting(consentSkip, onOpenConsentSettings, onGrantConsentPermissions)
 
@@ -254,6 +263,106 @@ private fun ConsentSkipSetting(state: ConsentSkip, onOpenSystemSettings: () -> U
                 TextButton(onClick = onGrantPermissions) { Text("권한 허용") }
                 TextButton(onClick = onOpenSystemSettings) { Text("시스템 설정 열기") }
             }
+        }
+    }
+}
+
+/**
+ * 저장된 이름 규칙 목록. 직접 더하고, 고치고, 지울 수 있다. [onChange]는 지금 저장된 목록을 받아 새 목록을 돌려준다.
+ * 고칠 규칙은 목록의 그 자리에서 바로 글자 칸으로 바뀐다.
+ */
+@Composable
+private fun TitleRulesSetting(rules: List<String>, onChange: ((List<String>) -> List<String>) -> Unit) {
+    var editing by remember { mutableStateOf<String?>(null) }
+    if (rules.isEmpty()) Note("아직 저장된 규칙이 없어요.")
+    Column {
+        rules.forEach { rule ->
+            if (rule == editing) {
+                // 고치는 동안 목록이 달라졌을 수 있으니, 저장할 때 그 규칙의 자리를 다시 찾는다.
+                RuleEditor(
+                    rule = rule,
+                    others = rules - rule,
+                    onSave = { text ->
+                        onChange { current -> current.indexOf(rule).let { i -> if (i < 0) current else TitleRules.replace(current, i, text) } }
+                        editing = null
+                    },
+                    onDelete = {
+                        onChange { current -> TitleRules.remove(current, current.indexOf(rule)) }
+                        editing = null
+                    },
+                    onCancel = { editing = null },
+                )
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(rule, Modifier.weight(1f).padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                    IconButton(onClick = { editing = rule }) { Icon(Icons.Default.Edit, contentDescription = "규칙 고치기: $rule") }
+                }
+            }
+        }
+    }
+    Text(
+        "${rules.size} / ${TitleRules.MAX_COUNT}",
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (rules.size >= TitleRules.MAX_COUNT) {
+        Note("규칙은 ${TitleRules.MAX_COUNT}개까지 저장할 수 있어요. 새로 넣으려면 먼저 하나를 지워 주세요.")
+    } else {
+        NewRuleField(rules) { text -> onChange { TitleRules.add(it, listOf(text)) } }
+    }
+}
+
+/** 규칙으로 쓸 수 없는 글이면 그 이유를, 쓸 수 있으면 null을 준다. [others]는 이미 있는 다른 규칙들이다. */
+private fun ruleError(text: String, others: List<String>): String? = when {
+    TitleRules.length(TitleRules.clean(text)) > TitleRules.MAX_LENGTH -> "${TitleRules.MAX_LENGTH}자까지 쓸 수 있어요."
+    text.isNotBlank() && TitleRules.contains(others, text) -> "이미 있는 규칙이에요."
+    else -> null
+}
+
+@Composable
+private fun NewRuleField(rules: List<String>, onAdd: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    val error = ruleError(text, rules)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            label = { Text("새 규칙") },
+            placeholder = { Text("예: 영수증은 가게 이름 뒤에 금액을 붙인다") },
+            maxLines = 3,
+            isError = error != null,
+            supportingText = error?.let { { Text(it) } },
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(
+            onClick = {
+                onAdd(text)
+                text = ""
+            },
+            enabled = error == null && TitleRules.isValid(text),
+        ) { Text("추가") }
+    }
+}
+
+/** 목록 안에서 규칙 하나를 고치거나 지우는 칸. */
+@Composable
+private fun RuleEditor(rule: String, others: List<String>, onSave: (String) -> Unit, onDelete: () -> Unit, onCancel: () -> Unit) {
+    var text by remember(rule) { mutableStateOf(rule) }
+    val error = ruleError(text, others)
+    Column(Modifier.padding(vertical = 4.dp)) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            label = { Text("규칙 고치기") },
+            maxLines = 4,
+            isError = error != null,
+            supportingText = error?.let { { Text(it) } },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = { onSave(text) }, enabled = error == null && TitleRules.isValid(text)) { Text("규칙 저장") }
+            TextButton(onClick = onDelete) { Text("규칙 지우기", color = MaterialTheme.colorScheme.error) }
+            TextButton(onClick = onCancel) { Text("취소") }
         }
     }
 }

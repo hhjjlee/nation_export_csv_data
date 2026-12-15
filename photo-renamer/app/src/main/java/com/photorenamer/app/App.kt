@@ -11,6 +11,8 @@ import com.photorenamer.app.ai.SettingsNamer
 import com.photorenamer.app.history.AppDatabase
 import com.photorenamer.app.history.HistoryStore
 import com.photorenamer.app.history.RoomHistoryStore
+import com.photorenamer.app.learn.RuleLearner
+import com.photorenamer.app.learn.SettingsRuleLearner
 import com.photorenamer.app.media.BitmapImageEncoder
 import com.photorenamer.app.media.ImageSource
 import com.photorenamer.app.media.MediaGateway
@@ -34,7 +36,7 @@ private val Context.settingsStore by preferencesDataStore(
 
 /**
  * 앱 전체에서 하나만 쓰는 갤러리 접근·기록·설정.
- * 기기 없이는 돌릴 수 없는 부품(설정 저장, 사진 읽기, 제목 엔진)은 화면 흐름 테스트가 바꿔 끼울 수 있게 열어 둔다.
+ * 기기 없이는 돌릴 수 없는 부품(설정 저장, 사진 읽기, 제목 엔진, 규칙 엔진)은 화면 흐름 테스트가 바꿔 끼울 수 있게 열어 둔다.
  */
 open class App : Application() {
     /** 화면을 닫아도 끝까지 가야 하는 일(이름 바꾸기·되돌리기)에 쓴다. */
@@ -45,6 +47,9 @@ open class App : Application() {
     val history: HistoryStore by lazy { RoomHistoryStore(AppDatabase.open(this)) }
     open val settings: SettingsRepository by lazy { SettingsRepository(settingsStore, KeystoreCipher()) }
     open val namer: PhotoNamer by lazy { SettingsNamer(settings) }
+
+    /** 사용자가 고친 이름에서 이름 규칙을 찾는다. 제목을 짓는 것과 같은 엔진을 쓴다. */
+    open val ruleLearner: RuleLearner by lazy { SettingsRuleLearner(settings) }
 
     /** 다른 앱에서 넘겨받은 사진의 원본을 갤러리에서 찾는다. */
     val sharedPhotos: SharedPhotoResolver by lazy {

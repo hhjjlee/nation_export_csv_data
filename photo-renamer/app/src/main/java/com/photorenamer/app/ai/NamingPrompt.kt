@@ -35,11 +35,21 @@ date 규칙:
 
     private val IMAGE_EXTENSIONS = setOf(".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif", ".bmp")
 
-    /** 기본 지시문에 사용자가 설정에 적은 추가 지시를 덧붙인다. */
-    fun system(extraInstruction: String): String {
+    /** 기본 지시문에 사용자가 저장해 둔 이름 규칙과, 설정에 적은 추가 지시를 덧붙인다. */
+    fun system(extraInstruction: String, titleRules: List<String> = emptyList()): String {
+        val rules = titleRules.map { it.trim() }.filter { it.isNotEmpty() }
         val extra = extraInstruction.trim()
-        if (extra.isEmpty()) return SYSTEM
-        return "$SYSTEM\n\n사용자가 덧붙인 지시입니다. 위 title 규칙과 다르면 이 지시를 따르되, 답하는 형식은 바꾸지 않습니다:\n$extra"
+        return buildString {
+            append(SYSTEM)
+            if (rules.isNotEmpty()) {
+                append("\n\n사용자가 정한 이름 규칙입니다. 위 title 규칙과 다르면 이 규칙을 따르되, 답하는 형식은 바꾸지 않습니다:\n")
+                append(rules.joinToString("\n") { "- $it" })
+            }
+            if (extra.isNotEmpty()) {
+                append("\n\n사용자가 덧붙인 지시입니다. 위 title 규칙과 다르면 이 지시를 따르되, 답하는 형식은 바꾸지 않습니다:\n")
+                append(extra)
+            }
+        }
     }
 
     /** 모델 응답(JSON)을 해석한다. 제목은 파일 이름에 쓸 수 있게 정리해서 돌려준다. */

@@ -51,6 +51,27 @@ class NamingPromptTest {
 
     @Test fun system_blankExtraAddsNothing() = assertEquals(NamingPrompt.SYSTEM, NamingPrompt.system("   "))
 
+    // ── 사용자가 저장해 둔 이름 규칙 ──
+
+    @Test fun system_listsTheUsersTitleRules() {
+        val s = NamingPrompt.system("", listOf("영수증은 금액을 붙인다", "제목은 영어로 쓴다"))
+        assertTrue(s.startsWith(NamingPrompt.SYSTEM))
+        assertTrue(s.contains("사용자가 정한 이름 규칙"))
+        assertTrue(s.endsWith("- 영수증은 금액을 붙인다\n- 제목은 영어로 쓴다"))
+    }
+
+    @Test fun system_putsTheRulesBeforeTheExtraInstruction() {
+        val s = NamingPrompt.system("가게 이름은 줄이지 마", listOf("영수증은 금액을 붙인다"))
+        assertTrue(s.indexOf("- 영수증은 금액을 붙인다") in 1 until s.indexOf("가게 이름은 줄이지 마"))
+        assertTrue(s.endsWith("가게 이름은 줄이지 마"))
+    }
+
+    @Test fun system_ignoresBlankRules() =
+        assertEquals(NamingPrompt.SYSTEM, NamingPrompt.system("  ", listOf("", "   ")))
+
+    @Test fun system_withoutRules_isTheSameAsBefore() =
+        assertEquals(NamingPrompt.system("제목은 영어로"), NamingPrompt.system("제목은 영어로", emptyList()))
+
     @Test fun schema_requiresTitleAndDate() {
         val required = NamingPrompt.SCHEMA["required"]!!.jsonArray.map { it.jsonPrimitive.content }
         assertEquals(listOf("title", "date"), required)

@@ -53,7 +53,14 @@ data class RangePick(val start: String? = null)
  * 미리보기에 넘길 것: 고른(또는 넘겨받은) 사진과, 그 시점의 이름 규칙.
  * [notice]는 미리보기가 열릴 때 한 번 알려 줄 말(넘겨받으면서 빠진 사진이 있을 때 등)이다.
  */
-class PreviewSession(val photos: List<Photo>, val rules: NameRules, val extraInstruction: String, val notice: String? = null)
+class PreviewSession(
+    val photos: List<Photo>,
+    val rules: NameRules,
+    val extraInstruction: String,
+    val notice: String? = null,
+    /** 사용자가 저장해 둔 이름 규칙. */
+    val titleRules: List<String> = emptyList(),
+)
 
 sealed interface Prepared {
     data object Empty : Prepared
@@ -228,7 +235,7 @@ class GalleryViewModel(private val media: MediaGateway, private val settings: Se
         if (photos.isEmpty()) return Prepared.Empty
         val config = settings.settings.first()
         if (settings.apiKey(config.engine.keyType) == null) return Prepared.NeedKey(config.engine)
-        return Prepared.Ready(PreviewSession(photos, config.rules, config.extraInstruction))
+        return Prepared.Ready(PreviewSession(photos, config.rules, config.extraInstruction, titleRules = config.titleRules))
     }
 
     /** 앨범 목록. 최근 사진이 있는 앨범이 앞에 온다. */

@@ -24,8 +24,8 @@ class SettingsNamer(
     private val lock = Mutex()
     private var cached: Pair<Triple<Engine, String, String>, PhotoNamer>? = null
 
-    override suspend fun suggest(image: EncodedImage, extraInstruction: String): NamingResult =
-        current().suggest(image, extraInstruction)
+    override suspend fun suggest(image: EncodedImage, extraInstruction: String, titleRules: List<String>): NamingResult =
+        current().suggest(image, extraInstruction, titleRules)
 
     private suspend fun current(): PhotoNamer {
         val s = settings.settings.first()

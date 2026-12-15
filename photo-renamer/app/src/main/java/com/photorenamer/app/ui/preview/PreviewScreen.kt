@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -51,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -88,12 +90,14 @@ fun PreviewScreen(onBack: () -> Unit, onDone: () -> Unit, onOpenSettings: () -> 
         PreviewViewModel(
             session.photos, app.namer, app.images, app.media, app.history, session.rules, session.extraInstruction,
             workScope = app.scope, notice = session.notice,
+            titleRules = session.titleRules, learner = app.ruleLearner, ruleStore = app.settings,
         )
     }
     val state by vm.state.collectAsStateWithLifecycle()
     val phase by vm.phase.collectAsStateWithLifecycle()
     val consent by vm.consent.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
+    val learning by vm.learning.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(message) {
@@ -134,6 +138,9 @@ fun PreviewScreen(onBack: () -> Unit, onDone: () -> Unit, onOpenSettings: () -> 
         consentHint = consentHint,
         onOpenConsentSettings = { openManageMediaSettings(context) },
         fullAccess = remember { photoAccess(context) } == PhotoAccess.FULL,
+        learning = learning,
+        onSaveRules = vm::saveRules,
+        onDismissRules = vm::dismissRules,
     )
 }
 
@@ -155,6 +162,10 @@ fun PreviewContent(
     onOpenConsentSettings: () -> Unit = {},
     /** 갤러리의 모든 사진을 볼 수 있는지. 아니면 넘겨받은 사진의 원본을 못 찾았을 수 있다고 알려 준다. */
     fullAccess: Boolean = true,
+    /** 결과 창 아래쪽에 보여 줄 이름 규칙 제안. 사용자가 고른 것만 [onSaveRules]로 넘어온다. */
+    learning: Learning = Learning.None,
+    onSaveRules: (List<String>) -> Unit = {},
+    onDismissRules: () -> Unit = {},
 ) {
     val typing = WindowInsets.isImeVisible
     Scaffold(
@@ -206,7 +217,7 @@ fun PreviewContent(
                 }
             }
         }
-        is Phase.Done -> ResultDialog(phase.outcomes, consentHint, onOpenConsentSettings, onDone)
+        is Phase.Done -> ResultDialog(phase.outcomes, consentHint, onOpenConsentSettings, onDone, learning, onSaveRules, onDismissRules)
     }
 }
 
@@ -405,7 +416,15 @@ private fun RenameBar(state: PreviewState, phase: Phase, onRename: () -> Unit) {
 }
 
 @Composable
-private fun ResultDialog(outcomes: List<RenameOutcome>, consentHint: Boolean, onOpenConsentSettings: () -> Unit, onDone: () -> Unit) {
+private fun ResultDialog(
+    outcomes: List<RenameOutcome>,
+    consentHint: Boolean,
+    onOpenConsentSettings: () -> Unit,
+    onDone: () -> Unit,
+    learning: Learning,
+    onSaveRules: (List<String>) -> Unit,
+    onDismissRules: () -> Unit,
+) {
     val problems = remember(outcomes) { OutcomeText.problems(outcomes) }
     val note = remember(outcomes) { OutcomeText.renameNote(outcomes) }
     AlertDialog(
@@ -413,7 +432,7 @@ private fun ResultDialog(outcomes: List<RenameOutcome>, consentHint: Boolean, on
         title = { Text(OutcomeText.renameTitle(outcomes)) },
         text = {
             Column(
-                Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (note.isNotEmpty()) Text(note)
@@ -429,10 +448,67 @@ private fun ResultDialog(outcomes: List<RenameOutcome>, consentHint: Boolean, on
                     Text("매번 뜨는 허용 창을 없애려면 설정에서 켤 수 있어요.", style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = onOpenConsentSettings) { Text("허용 창 설정 열기") }
                 }
+                RuleLearning(learning, onSaveRules, onDismissRules)
             }
         },
         confirmButton = { TextButton(onClick = onDone) { Text("확인") } },
     )
+}
+
+/**
+ * 결과 창 아래쪽: 사용자가 고친 이름에서 찾은 이름 규칙을 보여 주고 저장할지 묻는다.
+ * 찾는 중이거나 실패해도 결과와 [확인]은 그대로다.
+ */
+@Composable
+private fun RuleLearning(learning: Learning, onSave: (List<String>) -> Unit, onDismiss: () -> Unit) {
+    if (learning == Learning.None) return
+    HorizontalDivider(Modifier.padding(top = 6.dp))
+    when (learning) {
+        Learning.None -> {}
+        Learning.Working -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+            Text("고친 이름에서 규칙을 찾는 중…", style = MaterialTheme.typography.bodySmall)
+        }
+        is Learning.Proposed -> ProposedRules(learning.rules, onSave, onDismiss)
+        is Learning.Saved -> Text(
+            if (learning.count > 0) "규칙 ${learning.count}개를 저장했어요. 설정의 '이름 규칙'에서 고치거나 지울 수 있어요."
+            else "새로 저장된 규칙이 없어요. 이미 있는 규칙이거나 자리가 없어요.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        is Learning.Notice -> Text(
+            learning.text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ProposedRules(rules: List<String>, onSave: (List<String>) -> Unit, onDismiss: () -> Unit) {
+    var checked by remember(rules) { mutableStateOf(rules.toSet()) }
+    Text("이런 규칙을 찾았어요", style = MaterialTheme.typography.titleSmall)
+    Text(
+        "고친 이름을 보고 찾은 규칙이에요. 저장하면 다음부터 AI가 이름을 지을 때 지켜요.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    rules.forEach { rule ->
+        val on = rule in checked
+        Row(
+            Modifier.fillMaxWidth()
+                .toggleable(value = on, role = Role.Checkbox, onValueChange = { checked = if (it) checked + rule else checked - rule })
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = on, onCheckedChange = null)
+            Text(rule, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // 보여 준 순서 그대로, 체크된 것만 넘긴다.
+        Button(onClick = { onSave(rules.filter { it in checked }) }, enabled = checked.isNotEmpty()) { Text("선택한 규칙 저장") }
+        TextButton(onClick = onDismiss) { Text("저장 안 함") }
+    }
 }
 
 private const val MAX_PROBLEMS = 30

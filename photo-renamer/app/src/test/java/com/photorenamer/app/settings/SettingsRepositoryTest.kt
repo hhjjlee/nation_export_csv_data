@@ -100,6 +100,55 @@ class SettingsRepositoryTest {
         assertTrue(SettingsRepository(store, ReverseBase64Cipher()).settings.first().consentHintSeen)
     }
 
+    // ── 이름 규칙 ──
+
+    @Test fun titleRules_areEmptyByDefault() = runTest {
+        assertEquals(emptyList<String>(), repo.settings.first().titleRules)
+        assertEquals(emptyList<String>(), repo.titleRules())
+    }
+
+    @Test fun titleRules_areRememberedAcrossReads() = runTest {
+        repo.update { it.copy(titleRules = listOf("영수증은 \"가게, 금액\" 순서로 쓴다", "제목은 영어로 쓴다")) }
+
+        val again = SettingsRepository(store, ReverseBase64Cipher())
+        assertEquals(listOf("영수증은 \"가게, 금액\" 순서로 쓴다", "제목은 영어로 쓴다"), again.settings.first().titleRules)
+        assertEquals(again.settings.first().titleRules, again.titleRules())
+    }
+
+    @Test fun addTitleRules_appendsNewOnes_andSaysHowMany() = runTest {
+        repo.update { it.copy(titleRules = listOf("제목은 영어로 쓴다")) }
+
+        val added = repo.addTitleRules(listOf("제목은 영어로 쓴다", " 영수증은  금액을 붙인다 "))
+
+        assertEquals(1, added)
+        assertEquals(listOf("제목은 영어로 쓴다", "영수증은 금액을 붙인다"), repo.titleRules())
+    }
+
+    @Test fun titleRules_neverExceedTheLimits_evenWhenWrittenDirectly() = runTest {
+        repo.update { it.copy(titleRules = (1..40).map { "규칙 $it" } + "가".repeat(500)) }
+
+        val rules = repo.titleRules()
+        assertEquals(com.photorenamer.app.learn.TitleRules.MAX_COUNT, rules.size)
+        assertTrue(rules.all { it.length <= com.photorenamer.app.learn.TitleRules.MAX_LENGTH })
+    }
+
+    @Test fun titleRules_thatCannotBeRead_areTreatedAsNone() = runTest {
+        store.edit { it[stringPreferencesKey("title_rules")] = "{이건 목록이 아님" }
+        assertEquals(emptyList<String>(), repo.titleRules())
+
+        store.edit { it[stringPreferencesKey("title_rules")] = """[1, {"a":"b"}, "쓸 수 있는 규칙", null]""" }
+        assertEquals(listOf("쓸 수 있는 규칙"), repo.titleRules())
+    }
+
+    /** 다른 설정을 바꿔도 규칙은 그대로 남는다. */
+    @Test fun titleRules_surviveOtherUpdates() = runTest {
+        repo.addTitleRules(listOf("제목은 영어로 쓴다"))
+
+        repo.update { it.copy(engine = Engine.CLAUDE) }
+
+        assertEquals(listOf("제목은 영어로 쓴다"), repo.titleRules())
+    }
+
     /** 폰의 키 저장소로 푸는 일은 느릴 수 있다. 사진마다 한 번씩 부르므로 화면을 그리는 스레드에서 하면 안 된다. */
     @Test fun apiKey_isDecryptedOffTheCallersThread() = runTest {
         var decryptThread: Thread? = null

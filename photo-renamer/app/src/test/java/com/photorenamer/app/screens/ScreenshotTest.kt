@@ -2,7 +2,11 @@ package com.photorenamer.app.screens
 
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.photorenamer.app.history.RecordState
 import com.photorenamer.app.history.RenameRecord
@@ -29,6 +33,7 @@ import com.photorenamer.app.ui.gallery.RangePick
 import com.photorenamer.app.ui.gallery.SelectionActions
 import com.photorenamer.app.ui.history.Batch
 import com.photorenamer.app.ui.history.HistoryContent
+import com.photorenamer.app.ui.preview.Learning
 import com.photorenamer.app.ui.preview.Phase
 import com.photorenamer.app.ui.preview.PreviewContent
 import com.photorenamer.app.ui.settings.SettingsContent
@@ -109,10 +114,12 @@ class ScreenshotTest {
     // ── 미리보기 ───────────────────────────────────────────────
 
     @Composable
-    private fun Preview(state: PreviewState, phase: Phase = Phase.Editing, fullAccess: Boolean = true) = PreviewContent(
+    private fun Preview(
+        state: PreviewState, phase: Phase = Phase.Editing, fullAccess: Boolean = true, learning: Learning = Learning.None,
+    ) = PreviewContent(
         state = state, phase = phase, snackbar = SnackbarHostState(),
         onBack = {}, onEdit = { _, _ -> }, onInclude = { _, _ -> }, onRetry = {}, onRetryFailed = {},
-        onRename = {}, onOpenSettings = {}, onDone = {}, fullAccess = fullAccess,
+        onRename = {}, onOpenSettings = {}, onDone = {}, fullAccess = fullAccess, learning = learning,
     )
 
     private val analyzing = PreviewState(
@@ -169,6 +176,26 @@ class ScreenshotTest {
                 ),
             ),
         )
+    }
+
+    // ── 고친 이름에서 찾은 규칙 ────────────────────────────────
+
+    private val twoRenamed = Phase.Done(
+        listOf(
+            RenameOutcome.Renamed("u1", photos[0].name, "카카오뱅크 이체 확인_2026-12-15.png"),
+            RenameOutcome.Renamed("u2", photos[1].name, "스타벅스 4500원 영수증_2026-12-10.jpg"),
+        ),
+    )
+    private val foundRules = listOf("영수증은 가게 이름 뒤에 금액을 붙인다", "스크린샷은 앱 이름을 앞에 쓴다")
+
+    @Test fun rules_searching() = shot("rules_searching") { Preview(finished, twoRenamed, learning = Learning.Working) }
+
+    @Test fun rules_proposed() = shot("rules_proposed") { Preview(finished, twoRenamed, learning = Learning.Proposed(foundRules)) }
+
+    @Test fun rules_saved() = shot("rules_saved") { Preview(finished, twoRenamed, learning = Learning.Saved(2)) }
+
+    @Test fun rules_notice() = shot("rules_notice") {
+        Preview(finished, twoRenamed, learning = Learning.Notice("고친 이름에서 규칙을 찾지 못했어요. 인터넷 연결을 확인해 주세요."))
     }
 
     // ── 다른 앱에서 넘겨받은 사진 ──────────────────────────────
@@ -285,12 +312,38 @@ class ScreenshotTest {
     @Config(qualifiers = "+h2400dp")
     fun settings_whole() = shot("settings_whole") {
         SettingsContent(
-            settings = AppSettings(engine = Engine.CLAUDE, extraInstruction = "영수증은 가게 이름과 금액을 넣어 줘"),
+            settings = AppSettings(engine = Engine.CLAUDE, extraInstruction = "영수증은 가게 이름과 금액을 넣어 줘", titleRules = foundRules),
             storedKeys = emptySet(), geminiModels = emptyList(),
             snackbar = SnackbarHostState(), onBack = {}, onUpdate = {}, onSaveKey = { _, _ -> }, onLoadGeminiModels = {},
             consentSkip = ConsentSkip.NEEDS_PERMISSION, onOpenConsentSettings = {}, onGrantConsentPermissions = {},
             today = LocalDate.of(2026, 12, 15),
         )
+    }
+
+    /** 규칙 하나를 고치는 중: 그 줄만 글자 칸으로 바뀐다. */
+    @Test
+    @Config(qualifiers = "+h2400dp")
+    fun settings_ruleEditing() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PhotoRenamerTheme {
+                SettingsContent(
+                    settings = AppSettings(titleRules = foundRules), storedKeys = setOf(ApiKeyType.GEMINI), geminiModels = emptyList(),
+                    snackbar = SnackbarHostState(), onBack = {}, onUpdate = {}, onSaveKey = { _, _ -> }, onLoadGeminiModels = {},
+                    consentSkip = ConsentSkip.ON, onOpenConsentSettings = {}, onGrantConsentPermissions = {},
+                    today = LocalDate.of(2026, 12, 15),
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithContentDescription("규칙 고치기: ${foundRules[0]}").performClick()
+        // 시계를 손으로 돌릴 때는, 다시 그린 내용이 자리를 잡도록 한 번 더 기다린다.
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(600)
+        // 고치는 칸이 실제로 열린 화면을 찍는지 확인하고 찍는다.
+        compose.onNodeWithText("규칙 저장").assertIsDisplayed()
+        captureScreenRoboImage("build/outputs/roborazzi/settings_rule_editing.png")
     }
 
     // ── 어두운 테마 ────────────────────────────────────────────

@@ -7,6 +7,10 @@ import com.photorenamer.app.ai.Suggestion
 import com.photorenamer.app.history.HistoryStore
 import com.photorenamer.app.history.RecordState
 import com.photorenamer.app.history.RenameRecord
+import com.photorenamer.app.learn.RuleLearner
+import com.photorenamer.app.learn.TitleCorrection
+import com.photorenamer.app.learn.TitleRuleStore
+import com.photorenamer.app.learn.TitleRules
 import com.photorenamer.app.media.CopyFolder
 import com.photorenamer.app.media.ImageSource
 import com.photorenamer.app.media.ImageUnreadable
@@ -141,13 +145,17 @@ class FakeImageSource(var unreadable: Set<String> = emptySet()) : ImageSource {
 class FakeNamer(private val answer: suspend (uri: String) -> NamingResult) : PhotoNamer {
     val calls = mutableListOf<String>()
     val instructions = mutableListOf<String>()
+
+    /** 요청마다 함께 받은 이름 규칙. */
+    val titleRules = mutableListOf<List<String>>()
     var maxActive = 0
         private set
     private var active = 0
 
-    override suspend fun suggest(image: EncodedImage, extraInstruction: String): NamingResult {
+    override suspend fun suggest(image: EncodedImage, extraInstruction: String, titleRules: List<String>): NamingResult {
         calls += image.base64
         instructions += extraInstruction
+        this.titleRules += titleRules
         active++
         maxActive = maxOf(maxActive, active)
         try {
@@ -169,5 +177,32 @@ class FakeSharedResolver(private val answers: Map<String, Photo?>) : SharedPhoto
         calls += sharedUri
         before(sharedUri)
         return answers[sharedUri]
+    }
+}
+
+/** 고친 제목을 받아 정해 둔 규칙을 답한다. 무엇을 받았는지 적어 둔다. */
+class FakeRuleLearner(
+    var answer: suspend (corrections: List<TitleCorrection>, existing: List<String>) -> List<String> = { _, _ -> emptyList() },
+) : RuleLearner {
+    /** 요청마다 (고친 제목들, 그때 저장되어 있던 규칙). */
+    val calls = mutableListOf<Pair<List<TitleCorrection>, List<String>>>()
+
+    override suspend fun learn(corrections: List<TitleCorrection>, existingRules: List<String>): List<String> {
+        calls += corrections to existingRules
+        return answer(corrections, existingRules)
+    }
+}
+
+/** 메모리 안의 이름 규칙 저장소. */
+class FakeRuleStore(initial: List<String> = emptyList()) : TitleRuleStore {
+    var saved: List<String> = initial
+    var failOnAdd: Exception? = null
+
+    override suspend fun titleRules(): List<String> = saved
+
+    override suspend fun addTitleRules(rules: List<String>): Int {
+        failOnAdd?.let { throw it }
+        val next = TitleRules.add(saved, rules)
+        return (next.size - saved.size).also { saved = next }
     }
 }

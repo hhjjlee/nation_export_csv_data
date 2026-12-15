@@ -42,7 +42,8 @@ class ProposalEngineTest {
         rules: NameRules = NameRules(),
         extra: String = "",
         concurrency: Int = 3,
-    ) = ProposalEngine(namer, images, media, rules, extra, SEOUL, { LocalDate.of(2026, 12, 15) }, concurrency)
+        titleRules: List<String> = emptyList(),
+    ) = ProposalEngine(namer, images, media, rules, extra, SEOUL, { LocalDate.of(2026, 12, 15) }, concurrency, titleRules)
 
     private fun ProposalEngine.item(uri: String) = state.value.items.first { it.photo.uri == uri }
 
@@ -69,6 +70,65 @@ class ProposalEngineTest {
         val namer = FakeNamer { result("제목") }
         engine(namer, extra = "영수증은 금액도 넣어 줘").analyze(listOf(p1))
         assertEquals(listOf("영수증은 금액도 넣어 줘"), namer.instructions)
+    }
+
+    /** 사용자가 저장해 둔 이름 규칙은 사진마다 AI에게 함께 전달한다. */
+    @Test fun analyze_passesTheSavedTitleRulesToEngine() = runTest {
+        val namer = FakeNamer { result("제목") }
+        engine(namer, titleRules = listOf("영수증은 금액을 붙인다")).analyze(listOf(p1, p2))
+        assertEquals(listOf(listOf("영수증은 금액을 붙인다"), listOf("영수증은 금액을 붙인다")), namer.titleRules)
+    }
+
+    @Test fun retry_passesTheSavedTitleRulesToo() = runTest {
+        var first = true
+        val namer = FakeNamer { if (first) { first = false; throw ApiError.Server(503) } else result("제목") }
+        val e = engine(namer, titleRules = listOf("영수증은 금액을 붙인다"))
+        e.analyze(listOf(p1))
+
+        e.retry("u1")
+
+        assertEquals(listOf("영수증은 금액을 붙인다"), namer.titleRules.last())
+    }
+
+    // ── 나중에 "고친 이름"을 가려내기 위해 기억해 두는 것 ──
+
+    @Test fun analyze_remembersTheAiTitleAndTheDateTheAppAdded() = runTest {
+        val e = engine(FakeNamer { result(titles.getValue(it)) })
+
+        e.analyze(listOf(p1))
+
+        assertEquals("스타벅스 영수증", e.item("u1").aiTitle)
+        assertEquals("2026-12-10", e.item("u1").dateText)
+    }
+
+    @Test fun analyze_withTheTitleOnlyPattern_remembersNoDate() = runTest {
+        val e = engine(FakeNamer { result("스타벅스 영수증") }, rules = NameRules(pattern = NamePattern.TITLE_ONLY))
+
+        e.analyze(listOf(p1))
+
+        assertEquals("", e.item("u1").dateText)
+    }
+
+    @Test fun edit_keepsTheAiTitle() = runTest {
+        val e = engine(FakeNamer { result(titles.getValue(it)) })
+        e.analyze(listOf(p1))
+
+        e.edit("u1", "스타벅스 영수증 4500원_2026-12-10")
+
+        assertEquals("스타벅스 영수증", e.item("u1").aiTitle)
+    }
+
+    /** 실패한 사진에 이름을 손으로 적은 뒤 다시 시도해 AI가 답해도, 그 이름은 "AI의 이름을 고친 것"이 아니다. */
+    @Test fun aiAnswerThatArrivesAfterTheUserTyped_isNotRememberedAsAnAiTitle() = runTest {
+        var first = true
+        val e = engine(FakeNamer { if (first) { first = false; throw ApiError.Server(503) } else result("스타벅스 영수증") })
+        e.analyze(listOf(p1))
+        e.edit("u1", "가족 사진")
+
+        e.retry("u1")
+
+        assertEquals("가족 사진", e.item("u1").base)
+        assertNull(e.item("u1").aiTitle)
     }
 
     @Test fun analyze_ignoresDateWrittenInPhoto_byDefault() = runTest {

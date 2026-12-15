@@ -3,15 +3,16 @@ package com.photorenamer.app.testing
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.photorenamer.app.App
 import com.photorenamer.app.ai.PhotoNamer
+import com.photorenamer.app.learn.RuleLearner
 import com.photorenamer.app.media.ImageSource
 import com.photorenamer.app.settings.SettingsRepository
 import java.io.File
 
 /**
- * 화면 흐름 테스트용 앱. 기기 없이는 쓸 수 없는 세 가지만 바꿔 끼운다:
+ * 화면 흐름 테스트용 앱. 기기 없이는 쓸 수 없는 것만 바꿔 끼운다:
  * - 설정: 폰의 키 저장소 대신 테스트용 암호화를 쓰고, 테스트마다 새 파일에 저장한다.
  * - 사진 읽기: 이미지를 풀지 않고 주소만 넘긴다.
- * - 제목 엔진: 네트워크로 나가지 않고 정해 둔 제목을 준다.
+ * - 제목 엔진·규칙 엔진: 네트워크로 나가지 않고 정해 둔 답을 준다.
  * 갤러리 연동·원본 찾기·사본 저장·기록은 진짜 그대로다.
  */
 class TestApp : App() {
@@ -24,4 +25,8 @@ class TestApp : App() {
     val titles = HashMap<String, String>()
     var defaultTitle = "모임 안내"
     override val namer: PhotoNamer = FakeNamer { uri -> result(titles[uri] ?: defaultTitle) }
+
+    /** 고친 이름에서 규칙을 찾는 엔진. 답은 테스트가 정한다(기본은 "찾은 규칙 없음"). */
+    val learner = FakeRuleLearner()
+    override val ruleLearner: RuleLearner get() = learner
 }

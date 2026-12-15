@@ -58,6 +58,18 @@ class ClaudeNamerTest {
         assertTrue(req.headers["anthropic-beta"]!!.contains("server-side-fallback-2026-07-01"))
     }
 
+    @Test fun titleRules_areSentInTheSystemPrompt() = runTest {
+        enqueueMessage("claude-opus-5-5", """[{"type":"text","text":"{\"title\":\"스타벅스 영수증 4500원\",\"date\":\"\"}"}]""", "end_turn")
+
+        namer().suggest(image, "", listOf("영수증은 가게 이름 뒤에 금액을 붙인다"))
+
+        val body = Json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject
+        assertEquals(
+            NamingPrompt.system("", listOf("영수증은 가게 이름 뒤에 금액을 붙인다")),
+            body["system"]!!.jsonArray.single().jsonObject["text"]!!.jsonPrimitive.content,
+        )
+    }
+
     @Test fun haiku_omitsFallbacks() = runTest {
         enqueueMessage("claude-haiku-5-5", """[{"type":"text","text":"{\"title\":\"제주 일출\",\"date\":\"\"}"}]""", "end_turn")
         namer("claude-haiku-5-5").suggest(image, "")

@@ -88,7 +88,7 @@ class SharedIntakeViewModel(
         _state.value = if (settings.apiKey(config.engine.keyType) == null) {
             IntakeState.NeedKey(config.engine)
         } else {
-            IntakeState.Ready(PreviewSession(photos, config.rules, config.extraInstruction, notice()))
+            IntakeState.Ready(PreviewSession(photos, config.rules, config.extraInstruction, notice(), config.titleRules))
         }
     }
 
