@@ -61,12 +61,15 @@ import com.photorenamer.app.model.TokenUsage
 import com.photorenamer.app.naming.FileNames
 import com.photorenamer.app.rename.ItemStatus
 import com.photorenamer.app.rename.OutcomeText
+import com.photorenamer.app.rename.PreviewText
 import com.photorenamer.app.rename.PreviewState
 import com.photorenamer.app.rename.ProposalItem
 import com.photorenamer.app.rename.RenameOutcome
 import com.photorenamer.app.ui.ConsentSkip
 import com.photorenamer.app.ui.Thumbnail
 import com.photorenamer.app.ui.WriteConsentEffect
+import com.photorenamer.app.ui.gallery.PhotoAccess
+import com.photorenamer.app.ui.gallery.photoAccess
 import com.photorenamer.app.ui.openManageMediaSettings
 import com.photorenamer.app.ui.readConsentSkip
 import java.util.Locale
@@ -84,7 +87,7 @@ fun PreviewScreen(onBack: () -> Unit, onDone: () -> Unit, onOpenSettings: () -> 
     val vm: PreviewViewModel = viewModel {
         PreviewViewModel(
             session.photos, app.namer, app.images, app.media, app.history, session.rules, session.extraInstruction,
-            workScope = app.scope,
+            workScope = app.scope, notice = session.notice,
         )
     }
     val state by vm.state.collectAsStateWithLifecycle()
@@ -130,6 +133,7 @@ fun PreviewScreen(onBack: () -> Unit, onDone: () -> Unit, onOpenSettings: () -> 
         onDone = onDone,
         consentHint = consentHint,
         onOpenConsentSettings = { openManageMediaSettings(context) },
+        fullAccess = remember { photoAccess(context) } == PhotoAccess.FULL,
     )
 }
 
@@ -149,6 +153,8 @@ fun PreviewContent(
     /** 결과 창에 "허용 창을 없앨 수 있다"는 안내를 보여 줄지. */
     consentHint: Boolean = false,
     onOpenConsentSettings: () -> Unit = {},
+    /** 갤러리의 모든 사진을 볼 수 있는지. 아니면 넘겨받은 사진의 원본을 못 찾았을 수 있다고 알려 준다. */
+    fullAccess: Boolean = true,
 ) {
     val typing = WindowInsets.isImeVisible
     Scaffold(
@@ -168,6 +174,7 @@ fun PreviewContent(
         Column(Modifier.fillMaxSize().padding(padding)) {
             ProgressHeader(state, onRetryFailed)
             if (state.authFailed) AuthBanner(onOpenSettings, onRetryFailed)
+            PreviewText.copyNotice(state.copyItems, fullAccess)?.let { CopyNotice(it) }
             HorizontalDivider()
             LazyColumn(Modifier.fillMaxSize()) {
                 items(state.items, key = { it.photo.uri }) { item ->
@@ -195,7 +202,7 @@ fun PreviewContent(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
-                    Text("이름을 바꾸는 중…")
+                    Text(PreviewText.working(state.renameCount, state.copyCount))
                 }
             }
         }
@@ -244,6 +251,19 @@ private fun AuthBanner(onOpenSettings: () -> Unit, onRetryFailed: () -> Unit) {
     }
 }
 
+/** 갤러리에 원본이 없어 사본으로 저장될 사진이 있다는 안내. */
+@Composable
+private fun CopyNotice(text: String) {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+        )
+    }
+}
+
 @Composable
 private fun ProposalRow(
     item: ProposalItem,
@@ -257,13 +277,17 @@ private fun ProposalRow(
     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.Top) {
         Thumbnail(item.photo.uri, Modifier.padding(top = 2.dp).size(56.dp).clip(RoundedCornerShape(6.dp)))
         Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                item.photo.name,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.MiddleEllipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    item.photo.name,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (item.photo.copy) CopyBadge()
+            }
             when (item.status) {
                 ItemStatus.WAITING -> Text(
                     "대기 중",
@@ -298,6 +322,20 @@ private fun ProposalRow(
             checked = item.included,
             onCheckedChange = onInclude,
             enabled = editable && settled && item.base.isNotBlank(),
+        )
+    }
+}
+
+/** 이 사진은 이름을 바꾸는 것이 아니라 새 이름의 사본으로 저장된다는 표시. */
+@Composable
+private fun CopyBadge() {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(4.dp)) {
+        Text(
+            "사본으로 저장",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
 }
@@ -360,13 +398,7 @@ private fun RenameBar(state: PreviewState, phase: Phase, onRename: () -> Unit) {
                 enabled = phase == Phase.Editing && !state.analyzing && count > 0,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    when {
-                        state.analyzing -> "분석이 끝나면 바꿀 수 있어요"
-                        count == 0 -> "바꿀 사진이 없어요"
-                        else -> "${count}장 이름 바꾸기"
-                    },
-                )
+                Text(if (state.analyzing) "분석이 끝나면 바꿀 수 있어요" else PreviewText.confirm(state.renameCount, state.copyCount))
             }
         }
     }

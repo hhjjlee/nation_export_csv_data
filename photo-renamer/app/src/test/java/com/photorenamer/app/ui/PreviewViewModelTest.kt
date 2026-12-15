@@ -266,4 +266,19 @@ class PreviewViewModelTest {
 
         assertEquals(listOf("모임 안내_2026-11-03.jpg"), copies())
     }
+
+    /** 넘겨받을 때 빠진 사진이 있으면, 미리보기가 열리자마자 한 번 알려 준다. */
+    @Test fun noticeFromTheIntake_isShownOnce_whenThePreviewOpens() = runTest {
+        val vm = PreviewViewModel(
+            photos = listOf(shared1), namer = FakeNamer { result("모임 안내") }, images = FakeImageSource(), media = media, history = history,
+            rules = NameRules(), extraInstruction = "", zone = SEOUL, workScope = CoroutineScope(main.dispatcher),
+            notice = "이미지가 아니거나 열 수 없는 1개는 받지 않았어요.",
+        )
+
+        assertEquals("이미지가 아니거나 열 수 없는 1개는 받지 않았어요.", vm.message.value)
+    }
+
+    @Test fun withoutANotice_thePreviewOpensQuietly() = runTest {
+        assertNull(vm().message.value)
+    }
 }

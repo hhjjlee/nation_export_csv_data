@@ -46,6 +46,8 @@ class PreviewViewModel(
     extraInstruction: String,
     zone: ZoneId = ZoneId.systemDefault(),
     private val workScope: CoroutineScope,
+    /** 화면이 열릴 때 한 번 알려 줄 말. */
+    notice: String? = null,
 ) : ViewModel() {
     private val engine = ProposalEngine(namer, images, media, rules, extraInstruction, zone)
     private val executor = RenameExecutor(media, history)
@@ -55,7 +57,7 @@ class PreviewViewModel(
     val consent = MutableStateFlow<ConsentRequest?>(null)
 
     /** 한 번 보여 주고 지우는 안내 문구. */
-    val message = MutableStateFlow<String?>(null)
+    val message = MutableStateFlow(notice)
 
     /** 허용을 기다리는 이름 바꾸기. 사용자가 본 미리보기 그대로다. */
     private var pending: List<PlannedRename>? = null

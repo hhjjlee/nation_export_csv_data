@@ -51,6 +51,15 @@ data class PreviewState(
 ) {
     val analyzing: Boolean get() = items.any { it.status == ItemStatus.WAITING || it.status == ItemStatus.ANALYZING }
     val done: Int get() = items.count { it.status == ItemStatus.READY || it.status == ItemStatus.FAILED }
+
+    /** 확인을 누르면 사본으로 저장될 사진 수. */
+    val copyCount: Int get() = items.count { it.photo.copy && it.photo.uri in finalNames }
+
+    /** 확인을 누르면 이름이 바뀔 사진 수. */
+    val renameCount: Int get() = finalNames.size - copyCount
+
+    /** 갤러리에 원본이 없는 사진 수. 뺐는지와는 상관없다. */
+    val copyItems: Int get() = items.count { it.photo.copy }
 }
 
 /**

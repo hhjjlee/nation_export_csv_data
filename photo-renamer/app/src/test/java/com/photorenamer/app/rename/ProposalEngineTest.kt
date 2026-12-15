@@ -385,4 +385,23 @@ class ProposalEngineTest {
 
         assertEquals(listOf(false, true), e.plans().map { it.copy })
     }
+
+    /** 확인 버튼과 안내 문구가 쓰는 수: 이름을 바꿀 사진, 사본으로 저장할 사진, 원본이 없는 사진. */
+    @Test fun state_countsRenamesAndCopiesSeparately() = runTest {
+        val e = engine(FakeNamer { result(if (it == "u1") "스타벅스 영수증" else "모임 안내") })
+        val shared2 = shared.copy(uri = "content://other.app/2", name = "KakaoTalk_2.png")
+
+        e.analyze(listOf(p1, shared, shared2))
+
+        assertEquals(1, e.state.value.renameCount)
+        assertEquals(2, e.state.value.copyCount)
+        assertEquals(2, e.state.value.copyItems)
+
+        // 뺀 사진은 저장할 수에서 빠지지만, "원본이 없는 사진"이라는 사실은 그대로다.
+        e.setIncluded(shared2.uri, false)
+
+        assertEquals(1, e.state.value.renameCount)
+        assertEquals(1, e.state.value.copyCount)
+        assertEquals(2, e.state.value.copyItems)
+    }
 }

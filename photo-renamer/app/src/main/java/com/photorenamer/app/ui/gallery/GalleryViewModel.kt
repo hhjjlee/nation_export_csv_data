@@ -49,8 +49,11 @@ data class GalleryState(
 /** 범위 선택: 시작 사진과 끝 사진을 차례로 누른다. [start]는 먼저 누른 사진이고, 아직 누르지 않았으면 null. */
 data class RangePick(val start: String? = null)
 
-/** 미리보기에 넘길 것: 고른 사진과, 그 시점의 이름 규칙. */
-class PreviewSession(val photos: List<Photo>, val rules: NameRules, val extraInstruction: String)
+/**
+ * 미리보기에 넘길 것: 고른(또는 넘겨받은) 사진과, 그 시점의 이름 규칙.
+ * [notice]는 미리보기가 열릴 때 한 번 알려 줄 말(넘겨받으면서 빠진 사진이 있을 때 등)이다.
+ */
+class PreviewSession(val photos: List<Photo>, val rules: NameRules, val extraInstruction: String, val notice: String? = null)
 
 sealed interface Prepared {
     data object Empty : Prepared

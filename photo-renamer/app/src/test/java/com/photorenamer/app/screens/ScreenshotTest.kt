@@ -6,6 +6,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.photorenamer.app.history.RecordState
 import com.photorenamer.app.history.RenameRecord
+import com.photorenamer.app.media.CopyFolder
+import com.photorenamer.app.media.Photo
 import com.photorenamer.app.model.TokenUsage
 import com.photorenamer.app.rename.ItemStatus
 import com.photorenamer.app.rename.PreviewState
@@ -30,6 +32,8 @@ import com.photorenamer.app.ui.history.HistoryContent
 import com.photorenamer.app.ui.preview.Phase
 import com.photorenamer.app.ui.preview.PreviewContent
 import com.photorenamer.app.ui.settings.SettingsContent
+import com.photorenamer.app.ui.shared.IntakeState
+import com.photorenamer.app.ui.shared.SharedIntakeContent
 import com.photorenamer.app.ui.theme.PhotoRenamerTheme
 import java.time.LocalDate
 import org.junit.Rule
@@ -105,10 +109,10 @@ class ScreenshotTest {
     // ── 미리보기 ───────────────────────────────────────────────
 
     @Composable
-    private fun Preview(state: PreviewState, phase: Phase = Phase.Editing) = PreviewContent(
+    private fun Preview(state: PreviewState, phase: Phase = Phase.Editing, fullAccess: Boolean = true) = PreviewContent(
         state = state, phase = phase, snackbar = SnackbarHostState(),
         onBack = {}, onEdit = { _, _ -> }, onInclude = { _, _ -> }, onRetry = {}, onRetryFailed = {},
-        onRename = {}, onOpenSettings = {}, onDone = {},
+        onRename = {}, onOpenSettings = {}, onDone = {}, fullAccess = fullAccess,
     )
 
     private val analyzing = PreviewState(
@@ -167,6 +171,59 @@ class ScreenshotTest {
         )
     }
 
+    // ── 다른 앱에서 넘겨받은 사진 ──────────────────────────────
+
+    private fun sharedPhoto(n: Int, name: String) = Photo(
+        "content://com.other.app/photos/$n", name, CopyFolder.KEY, CopyFolder.ALBUM,
+        takenMs = seoulNoonMs(2026, 11, 3), modifiedSec = 0, addedSec = 0, copy = true,
+    )
+
+    /** 갤러리에서 원본을 찾은 사진 한 장과, 원본이 없어 사본으로 저장될 사진 두 장. */
+    private val sharedMixed = PreviewState(
+        items = listOf(
+            ProposalItem(photos[1], ItemStatus.READY, "스타벅스 영수증_2026-12-14", included = true),
+            ProposalItem(sharedPhoto(1, "KakaoTalk_20261103_184512345.jpg"), ItemStatus.READY, "동창회 모임 안내_2026-11-03", included = true),
+            ProposalItem(sharedPhoto(2, "image.png"), ItemStatus.READY, "택배 배송 조회 화면_2026-11-03", included = true),
+        ),
+        usage = TokenUsage(3_720, 141),
+        finalNames = mapOf(
+            "u2" to "스타벅스 영수증_2026-12-14.jpg",
+            "content://com.other.app/photos/1" to "동창회 모임 안내_2026-11-03.jpg",
+            "content://com.other.app/photos/2" to "택배 배송 조회 화면_2026-11-03 (2).png",
+        ),
+    )
+
+    @Test fun shared_preview() = shot("shared_preview") { Preview(sharedMixed) }
+
+    @Test fun shared_previewPartialAccess() = shot("shared_preview_partial_access") {
+        Preview(sharedMixed.copy(items = sharedMixed.items.drop(1), finalNames = sharedMixed.finalNames - "u2"), fullAccess = false)
+    }
+
+    @Test fun shared_done() = shot("shared_done") {
+        Preview(
+            sharedMixed,
+            Phase.Done(
+                listOf(
+                    RenameOutcome.Renamed("u2", photos[1].name, "스타벅스 영수증_2026-12-14.jpg"),
+                    RenameOutcome.Copied("content://com.other.app/photos/1", "KakaoTalk_20261103_184512345.jpg", "동창회 모임 안내_2026-11-03.jpg", "g1"),
+                    RenameOutcome.Copied("content://com.other.app/photos/2", "image.png", "택배 배송 조회 화면_2026-11-03 (2).png", "g2"),
+                ),
+            ),
+        )
+    }
+
+    @Test fun shared_checking() = shot("shared_checking") {
+        SharedIntakeContent(IntakeState.Checking(done = 3, total = 8), onHome = {}, onOpenSettings = {})
+    }
+
+    @Test fun shared_empty() = shot("shared_empty") {
+        SharedIntakeContent(IntakeState.Empty, onHome = {}, onOpenSettings = {})
+    }
+
+    @Test fun shared_needKey() = shot("shared_need_key") {
+        SharedIntakeContent(IntakeState.NeedKey(Engine.GEMINI), onHome = {}, onOpenSettings = {})
+    }
+
     // ── 기록 ───────────────────────────────────────────────────
 
     @Composable
@@ -195,6 +252,23 @@ class ScreenshotTest {
     }
 
     @Test fun history_empty() = shot("history_empty") { History(emptyList()) }
+
+    /** 한 묶음에 이름을 바꾼 사진과 사본으로 저장한 사진이 섞인 기록. 사본에는 되돌리기가 없다. */
+    @Test fun history_withCopies() = shot("history_with_copies") {
+        val today = seoulNoonMs(LocalDate.now(SEOUL).year, 12, 15)
+        History(
+            listOf(
+                Batch(
+                    3, today,
+                    listOf(
+                        RenameRecord(5, 3, "u2", photos[1].name, "스타벅스 영수증_2026-12-14.jpg", today),
+                        RenameRecord(6, 3, "g1", "KakaoTalk_20261103_184512345.jpg", "동창회 모임 안내_2026-11-03.jpg", today, RecordState.COPIED),
+                    ),
+                ),
+                Batch(2, today, listOf(RenameRecord(4, 2, "g2", "image.png", "택배 배송 조회 화면_2026-11-03.png", today, RecordState.COPIED))),
+            ),
+        )
+    }
 
     // ── 설정 ───────────────────────────────────────────────────
 
