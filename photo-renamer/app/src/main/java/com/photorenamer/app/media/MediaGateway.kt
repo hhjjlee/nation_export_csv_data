@@ -18,7 +18,10 @@ data class Photo(
     val modifiedSec: Long,
     /** 갤러리에 추가된 시각(epoch 초). */
     val addedSec: Long,
-)
+) {
+    /** 목록을 최신순으로 늘어놓고 날짜별로 묶는 데 쓰는 시각(epoch ms): 촬영 시각, 없으면(스크린샷·내려받은 이미지) 수정 시각. */
+    val shownMs: Long get() = takenMs ?: (modifiedSec * 1000)
+}
 
 /** 기기의 갤러리. 실제 구현은 MediaStore이고, 테스트에서는 메모리 구현으로 바꾼다. */
 interface MediaGateway {

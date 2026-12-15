@@ -23,6 +23,8 @@ import com.photorenamer.app.ui.gallery.Album
 import com.photorenamer.app.ui.gallery.GalleryContent
 import com.photorenamer.app.ui.gallery.GalleryState
 import com.photorenamer.app.ui.gallery.PhotoAccess
+import com.photorenamer.app.ui.gallery.RangePick
+import com.photorenamer.app.ui.gallery.SelectionActions
 import com.photorenamer.app.ui.history.Batch
 import com.photorenamer.app.ui.history.HistoryContent
 import com.photorenamer.app.ui.preview.Phase
@@ -61,8 +63,8 @@ class ScreenshotTest {
     private val shots = "external_primary:Pictures/Screenshots/"
     private val cam = "external_primary:DCIM/Camera/"
     private val photos = listOf(
-        photo("u1", "Screenshot_20261215-143022.png", shots).copy(albumName = "Screenshots"),
-        photo("u2", "IMG_1234.jpg", cam).copy(albumName = "Camera"),
+        photo("u1", "Screenshot_20261215-143022.png", shots, seoulNoonMs(2026, 12, 15)).copy(albumName = "Screenshots"),
+        photo("u2", "IMG_1234.jpg", cam, seoulNoonMs(2026, 12, 14)).copy(albumName = "Camera"),
         photo("u3", "KakaoTalk_20261210_091533.jpg", cam).copy(albumName = "Camera"),
         photo("u4", "스타벅스 영수증_2026-12-10.jpg", cam).copy(albumName = "Camera"),
         photo("u5", "IMG_1236.jpg", cam).copy(albumName = "Camera"),
@@ -73,8 +75,10 @@ class ScreenshotTest {
     @Composable
     private fun Gallery(state: GalleryState, access: PhotoAccess) = GalleryContent(
         state = state, engine = Engine.GEMINI, access = access, snackbar = SnackbarHostState(),
-        onToggle = {}, onShowAlbum = {}, onClearSelection = {}, onName = {}, onRequestAccess = {},
+        onTap = {}, select = SelectionActions({}, {}, {}, {}, {}, {}, {}),
+        onShowAlbum = {}, onClearSelection = {}, onName = {}, onRequestAccess = {},
         onOpenAppSettings = {}, onOpenHistory = {}, onOpenSettings = {},
+        zone = SEOUL, today = LocalDate.of(2026, 12, 15),
     )
 
     private val loaded = GalleryState(
@@ -83,6 +87,12 @@ class ScreenshotTest {
     )
 
     @Test fun gallery() = shot("gallery") { Gallery(loaded.copy(selected = setOf("u1", "u3")), PhotoAccess.FULL) }
+
+    @Test fun gallery_rangeStart() = shot("gallery_range_start") { Gallery(loaded.copy(range = RangePick()), PhotoAccess.FULL) }
+
+    @Test fun gallery_rangeEnd() = shot("gallery_range_end") {
+        Gallery(loaded.copy(selected = setOf("u1"), range = RangePick("u3")), PhotoAccess.FULL)
+    }
 
     @Test fun gallery_album() = shot("gallery_album") { Gallery(loaded.copy(album = cam), PhotoAccess.PARTIAL) }
 

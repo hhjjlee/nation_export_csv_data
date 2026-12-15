@@ -170,6 +170,293 @@ class GalleryViewModelTest {
         assertEquals(setOf("u2"), vm.state.value.selected)
     }
 
+    // ── 여러 장 한 번에 선택 ───────────────────────────────────
+
+    private val max = GalleryViewModel.MAX_SELECTION
+
+    /** u1 … uN, 화면에 보이는 순서 그대로. */
+    private fun manyLoaded(count: Int): GalleryViewModel {
+        val vm = vm(FakeMediaGateway((1..count).map { photo("u$it", "IMG_$it.jpg") }))
+        vm.refresh()
+        return vm
+    }
+
+    private fun uris(range: IntProgression) = range.map { "u$it" }.toSet()
+
+    @Test fun toggleAll_selectsEveryPhotoOfTheShownAlbum() = runTest {
+        val vm = loaded()
+        vm.showAlbum(cam)
+
+        vm.toggleAll()
+
+        assertEquals(setOf("u2", "u3"), vm.state.value.selected)
+    }
+
+    @Test fun toggleAll_whenAllAreSelected_deselectsOnlyThose() = runTest {
+        val vm = loaded()
+        vm.toggle("u1")
+        vm.showAlbum(cam)
+        vm.toggleAll()
+
+        vm.toggleAll()
+
+        assertEquals(setOf("u1"), vm.state.value.selected)
+    }
+
+    @Test fun toggleAll_beyondTheLimit_takesTheFirstOnesInOrder_andSaysSo() = runTest {
+        val vm = manyLoaded(150)
+
+        vm.toggleAll()
+
+        assertEquals(uris(1..max), vm.state.value.selected)
+        assertNotNull(vm.message.value)
+    }
+
+    @Test fun toggleAll_fillsUpToTheLimit_keepingWhatWasSelected() = runTest {
+        val vm = manyLoaded(150)
+        vm.toggle("u150")
+
+        vm.toggleAll()
+
+        assertEquals(uris(1 until max) + "u150", vm.state.value.selected)
+    }
+
+    /** 상한 때문에 "모두 선택됨"이 될 수 없는 묶음도, 한 번 더 누르면 풀 수 있어야 한다. */
+    @Test fun toggleAll_whenTheLimitIsReached_deselectsWhatIsSelectedThere() = runTest {
+        val vm = manyLoaded(150)
+        vm.toggleAll()
+
+        vm.toggleAll()
+
+        assertTrue(vm.state.value.selected.isEmpty())
+    }
+
+    @Test fun toggleGroup_selectsAndDeselectsThatGroupOnly() = runTest {
+        val vm = manyLoaded(10)
+        vm.toggle("u9")
+
+        vm.toggleGroup(listOf("u2", "u3", "u4"))
+        assertEquals(setOf("u9", "u2", "u3", "u4"), vm.state.value.selected)
+
+        vm.toggleGroup(listOf("u2", "u3", "u4"))
+        assertEquals(setOf("u9"), vm.state.value.selected)
+    }
+
+    @Test fun toggleGroup_partlySelected_selectsTheRest() = runTest {
+        val vm = manyLoaded(10)
+        vm.toggle("u3")
+
+        vm.toggleGroup(listOf("u2", "u3", "u4"))
+
+        assertEquals(setOf("u2", "u3", "u4"), vm.state.value.selected)
+    }
+
+    @Test fun toggleGroup_ignoresPhotosThatAreNotShown() = runTest {
+        val vm = loaded()
+        vm.showAlbum(cam)
+
+        vm.toggleGroup(listOf("u1", "u2", "없는 사진"))
+
+        assertEquals(setOf("u2"), vm.state.value.selected)
+    }
+
+    @Test fun drag_selectsFromTheFirstPhotoToTheCurrentOne() = runTest {
+        val vm = manyLoaded(10)
+
+        vm.dragStart("u3")
+        assertEquals(setOf("u3"), vm.state.value.selected)
+
+        vm.dragTo("u6")
+        assertEquals(uris(3..6), vm.state.value.selected)
+    }
+
+    @Test fun drag_backwards_selectsTowardsTheTop() = runTest {
+        val vm = manyLoaded(10)
+
+        vm.dragStart("u5")
+        vm.dragTo("u2")
+
+        assertEquals(uris(2..5), vm.state.value.selected)
+    }
+
+    /** 손가락을 되돌리면, 범위에서 빠진 사진은 끌기 전 상태로 돌아간다. */
+    @Test fun drag_shrinking_putsPhotosBackAsTheyWere() = runTest {
+        val vm = manyLoaded(10)
+        vm.toggle("u5")
+
+        vm.dragStart("u3")
+        vm.dragTo("u7")
+        assertEquals(uris(3..7), vm.state.value.selected)
+
+        vm.dragTo("u4")
+        assertEquals(setOf("u3", "u4", "u5"), vm.state.value.selected)
+    }
+
+    @Test fun drag_acrossTheStart_keepsOnlyTheNewSide() = runTest {
+        val vm = manyLoaded(10)
+
+        vm.dragStart("u5")
+        vm.dragTo("u8")
+        vm.dragTo("u3")
+
+        assertEquals(uris(3..5), vm.state.value.selected)
+    }
+
+    @Test fun drag_usesTheOrderOfTheShownAlbum() = runTest {
+        val mixed = FakeMediaGateway(
+            listOf(
+                ph("c1", "IMG_1.jpg", cam, "Camera"),
+                ph("s1", "Screenshot_1.png", shots, "Screenshots"),
+                ph("c2", "IMG_2.jpg", cam, "Camera"),
+                ph("s2", "Screenshot_2.png", shots, "Screenshots"),
+                ph("c3", "IMG_3.jpg", cam, "Camera"),
+            ),
+        )
+        val vm = vm(mixed)
+        vm.refresh()
+        vm.showAlbum(cam)
+
+        vm.dragStart("c1")
+        vm.dragTo("c3")
+
+        assertEquals(setOf("c1", "c2", "c3"), vm.state.value.selected)
+    }
+
+    @Test fun drag_beyondTheLimit_keepsTheOnesNearestTheStart_andSaysSoOnce() = runTest {
+        val vm = manyLoaded(150)
+
+        vm.dragStart("u1")
+        vm.dragTo("u150")
+        assertEquals(uris(1..max), vm.state.value.selected)
+        assertNotNull(vm.message.value)
+
+        vm.message.value = null
+        vm.dragTo("u149")
+        assertEquals(uris(1..max), vm.state.value.selected)
+        assertNull(vm.message.value)
+    }
+
+    @Test fun drag_whenNothingMoreCanBeSelected_saysSoAndSelectsNothing() = runTest {
+        val vm = manyLoaded(150)
+        vm.toggleAll()
+        vm.message.value = null
+
+        vm.dragStart("u120")
+        vm.dragTo("u125")
+
+        assertEquals(uris(1..max), vm.state.value.selected)
+        assertNotNull(vm.message.value)
+    }
+
+    @Test fun dragEnd_keepsTheSelection_andLaterMovesAreIgnored() = runTest {
+        val vm = manyLoaded(10)
+        vm.dragStart("u1")
+        vm.dragTo("u3")
+
+        vm.dragEnd()
+        vm.dragTo("u9")
+        assertEquals(uris(1..3), vm.state.value.selected)
+
+        vm.dragStart("u6")
+        vm.dragTo("u7")
+        assertEquals(uris(1..3) + uris(6..7), vm.state.value.selected)
+    }
+
+    @Test fun range_selectsEverythingBetweenTheTwoPhotos() = runTest {
+        val vm = manyLoaded(10)
+
+        vm.startRange()
+        assertNotNull(vm.state.value.range)
+        vm.tap("u3")
+        assertEquals("u3", vm.state.value.range?.start)
+        assertTrue(vm.state.value.selected.isEmpty())
+
+        vm.tap("u6")
+        assertEquals(uris(3..6), vm.state.value.selected)
+        assertNull(vm.state.value.range)
+    }
+
+    @Test fun range_worksWhenTheEndComesBeforeTheStart() = runTest {
+        val vm = manyLoaded(10)
+        vm.startRange()
+
+        vm.tap("u6")
+        vm.tap("u3")
+
+        assertEquals(uris(3..6), vm.state.value.selected)
+    }
+
+    @Test fun range_ofOnePhoto_selectsIt() = runTest {
+        val vm = manyLoaded(10)
+        vm.startRange()
+
+        vm.tap("u4")
+        vm.tap("u4")
+
+        assertEquals(setOf("u4"), vm.state.value.selected)
+        assertNull(vm.state.value.range)
+    }
+
+    @Test fun range_addsToWhatWasSelected() = runTest {
+        val vm = manyLoaded(10)
+        vm.toggle("u9")
+        vm.startRange()
+
+        vm.tap("u3")
+        vm.tap("u4")
+
+        assertEquals(setOf("u9", "u3", "u4"), vm.state.value.selected)
+    }
+
+    @Test fun range_cancelled_changesNothing_andTapsToggleAgain() = runTest {
+        val vm = manyLoaded(10)
+        vm.startRange()
+        vm.tap("u3")
+
+        vm.cancelRange()
+        assertNull(vm.state.value.range)
+        assertTrue(vm.state.value.selected.isEmpty())
+
+        vm.tap("u4")
+        assertEquals(setOf("u4"), vm.state.value.selected)
+    }
+
+    @Test fun range_beyondTheLimit_keepsTheOnesNearestTheStart_andSaysSo() = runTest {
+        val vm = manyLoaded(150)
+        vm.startRange()
+
+        vm.tap("u120")
+        vm.tap("u1")
+
+        assertEquals(uris(21..120), vm.state.value.selected)
+        assertNotNull(vm.message.value)
+    }
+
+    @Test fun range_startThatDisappears_hasToBePickedAgain() = runTest {
+        val vm = loaded()
+        vm.startRange()
+        vm.tap("u1")
+        media.photos.remove("u1")
+
+        vm.refresh()
+
+        assertNotNull(vm.state.value.range)
+        assertNull(vm.state.value.range?.start)
+    }
+
+    @Test fun range_startInAnotherAlbum_hasToBePickedAgain() = runTest {
+        val vm = loaded()
+        vm.startRange()
+        vm.tap("u1")
+
+        vm.showAlbum(cam)
+        assertNull(vm.state.value.range?.start)
+
+        vm.tap("u2")
+        vm.tap("u3")
+        assertEquals(setOf("u2", "u3"), vm.state.value.selected)
+    }
+
     // ── 이름 짓기 준비 ─────────────────────────────────────────
 
     @Test fun prepare_withNothingSelected() = runTest {

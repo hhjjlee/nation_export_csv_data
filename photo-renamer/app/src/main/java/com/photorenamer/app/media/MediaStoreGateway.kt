@@ -18,7 +18,7 @@ class MediaStoreGateway(private val resolver: ContentResolver) : MediaGateway {
     override suspend fun listPhotos(): List<Photo> = withContext(Dispatchers.IO) {
         query(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL), null, null)
             // 최신순: 촬영 시각, 없으면(스크린샷·내려받은 이미지) 수정 시각.
-            .sortedByDescending { it.takenMs ?: (it.modifiedSec * 1000) }
+            .sortedByDescending { it.shownMs }
     }
 
     override suspend fun find(uri: String): Photo? = withContext(Dispatchers.IO) {
