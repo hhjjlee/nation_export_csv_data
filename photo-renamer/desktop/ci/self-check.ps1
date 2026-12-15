@@ -1,11 +1,13 @@
 # 만든 실행 파일(PhotoRenamer.exe)이 이 윈도우에서 제대로 도는지 확인한다.
 #   -App      PhotoRenamer.exe가 든 폴더
 #   -Out      결과(report.txt, self-check.png)를 둘 폴더
-#   -Hangul   프로그램을 한글 이름의 폴더로 복사해, 거기서 실행해 본다
+#   -Place    프로그램을 다른 이름의 폴더로 복사해, 거기서 실행해 본다
+#             latin  = 영문 윈도우의 글자표에 들어 있는 비영문 글자(한국어 윈도우에서 한글 폴더에 둔 것과 같은 경우)
+#             hangul = 한글(영문 윈도우의 글자표에는 없는 글자)
 param(
     [Parameter(Mandatory)][string]$App,
     [string]$Out = 'self-check-out',
-    [switch]$Hangul
+    [ValidateSet('', 'latin', 'hangul')][string]$Place = ''
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -13,8 +15,9 @@ $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Out | Out-Null
 $outDir = (Resolve-Path $Out).Path
 $appDir = (Resolve-Path $App).Path
-if ($Hangul) {
-    $copy = Join-Path $outDir '새 폴더 (사진 이름 정리)'
+$places = @{ latin = 'Fotos été (año)'; hangul = '새 폴더 (사진 이름 정리)' }
+if ($Place) {
+    $copy = Join-Path $outDir $places[$Place]
     Copy-Item -Recurse -Force $appDir $copy
     $appDir = $copy
 }
@@ -35,3 +38,8 @@ $p = Start-Process -FilePath $exe -ArgumentList @("--self-check=`"$report`"", "`
 if (Test-Path $report) { Get-Content -Encoding utf8 $report } else { '결과 파일이 만들어지지 않았습니다.' }
 if ($p.ExitCode -ne 0) { exit 1 }
 if (-not (Select-String -Path $report -Pattern '^RESULT: OK$' -Quiet)) { exit 1 }
+# 넘긴 사진의 경로가 깨지지 않고 도착해, 그 파일을 실제로 찾았어야 한다(건너뛴 것은 통과가 아니다).
+if (-not (Select-String -Path $report -Pattern '^OK 실행 인자로 받은 경로' -Quiet)) {
+    '넘긴 사진의 경로가 프로그램에 도착하지 않았습니다.'
+    exit 1
+}

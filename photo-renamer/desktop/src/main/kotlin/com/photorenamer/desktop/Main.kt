@@ -19,7 +19,7 @@ import androidx.compose.ui.window.rememberWindowState
 import com.photorenamer.desktop.shell.Launch
 import com.photorenamer.desktop.shell.SingleInstance
 import com.photorenamer.desktop.shell.defaultSendTo
-import com.photorenamer.desktop.shell.launchPaths
+import com.photorenamer.desktop.shell.launchArguments
 import com.photorenamer.desktop.store.AppDirs
 import com.photorenamer.desktop.store.platformCipher
 import com.photorenamer.desktop.ui.App
@@ -41,13 +41,15 @@ private const val CLOSE_WAIT_MS = 15_000L
 /** 자기 점검이 어디선가 멈춰 버려도 이 시간이 지나면 끝낸다. */
 private const val SELF_CHECK_LIMIT_MS = 180_000L
 
-fun main(args: Array<String>) {
-    selfCheckTarget(args)?.let { report ->
+fun main(javaArgs: Array<String>) {
+    // 자바가 건네준 인자는 한글이나 그림 글자가 깨져 있을 수 있다. 윈도우가 받은 원래 것을 쓴다.
+    val args = launchArguments(javaArgs.toList())
+    selfCheckTarget(args.toTypedArray())?.let { report ->
         Thread({
             Thread.sleep(SELF_CHECK_LIMIT_MS)
             Runtime.getRuntime().halt(3)
         }, "self-check-limit").apply { isDaemon = true }.start()
-        exitProcess(SelfCheck.run(report, received = launchPaths(args.toList())))
+        exitProcess(SelfCheck.run(report, received = selfCheckReceived(args)))
     }
 
     val dataDir = AppDirs.dataDir()
@@ -56,7 +58,7 @@ fun main(args: Array<String>) {
     val wake = MutableStateFlow(0)
     val launch = Launch(instance, onHandedOver = { wake.update { it + 1 } })
     val made = lazy { AppGraph(dataDir, platformCipher(), sendTo = defaultSendTo()) }
-    if (!launch.start(args.toList(), lastFolder = { made.value.settings.lastFolder })) {
+    if (!launch.start(args, lastFolder = { made.value.settings.lastFolder })) {
         // 이미 떠 있는 창이 받았다. 이 실행은 할 일이 없다.
         instance.close()
         return

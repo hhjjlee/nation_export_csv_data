@@ -346,6 +346,12 @@ object SelfCheck {
     private const val HAND_OVER_WAIT_SECONDS = 5L
 }
 
+/**
+ * 점검 옵션과 함께 받은 경로들. 경로로 쓸 수 없게 깨져서 온 것도 버리지 않고 그대로 둔다
+ * (버리면 "받은 것이 없다"로 보여, 깨졌다는 사실이 가려진다).
+ */
+fun selfCheckReceived(args: List<String>): List<String> = args.filter { it.isNotBlank() && !it.startsWith("--") }
+
 /** 실행 인자에 `--self-check=<결과 파일>`이 있으면 그 파일의 경로. 없거나 비어 있으면 null. */
 fun selfCheckTarget(args: Array<String>): Path? {
     val value = args.firstOrNull { it.startsWith(SELF_CHECK_OPTION) }?.removePrefix(SELF_CHECK_OPTION)?.takeIf { it.isNotBlank() } ?: return null

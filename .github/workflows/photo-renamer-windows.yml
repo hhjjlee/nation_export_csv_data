@@ -62,13 +62,21 @@ jobs:
         timeout-minutes: 6
         run: ./desktop/ci/self-check.ps1 -App desktop/build/compose/binaries/main/app/PhotoRenamer -Out self-check-out
 
-      # 서버는 영문 윈도우라 한국어 윈도우보다 한글 경로에 까다롭다. 결과만 보고, 실패해도 멈추지 않는다.
+      # 자바는 윈도우의 시스템 글자표에 있는 글자로 된 폴더에서만 켜진다(한국어 윈도우라면 한글·영문).
+      # 서버는 영문 윈도우라, 같은 경우를 서유럽 글자가 든 폴더로 확인한다.
+      - name: 영문이 아닌 이름의 폴더에 두고 자기 점검
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        timeout-minutes: 6
+        run: ./desktop/ci/self-check.ps1 -App desktop/build/compose/binaries/main/app/PhotoRenamer -Out self-check-latin -Place latin
+
+      # 한글은 영문 윈도우의 글자표에 없어서, 이 서버에서는 켜지지 않는 것이 알려진 한계다. 결과만 남기고 멈추지 않는다.
       - name: 한글 이름의 폴더에 두고 자기 점검 (참고)
         if: matrix.os == 'windows-latest'
         shell: pwsh
         timeout-minutes: 6
         continue-on-error: true
-        run: ./desktop/ci/self-check.ps1 -App desktop/build/compose/binaries/main/app/PhotoRenamer -Out self-check-hangul -Hangul
+        run: ./desktop/ci/self-check.ps1 -App desktop/build/compose/binaries/main/app/PhotoRenamer -Out self-check-hangul -Place hangul
 
       - name: 자기 점검 결과 올리기
         if: always() && matrix.os == 'windows-latest'
@@ -78,6 +86,7 @@ jobs:
           path: |
             photo-renamer/self-check-out/report.txt
             photo-renamer/self-check-out/self-check.png
+            photo-renamer/self-check-latin/report.txt
             photo-renamer/self-check-hangul/report.txt
           if-no-files-found: ignore
           retention-days: 30

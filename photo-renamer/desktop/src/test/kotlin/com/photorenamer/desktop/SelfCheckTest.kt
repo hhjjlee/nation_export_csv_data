@@ -76,6 +76,14 @@ class SelfCheckTest {
         assertTrue(Files.readAllLines(report).any { it.startsWith("SKIP 실행 인자로 받은 경로") })
     }
 
+    @Test fun selfCheckReceived_keepsBrokenPathsToo_soTheCheckCanShowThem() {
+        val broken = "C:\\여행\\?? ??.jpg"
+
+        val received = selfCheckReceived(listOf("--self-check=out/report.txt", "사진.jpg", "", broken))
+
+        assertEquals(listOf("사진.jpg", broken), received)
+    }
+
     @Test fun selfCheckTarget_readsTheOption() {
         assertEquals(Path.of("out", "report.txt"), selfCheckTarget(arrayOf("사진.jpg", "--self-check=out/report.txt")))
         assertNull(selfCheckTarget(arrayOf("사진.jpg")))
