@@ -28,7 +28,7 @@ class App : Application() {
 
     val media: MediaGateway by lazy { MediaStoreGateway(contentResolver) }
     val images: ImageSource by lazy { BitmapImageEncoder(contentResolver) }
-    val history: HistoryStore by lazy { RoomHistoryStore(AppDatabase.get(this)) }
+    val history: HistoryStore by lazy { RoomHistoryStore(AppDatabase.open(this)) }
     val settings: SettingsRepository by lazy { SettingsRepository(settingsStore, KeystoreCipher()) }
     val namer: PhotoNamer by lazy { SettingsNamer(settings) }
 

@@ -39,13 +39,9 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun renameDao(): RenameDao
 
     companion object {
-        @Volatile private var instance: AppDatabase? = null
-
-        fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "history.db")
-                .build()
-                .also { instance = it }
-        }
+        /** DB를 연다. 앱 전체에서 한 번만 열어야 하며, [com.photorenamer.app.App]이 그 하나를 들고 있는다. */
+        fun open(context: Context): AppDatabase =
+            Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "history.db").build()
     }
 }
 
