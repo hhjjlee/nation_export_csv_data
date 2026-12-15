@@ -25,8 +25,15 @@ dependencies {
     implementation(libs.cmp.foundation)
     implementation(libs.cmp.material3)
 
+    testImplementation(testFixtures(project(":core")))
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.cmp.ui.test.junit4)
+}
+
+tasks.withType<Test>().configureEach {
+    // 리눅스에서 테스트할 때: 로캘이 정해져 있지 않으면 자바가 한글 파일 이름을 만들지 못한다. (윈도우는 해당 없음)
+    if (!System.getProperty("os.name").startsWith("Windows")) environment("LC_ALL", "C.UTF-8")
 }
 
 compose.desktop {
