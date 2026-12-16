@@ -11,7 +11,8 @@ import com.subtitlemaker.app.pipeline.labelKo
 /** 표시의 느낌: 다 됨(초록 ✓), 알림(회색), 주의(⚠). */
 enum class MarkTone { DONE, INFO, WARN }
 
-data class JobMark(val text: String, val tone: MarkTone)
+/** [detail]: 눌렀을 때 보여 줄 자세한 설명(예: 실패 까닭). */
+data class JobMark(val text: String, val tone: MarkTone, val detail: String? = null)
 
 /** 작업 목록 한 줄의 상태 문구와 표시(완성 여부, 자막 파일 저장 여부, 자막 입힌 동영상 여부). */
 object JobMarks {
@@ -21,6 +22,8 @@ object JobMarks {
         Stage.DONE -> when {
             counts == null -> job.stage.labelKo()
             counts.lines == 0 -> "${job.stage.labelKo()} · 자막 없음"
+            // 한국어 동영상은 번역하지 않고 받아쓴 글을 그대로 자막으로 쓴다.
+            job.language == "ko" -> "${job.stage.labelKo()} · 자막 ${counts.lines}줄 · 한국어"
             counts.untranslated > 0 -> "${job.stage.labelKo()} · 자막 ${counts.lines}줄 · 번역 안 된 ${counts.untranslated}줄"
             else -> "${job.stage.labelKo()} · 자막 ${counts.lines}줄"
         }
@@ -50,7 +53,7 @@ object JobMarks {
                 burnedExists == true -> JobMark("자막 입힌 영상 있음", MarkTone.DONE)
                 output?.burnedAt != null && burnedExists == false -> JobMark("자막 입힌 영상 지워짐", MarkTone.INFO)
                 output?.burnedAt != null -> JobMark("자막 입힌 영상 있음", MarkTone.DONE)
-                output?.burnFailedAt != null -> JobMark("자막 입힌 영상 만들기 실패", MarkTone.WARN)
+                output?.burnFailedAt != null -> JobMark("자막 입힌 영상 만들기 실패", MarkTone.WARN, output.burnFailReason)
                 else -> JobMark("자막 입힌 영상 없음", MarkTone.INFO)
             }
         }

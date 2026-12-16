@@ -90,7 +90,7 @@ class BurnInWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 // 설정의 "원본 지우기": 확인 창은 앱 화면에서만 띄울 수 있어, 앱을 열 때 지우도록 모아 둔다.
                 if (app.settings.settings.first().deleteOriginalAfterBurn) app.pendingDeletes.add(job.id)
             }
-            is ExportOutcome.Failed -> app.outputs.burnFailed(job.id)
+            is ExportOutcome.Failed -> app.outputs.burnFailed(job.id, outcome.message)
             ExportOutcome.Cancelled -> {}
         }
         queue.remove(job.id)

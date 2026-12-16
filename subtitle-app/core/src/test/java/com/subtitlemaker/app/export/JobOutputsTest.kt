@@ -70,4 +70,26 @@ class JobOutputsTest {
         assertEquals(JobOutput(srtSavedAt = 100, burnedAt = 200, burnedUri = "content://m/7"), back[1])
         assertEquals(JobOutput(burnFailedAt = 300), back[2])
     }
+
+    @Test fun burnFailReason_persists_andIsCleanedOfTabsAndNewlines() = runTest {
+        val f = File(tmp.root, "o.txt")
+        JobOutputs(f).burnFailed(3, reason = "디코더 실패\t(코드)\n둘째 줄", at = 500)
+        val back = JobOutputs(f).all.value[3]!!
+        assertEquals(500L, back.burnFailedAt)
+        assertEquals("디코더 실패 (코드) 둘째 줄", back.burnFailReason)
+    }
+
+    @Test fun burnedAfterFailure_clearsReason() = runTest {
+        val o = JobOutputs(File(tmp.root, "o.txt"))
+        o.burnFailed(1, reason = "x", at = 100)
+        o.burned(1, "content://m/1", at = 200)
+        assertNull(o.all.value[1]!!.burnFailReason)
+    }
+
+    @Test fun sixColumnLines_loadWithoutReason() {
+        val f = File(tmp.root, "o.txt").apply { writeText("4\t-\t-\t300\t-\t-\n") }
+        val back = JobOutputs(f).all.value[4]!!
+        assertEquals(300L, back.burnFailedAt)
+        assertNull(back.burnFailReason)
+    }
 }

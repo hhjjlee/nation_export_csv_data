@@ -29,6 +29,16 @@ class JobMarksTest {
         assertEquals("완료", JobMarks.status(job(), null, null))
     }
 
+    @Test fun status_koreanVideo_doesNotCountUntranslated() {
+        val ko = job().copy(language = "ko")
+        assertEquals("완료 · 자막 120줄 · 한국어", JobMarks.status(ko, null, SegmentCount(120, 120)))
+    }
+
+    @Test fun failedMark_carriesReason() {
+        val marks = JobMarks.marks(job(), JobOutput(burnFailedAt = 1, burnFailReason = "권한 없음"), null, null, false)
+        assertEquals("권한 없음", marks.first { it.text == "자막 입힌 영상 만들기 실패" }.detail)
+    }
+
     @Test fun status_otherStages_unchanged() {
         assertEquals("대기 중 · " + JobQueue.waitingText(2), JobMarks.status(job(Stage.QUEUED), 2, null))
         assertEquals(Stage.TRANSCRIBING.labelKo(), JobMarks.status(job(Stage.TRANSCRIBING), null, SegmentCount(5, 5)))

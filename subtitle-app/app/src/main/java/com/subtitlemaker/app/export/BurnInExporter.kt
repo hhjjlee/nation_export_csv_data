@@ -13,9 +13,12 @@ import android.os.Looper
 import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
@@ -47,19 +50,47 @@ class BurnInExporter(private val context: Context) {
     ): Uri {
         val out = File(context.cacheDir, "burnin-${System.currentTimeMillis()}.mp4")
         try {
-            withContext(Dispatchers.Main) { transform(video, out, segments, mode, style, onProgress) }
+            try {
+                withContext(Dispatchers.Main) { transform(video, out, segments, mode, style, safe = false, onProgress) }
+            } catch (e: TransformFailure) {
+                // 코덱·화면 처리 문제면 휴대폰이 거의 다 지원하는 설정(H.264, 짧은 변 720, 인코더 대체 허용)으로 한 번 더 해 본다.
+                if (!BurnFailure.retrySafe(e.codeName)) throw IOException(BurnFailure.explain(e.codeName, e.detail), e)
+                out.delete()
+                onProgress(0f)
+                try {
+                    withContext(Dispatchers.Main) { transform(video, out, segments, mode, style, safe = true, onProgress) }
+                } catch (again: TransformFailure) {
+                    throw IOException(BurnFailure.explain(again.codeName, again.detail, retried = true), again)
+                }
+            }
             return withContext(Dispatchers.IO) { publish(out, SrtFileName.video(displayName)) }
         } finally {
             out.delete()
         }
     }
 
-    private suspend fun transform(video: Uri, out: File, segments: List<Segment>, mode: SubtitleMode, style: SubtitleStyle, onProgress: (Float) -> Unit) =
+    /** Transformer의 실패. [codeName]: ExportException의 오류 이름. */
+    private class TransformFailure(val codeName: String, val detail: String?, cause: ExportException) : IOException(detail, cause)
+
+    private suspend fun transform(
+        video: Uri,
+        out: File,
+        segments: List<Segment>,
+        mode: SubtitleMode,
+        style: SubtitleStyle,
+        safe: Boolean,
+        onProgress: (Float) -> Unit,
+    ) =
         suspendCancellableCoroutine { cont ->
             val handler = Handler(Looper.getMainLooper())
             val holder = ProgressHolder()
             var poll: Runnable? = null
-            val transformer = Transformer.Builder(context)
+            val builder = Transformer.Builder(context)
+            if (safe) {
+                builder.setVideoMimeType(MimeTypes.VIDEO_H264)
+                    .setEncoderFactory(DefaultEncoderFactory.Builder(context).setEnableFallback(true).build())
+            }
+            val transformer = builder
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         poll?.let(handler::removeCallbacks)
@@ -69,12 +100,22 @@ class BurnInExporter(private val context: Context) {
 
                     override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
                         poll?.let(handler::removeCallbacks)
-                        if (cont.isActive) cont.resumeWithException(IOException("동영상을 만들지 못했어요: ${exportException.message}", exportException))
+                        val detail = generateSequence<Throwable>(exportException) { it.cause }.mapNotNull { it.message }.lastOrNull()
+                        if (cont.isActive) cont.resumeWithException(TransformFailure(exportException.errorCodeName, detail, exportException))
                     }
                 })
                 .build()
             val item = EditedMediaItem.Builder(MediaItem.fromUri(video))
-                .setEffects(Effects(emptyList(), listOf(OverlayEffect(listOf(SubtitleTextOverlay(segments, mode, style, SubtitleTypefaces.of(context, style)))))))
+                .setEffects(
+                    Effects(
+                        emptyList(),
+                        // 안전한 설정: 먼저 크기를 줄이고(짧은 변 720) 그 위에 자막을 그린다.
+                        listOfNotNull(
+                            if (safe) Presentation.createForShortSide(720) else null,
+                            OverlayEffect(listOf(SubtitleTextOverlay(segments, mode, style, SubtitleTypefaces.of(context, style)))),
+                        ),
+                    ),
+                )
                 .build()
             val tick = object : Runnable {
                 override fun run() {
