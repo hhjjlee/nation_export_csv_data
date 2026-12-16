@@ -60,4 +60,43 @@ object JobMarks {
         if (output?.originalDeletedAt != null) marks += JobMark("원본 지움", MarkTone.INFO)
         return marks
     }
+
+    /** 카드의 색 배지 하나: 대기·진행 중·완성·실패·멈춤. */
+    fun badge(job: Job): JobMark = when (job.stage) {
+        Stage.QUEUED -> JobMark("대기", MarkTone.INFO)
+        Stage.DONE -> JobMark("완성", MarkTone.DONE)
+        Stage.FAILED -> JobMark("실패", MarkTone.WARN)
+        Stage.CANCELLED -> JobMark("멈춤", MarkTone.WARN)
+        else -> JobMark("진행 중", MarkTone.INFO)
+    }
+
+    /** 배지 옆 한 줄: 완성은 자막 줄 수, 대기는 차례, 진행 중은 단계와 %, 실패는 까닭의 첫 줄. */
+    fun detail(job: Job, ahead: Int?, counts: SegmentCount?): String = when (job.stage) {
+        Stage.QUEUED -> JobQueue.waitingText(ahead)
+        Stage.DONE -> when {
+            counts == null -> "자막 완성"
+            counts.lines == 0 -> "자막 없음"
+            job.language == "ko" -> "자막 ${counts.lines}줄 · 한국어"
+            counts.untranslated > 0 -> "자막 ${counts.lines}줄 · 번역 안 된 ${counts.untranslated}줄"
+            else -> "자막 ${counts.lines}줄"
+        }
+        Stage.FAILED -> job.errorMessage?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim() ?: "실패했어요"
+        Stage.CANCELLED -> "멈췄어요"
+        else -> {
+            val percent = (job.progress * 100).toInt().coerceIn(0, 100)
+            job.stage.labelKo() + if (percent > 0) " · $percent%" else ""
+        }
+    }
+
+    private val SHORT = mapOf(
+        "자막 파일 저장함" to "SRT 저장함",
+        "자막 입힌 영상 있음" to "영상 있음",
+        "자막 입힌 영상 지워짐" to "영상 지워짐",
+        "자막 입힌 영상 만들기 실패" to "영상 만들기 실패",
+    )
+    private val OBVIOUS = setOf("완성", "자막 파일 저장 안 함", "자막 입힌 영상 없음")
+
+    /** 간결한 카드용: "완성"(배지가 보여 줌)과 "안 함·없음"(표시가 없으면 알 수 있음)을 빼고 짧은 말로. */
+    fun compact(marks: List<JobMark>): List<JobMark> =
+        marks.filter { it.text !in OBVIOUS }.map { it.copy(text = SHORT[it.text] ?: it.text) }
 }

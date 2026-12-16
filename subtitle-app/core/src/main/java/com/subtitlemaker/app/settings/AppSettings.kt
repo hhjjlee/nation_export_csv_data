@@ -38,6 +38,8 @@ data class AppSettings(
     val homeSort: JobSort = JobSort.NEWEST,
     /** 동시에 만들 자막 수(1~4). 폰 안에서 받아쓰기일 때는 늘 하나씩. */
     val parallelJobs: Int = 2,
+    /** 작업 목록 첫 안내(길게 누르기·밀어서 지우기)를 닫았다. */
+    val homeTipSeen: Boolean = false,
 )
 
 enum class ApiKeyType { GEMINI, CLAUDE, GROQ }

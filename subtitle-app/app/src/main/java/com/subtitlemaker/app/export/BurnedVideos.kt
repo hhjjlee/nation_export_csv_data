@@ -12,7 +12,8 @@ object BurnedVideos {
     fun exists(context: Context, output: JobOutput?, displayName: String): Boolean? = try {
         val uri = output?.burnedUri?.let(Uri::parse)
         when {
-            uri == null -> findByName(context, SrtFileName.video(displayName))
+            uri == null -> listOf(SrtFileName.video(displayName), SrtFileName.legacyVideo(displayName))
+                .map { findByName(context, it) }.let { r -> if (true in r) true else if (null in r) null else false }
             uri.scheme == "file" -> uri.path?.let { File(it).exists() }
             else -> context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.moveToFirst() }
         }

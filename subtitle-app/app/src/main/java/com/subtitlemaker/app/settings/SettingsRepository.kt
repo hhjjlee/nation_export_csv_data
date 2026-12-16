@@ -62,6 +62,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
             homeView = enumOr(this[HOME_VIEW], d.homeView),
             homeSort = enumOr(this[HOME_SORT], d.homeSort),
             parallelJobs = this[PARALLEL_JOBS] ?: d.parallelJobs,
+            homeTipSeen = this[HOME_TIP_SEEN] ?: d.homeTipSeen,
         )
     }
 
@@ -86,6 +87,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         p[HOME_VIEW] = homeView.name
         p[HOME_SORT] = homeSort.name
         p[PARALLEL_JOBS] = parallelJobs
+        p[HOME_TIP_SEEN] = homeTipSeen
     }
 
     private fun lines(text: String?): List<String> = text?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
@@ -114,5 +116,6 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         val HOME_VIEW = stringPreferencesKey("home_view")
         val HOME_SORT = stringPreferencesKey("home_sort")
         val PARALLEL_JOBS = intPreferencesKey("parallel_jobs")
+        val HOME_TIP_SEEN = booleanPreferencesKey("home_tip_seen")
     }
 }

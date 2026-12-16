@@ -116,4 +116,10 @@ class SettingsRepositoryTest {
         repo.update { it.copy(parallelJobs = 3) }
         assertEquals(3, repo.settings.first().parallelJobs)
     }
+
+    @Test fun homeTipSeen_defaultsFalse_andPersists() = runTest {
+        assertEquals(false, repo.settings.first().homeTipSeen)
+        repo.update { it.copy(homeTipSeen = true) }
+        assertEquals(true, repo.settings.first().homeTipSeen)
+    }
 }

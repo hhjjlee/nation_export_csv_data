@@ -2,6 +2,24 @@
 
 package com.subtitlemaker.app.ui.home
 
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import com.subtitlemaker.app.ui.Cleanup
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Tab
+import androidx.compose.material3.PrimaryTabRow
 import com.subtitlemaker.app.R
 import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.BackHandler
@@ -99,12 +117,23 @@ private val SORT_LABELS = listOf(
     JobSort.STATUS to "상태별",
 )
 
-private val FILTER_LABELS = listOf(
+private val TAB_LABELS = listOf(
     JobFilter.ALL to "전체",
+    JobFilter.RUNNING to "진행",
     JobFilter.DONE to "완성",
-    JobFilter.RUNNING to "진행 중",
-    JobFilter.FAILED to "실패·멈춤",
-    JobFilter.BURNED to "자막 입힌 영상",
+    JobFilter.FAILED to "실패",
+)
+
+private val VIEW_LABELS = listOf(
+    HomeView.LIST to "목록",
+    HomeView.GRID2 to "격자 2칸",
+    HomeView.GRID3 to "격자 3칸",
+)
+
+private val CLEANUP_LABELS = listOf(
+    Cleanup.DONE to "완성된 작업",
+    Cleanup.FAILED to "실패·멈춘 작업",
+    Cleanup.ALL to "모든 작업",
 )
 
 @Composable
@@ -124,18 +153,32 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenJobA
         vm.runPendingDeletes()
     }
     com.subtitlemaker.app.ui.OriginalDeleteEffects(vm.deleteFlow)
+    com.subtitlemaker.app.ui.RenameEffects(vm.renameFlow)
+    var renaming by remember { mutableStateOf(false) }
     val selectedIds by vm.selected.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
-    val filter by vm.filter.collectAsStateWithLifecycle()
+    val filterRaw by vm.filter.collectAsStateWithLifecycle()
+    val filter = if (filterRaw == JobFilter.BURNED) JobFilter.ALL else filterRaw
+    val burnedOnly by vm.burnedOnly.collectAsStateWithLifecycle()
+    val hidden by vm.hidden.collectAsStateWithLifecycle()
+    val undoOffer by vm.undoOffer.collectAsStateWithLifecycle()
     var sortMenu by remember { mutableStateOf(false) }
+    var viewMenu by remember { mutableStateOf(false) }
+    var moreMenu by remember { mutableStateOf(false) }
+    var cleanup by remember { mutableStateOf<Cleanup?>(null) }
     var previewId by rememberSaveable { mutableStateOf<Long?>(null) }
     val burnedIds = remember(outputs, files) {
         outputs.filter { (id, o) -> o.burnedUri != null && files[id]?.burnedExists != false }.keys
     }
-    val shown = remember(jobs, settings.homeSort, filter, burnedIds) { JobListing.arrange(jobs, settings.homeSort, filter, burnedIds, emptyMap()) }
+    // 목록에서 지운 작업은 "되돌리기"를 기다리는 동안에도 바로 안 보인다.
+    val visible = remember(jobs, hidden) { jobs.filter { it.id !in hidden } }
+    val tabCounts = remember(visible) { JobListing.counts(visible) }
+    val shown = remember(visible, settings.homeSort, filter, burnedIds, burnedOnly) {
+        JobListing.arrange(visible, settings.homeSort, filter, burnedIds, emptyMap(), burnedOnly)
+    }
 
     // 지운 작업은 고른 목록에서도 빠진다.
-    val selected = remember(selectedIds, jobs) { jobs.filter { it.id in selectedIds } }
+    val selected = remember(selectedIds, visible) { visible.filter { it.id in selectedIds } }
     val selecting = selected.isNotEmpty()
     val queueLimit = JobQueue.limit(settings.parallelJobs, settings.transcriber)
     val queuePos = remember(jobs, queueLimit) { JobQueue.positions(jobs, queueLimit) }
@@ -151,6 +194,16 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenJobA
         val m = message ?: return@LaunchedEffect
         vm.message.value = null
         snackbar.showSnackbar(m)
+    }
+    LaunchedEffect(undoOffer) {
+        val (count, _) = undoOffer ?: return@LaunchedEffect
+        snackbar.currentSnackbarData?.dismiss()
+        val r = snackbar.showSnackbar(
+            "목록에서 ${count}개를 지웠어요. 원본·자막 입힌 영상·저장한 SRT 파일은 그대로예요.",
+            actionLabel = "되돌리기",
+            duration = SnackbarDuration.Short,
+        )
+        if (r == SnackbarResult.ActionPerformed) vm.undoRemoval() else vm.commitPendingRemoval()
     }
 
     // "동영상 가져오기" 목록에서 고른 앱(파일 관리자·갤러리·기본 파일 선택기)으로 동영상을 고른다.
@@ -225,29 +278,27 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenJobA
                         IconButton(onClick = { vm.toggleTheme(systemDark) }) {
                             Icon(if (dark) AppIcons.Sun else AppIcons.Moon, contentDescription = if (dark) "라이트 모드로 바꾸기" else "다크 모드로 바꾸기")
                         }
-                        val view = settings.homeView
-                        IconButton(onClick = { vm.setHomeView(HomeView.entries[(view.ordinal + 1) % HomeView.entries.size]) }) {
-                            Icon(
-                                if (view == HomeView.GRID3) AppIcons.ViewList else AppIcons.GridView,
-                                contentDescription = when (view) {
-                                    HomeView.LIST -> "격자 2칸으로 보기"
-                                    HomeView.GRID2 -> "격자 3칸으로 보기"
-                                    HomeView.GRID3 -> "목록으로 보기"
-                                },
-                            )
-                        }
+                        IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, contentDescription = "설정") }
                         Box {
-                            IconButton(onClick = { sortMenu = true }) { Icon(AppIcons.Sort, contentDescription = "정렬") }
-                            DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
-                                SORT_LABELS.forEach { (sort, label) ->
+                            IconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "더 보기") }
+                            DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                                Text(
+                                    "목록 정리 (파일은 그대로)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                                CLEANUP_LABELS.forEach { (kind, label) ->
+                                    val n = JobListing.cleanupTargets(visible, kind).size
                                     DropdownMenuItem(
-                                        text = { Text((if (settings.homeSort == sort) "✓ " else "") + label) },
-                                        onClick = { sortMenu = false; vm.setHomeSort(sort) },
+                                        text = { Text("$label 지우기 ($n)") },
+                                        leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                                        enabled = n > 0,
+                                        onClick = { moreMenu = false; cleanup = kind },
                                     )
                                 }
                             }
                         }
-                        IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, contentDescription = "설정") }
                     },
                 )
             }
@@ -264,8 +315,9 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenJobA
                     BatchAction(Icons.Filled.PlayArrow, "동영상 만들기") {
                         if (doneCount > 0) exportKind = BatchExport.VIDEO else vm.message.value = needDone
                     }
+                    BatchAction(Icons.Filled.Edit, "이름 바꾸기") { renaming = true }
                     BatchAction(AppIcons.Broom, "원본 지우기") { confirmOriginals = true }
-                    BatchAction(Icons.Filled.Delete, "삭제") { confirmDelete = true }
+                    BatchAction(Icons.Filled.Delete, "목록에서 지우기") { confirmDelete = true }
                 }
             }
         },
@@ -285,10 +337,68 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenJobA
             HomeView.GRID2 -> 2
             HomeView.GRID3 -> 3
         }
+        Column(Modifier.fillMaxSize().padding(padding)) {
+        if (jobs.isNotEmpty()) {
+            // 탭: 전체·진행·완성·실패, 각 개수. 고른 탭은 밑줄과 색으로 보인다.
+            PrimaryTabRow(selectedTabIndex = TAB_LABELS.indexOfFirst { it.first == filter }.coerceAtLeast(0)) {
+                TAB_LABELS.forEach { (f, label) ->
+                    Tab(
+                        selected = filter == f,
+                        onClick = { vm.filter.value = f },
+                        text = { Text("$label ${tabCounts[f] ?: 0}", maxLines = 1) },
+                    )
+                }
+            }
+            // 정렬·보기: 지금 고른 것을 글자로 보여 주는 단추.
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box {
+                    TextButton(onClick = { sortMenu = true }) {
+                        Icon(AppIcons.Sort, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text((SORT_LABELS.firstOrNull { it.first == settings.homeSort }?.second ?: "정렬") + (if (burnedOnly) " · 영상 있는 것만" else "") + " ▾")
+                    }
+                    DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                        SORT_LABELS.forEach { (sort, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                trailingIcon = { if (settings.homeSort == sort) Icon(Icons.Filled.Check, contentDescription = "고름") },
+                                onClick = { sortMenu = false; vm.setHomeSort(sort) },
+                            )
+                        }
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("자막 입힌 영상 있는 것만") },
+                            leadingIcon = { Checkbox(checked = burnedOnly, onCheckedChange = null) },
+                            onClick = { sortMenu = false; vm.burnedOnly.value = !burnedOnly },
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Box {
+                    TextButton(onClick = { viewMenu = true }) {
+                        Icon(if (settings.homeView == HomeView.LIST) AppIcons.ViewList else AppIcons.GridView, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text((VIEW_LABELS.firstOrNull { it.first == settings.homeView }?.second ?: "보기") + " ▾")
+                    }
+                    DropdownMenu(expanded = viewMenu, onDismissRequest = { viewMenu = false }) {
+                        VIEW_LABELS.forEach { (v, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                trailingIcon = { if (settings.homeView == v) Icon(Icons.Filled.Check, contentDescription = "고름") },
+                                onClick = { viewMenu = false; vm.setHomeView(v) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(if (columns == 1) 12.dp else 10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -319,25 +429,28 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenJobA
                     }
                 }
             } else {
-                if (!selecting && jobs.size >= 2) {
+                if (!selecting && !settings.homeTipSeen) {
                     item(span = full) {
-                        Text(
-                            "작업을 길게 누르면 여러 개를 골라 한꺼번에 다시 시도·저장·삭제할 수 있어요. 썸네일을 누르면 장면을 크게 볼 수 있어요.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                item(span = full) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(FILTER_LABELS) { (f, label) ->
-                            FilterChip(selected = filter == f, onClick = { vm.filter.value = f }, label = { Text(label) })
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                            Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp)) {
+                                Text(
+                                    "• 왼쪽으로 밀면 목록에서 지워져요(파일은 그대로, 되돌리기 가능).\n" +
+                                        "• 길게 누르면 여러 개를 골라 다시 시도·저장·이름 바꾸기를 할 수 있어요.\n" +
+                                        "• 썸네일을 누르면 장면을 크게 봐요. ⋮에서 열기·지우기.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                TextButton(onClick = vm::dismissTip, modifier = Modifier.align(Alignment.End)) { Text("알겠어요") }
+                            }
                         }
                     }
                 }
                 if (shown.isEmpty()) {
                     item(span = full) {
-                        Text("이 조건에 맞는 작업이 없어요.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 24.dp))
+                        Text(
+                            if (burnedOnly) "이 탭에 자막 입힌 영상이 있는 작업이 없어요." else "이 탭에는 작업이 없어요.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(vertical = 24.dp),
+                        )
                     }
                 }
             }
@@ -347,21 +460,26 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenJobA
                 val info = TileInfo(
                     job = job,
                     output = outputs[job.id],
-                    status = JobMarks.status(job, queuePos[job.id], counts[job.id]),
-                    marks = JobMarks.marks(job, outputs[job.id], burn, f?.burnedExists, f?.audioShort == true, f?.fileIncomplete == true),
+                    badge = JobMarks.badge(job),
+                    detail = JobMarks.detail(job, queuePos[job.id], counts[job.id]),
+                    marks = JobMarks.compact(JobMarks.marks(job, outputs[job.id], burn, f?.burnedExists, f?.audioShort == true, f?.fileIncomplete == true)),
                     burn = burn,
                     selecting = selecting,
                     checked = job.id in selectedIds,
                 )
+                val actions = TileActions(onOpen = { onOpenJob(job.id) }, onRetry = { vm.retry(job) }, onRemove = { vm.removeFromList(listOf(job.id)) })
                 val onClick = { if (selecting) vm.toggle(job.id) else onOpenJob(job.id) }
                 val onLong = { vm.toggle(job.id) }
                 val onThumb = { previewId = job.id }
                 if (columns == 1) {
-                    JobListRow(info, vm.thumbnails, onClick, onLong, onThumb)
+                    SwipeToRemove(enabled = !selecting, onRemove = actions.onRemove) {
+                        JobListRow(info, vm.thumbnails, actions, onClick, onLong, onThumb)
+                    }
                 } else {
-                    JobGridTile(info, vm.thumbnails, compact = columns == 3, onClick = onClick, onLongClick = onLong, onThumb = onThumb)
+                    JobGridTile(info, vm.thumbnails, compact = columns == 3, actions = actions, onClick = onClick, onLongClick = onLong, onThumb = onThumb)
                 }
             }
+        }
         }
     }
 
@@ -443,19 +561,50 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenJobA
         )
     }
 
+    if (renaming && selecting) {
+        // 번호는 지금 화면에 보이는 순서대로 붙인다.
+        val ordered = shown.filter { it.id in selectedIds }.ifEmpty { selected }
+        RenameDialog(
+            jobs = ordered,
+            onDismiss = { renaming = false },
+            onConfirm = { rule, originals ->
+                renaming = false
+                vm.renameSelected(ordered, rule, originals)
+            },
+        )
+    }
+
+    cleanup?.let { kind ->
+        val targets = JobListing.cleanupTargets(visible, kind)
+        val running = targets.count { it.stage in JobQueue.ACTIVE }
+        AlertDialog(
+            onDismissRequest = { cleanup = null },
+            title = { Text("목록에서 ${targets.size}개 지우기") },
+            text = {
+                Text(
+                    "${CLEANUP_LABELS.first { it.first == kind }.second} ${targets.size}개를 목록에서 지울까요? " +
+                        "원본 동영상·자막 입힌 영상·저장한 SRT 파일은 그대로예요." +
+                        (if (running > 0) " 처리 중이거나 기다리는 ${running}개는 멈춰요." else ""),
+                )
+            },
+            confirmButton = { TextButton(onClick = { cleanup = null; vm.cleanup(kind) }) { Text("지우기") } },
+            dismissButton = { TextButton(onClick = { cleanup = null }) { Text("취소") } },
+        )
+    }
+
     if (confirmDelete && selecting) {
         val running = selected.count { it.stage in JobQueue.ACTIVE }
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("작업 ${selected.size}개 삭제") },
+            title = { Text("목록에서 ${selected.size}개 지우기") },
             text = {
                 Text(
-                    "선택한 ${selected.size}개 작업의 자막과 동영상 사본을 지울까요?" +
+                    "고른 ${selected.size}개를 목록에서 지울까요? 원본 동영상·자막 입힌 영상·저장한 SRT 파일은 그대로예요." +
                         if (running > 0) " 처리 중이거나 기다리는 ${running}개는 멈춰요." else "",
                 )
             },
             confirmButton = {
-                TextButton(onClick = { confirmDelete = false; vm.deleteSelected() }) { Text("삭제") }
+                TextButton(onClick = { confirmDelete = false; vm.deleteSelected() }) { Text("지우기") }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("취소") } },
         )
@@ -471,4 +620,28 @@ private fun RowScope.BatchAction(icon: ImageVector, label: String, onClick: () -
         Icon(icon, contentDescription = null)
         Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** 목록 보기의 한 줄을 왼쪽으로 밀면 목록에서 지운다(빨간 바탕에 휴지통). */
+@Composable
+private fun SwipeToRemove(enabled: Boolean, onRemove: () -> Unit, content: @Composable () -> Unit) {
+    val state = rememberSwipeToDismissBoxState()
+    SwipeToDismissBox(
+        state = state,
+        enableDismissFromStartToEnd = false,
+        gesturesEnabled = enabled,
+        onDismiss = { if (it == SwipeToDismissBoxValue.EndToStart) onRemove() },
+        backgroundContent = {
+            Box(
+                Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 24.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("목록에서 지우기", color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                }
+            }
+        },
+    ) { content() }
 }

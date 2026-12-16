@@ -45,4 +45,20 @@ class JobListingTest {
         assertEquals(listOf(6L, 5L, 4L, 3L, 2L, 1L), ids(JobSort.NEWEST))
         assertEquals(listOf(1L, 2L, 3L, 4L, 5L, 6L), ids(JobSort.OLDEST))
     }
+
+    @Test fun counts_perTab() = assertEquals(
+        mapOf(JobFilter.ALL to 6, JobFilter.RUNNING to 2, JobFilter.DONE to 2, JobFilter.FAILED to 2),
+        JobListing.counts(jobs),
+    )
+
+    @Test fun burnedOnly_narrowsAnyTab() {
+        assertEquals(listOf(6L), JobListing.arrange(jobs, JobSort.NEWEST, JobFilter.DONE, setOf(6L, 3L), emptyMap(), burnedOnly = true).map { it.id })
+        assertEquals(listOf(6L, 3L), JobListing.arrange(jobs, JobSort.NEWEST, JobFilter.ALL, setOf(6L, 3L), emptyMap(), burnedOnly = true).map { it.id })
+    }
+
+    @Test fun cleanupTargets_byKind() {
+        assertEquals(setOf(1L, 6L), JobListing.cleanupTargets(jobs, Cleanup.DONE).map { it.id }.toSet())
+        assertEquals(setOf(4L, 5L), JobListing.cleanupTargets(jobs, Cleanup.FAILED).map { it.id }.toSet())
+        assertEquals(6, JobListing.cleanupTargets(jobs, Cleanup.ALL).size)
+    }
 }

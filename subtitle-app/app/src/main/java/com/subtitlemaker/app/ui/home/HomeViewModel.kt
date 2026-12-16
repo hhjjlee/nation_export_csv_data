@@ -98,10 +98,92 @@ class HomeViewModel(private val app: App) : ViewModel() {
     }
 
     val filter = MutableStateFlow(JobFilter.ALL)
+
+    /** 자막 입힌 영상이 있는 것만 보기(정렬 메뉴 안의 거르기). */
+    val burnedOnly = MutableStateFlow(false)
+
+    /** 목록에서 지웠지만 "되돌리기"를 기다리는 작업. 화면에서는 이미 빠진다. */
+    val hidden = MutableStateFlow<Set<Long>>(emptySet())
+
+    /** 되돌리기 안내를 띄울 것: (지운 수, 매번 다른 번호). */
+    val undoOffer = MutableStateFlow<Pair<Int, Long>?>(null)
+    private var pendingIds: Set<Long> = emptySet()
+    private var pendingTimer: kotlinx.coroutines.Job? = null
+
+    /**
+     * 목록에서만 지운다(앱 안의 기록·자막·사본·캐시). 원본 동영상, 갤러리의 자막 입힌 동영상, 저장한 SRT 파일은 그대로 둔다.
+     * 바로 지우지 않고 잠깐 기다려 "되돌리기"를 누를 수 있게 한다.
+     */
+    fun removeFromList(ids: Collection<Long>) {
+        if (ids.isEmpty()) return
+        commitPendingRemoval()
+        pendingIds = ids.toSet()
+        hidden.update { it + ids }
+        selected.update { it - ids.toSet() }
+        undoOffer.value = ids.size to System.nanoTime()
+        pendingTimer = viewModelScope.launch {
+            kotlinx.coroutines.delay(UNDO_WINDOW_MS)
+            commitPendingRemoval()
+        }
+    }
+
+    fun undoRemoval() {
+        pendingTimer?.cancel()
+        val ids = pendingIds
+        pendingIds = emptySet()
+        hidden.update { it - ids }
+        undoOffer.value = null
+    }
+
+    /** 기다리던 것을 지금 지운다(안내가 닫히거나 다른 것을 지울 때). */
+    fun commitPendingRemoval() {
+        pendingTimer?.cancel()
+        pendingTimer = null
+        undoOffer.value = null
+        val ids = pendingIds
+        if (ids.isEmpty()) return
+        pendingIds = emptySet()
+        val targets = jobs.value.filter { it.id in ids }
+        // 화면을 떠나도 끝까지 지우도록 화면 수명과 상관없는 곳에서 한다.
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            targets.forEach { remove(it) }
+            hidden.update { it - ids }
+        }
+    }
+
+    override fun onCleared() {
+        commitPendingRemoval()
+        super.onCleared()
+    }
+
+    val renameFlow = com.subtitlemaker.app.ui.RenameFlow(app, viewModelScope) { message.value = it }
+
+    /** 고른 작업들([ordered]: 화면에 보이는 순서)의 이름을 [rule]대로 바꾼다. [originals]: 원본 동영상 파일 이름도. */
+    fun renameSelected(ordered: List<Job>, rule: com.subtitlemaker.app.export.RenameRule, originals: Boolean) {
+        clearSelection()
+        renameFlow.start(ordered, com.subtitlemaker.app.export.BatchRename.apply(ordered.map { it.displayName }, rule), originals)
+    }
+
+    /** 실패·멈춘 작업 하나를 다시 맡긴다. */
+    fun retry(job: Job) {
+        viewModelScope.launch {
+            app.store.update(job.id) { it.copy(stage = Stage.QUEUED, progress = 0f, errorKind = null, errorMessage = null) }
+            JobScheduler.kick(app)
+            message.value = "다시 맡겼어요."
+        }
+    }
+
+    /** 맨 위 메뉴의 "목록 정리". */
+    fun cleanup(kind: com.subtitlemaker.app.ui.Cleanup) =
+        removeFromList(com.subtitlemaker.app.ui.JobListing.cleanupTargets(jobs.value.filter { it.id !in hidden.value }, kind).map { it.id })
     val thumbnails get() = app.thumbnails
 
     fun setHomeView(v: HomeView) {
         viewModelScope.launch { app.settings.update { it.copy(homeView = v) } }
+    }
+
+    fun dismissTip() {
+        viewModelScope.launch { app.settings.update { it.copy(homeTipSeen = true) } }
     }
 
     fun setHomeSort(s: JobSort) {
@@ -216,10 +298,7 @@ class HomeViewModel(private val app: App) : ViewModel() {
     fun deleteSelected() {
         val targets = chosen()
         clearSelection()
-        viewModelScope.launch {
-            targets.forEach { remove(it) }
-            if (targets.isNotEmpty()) message.value = "작업 ${targets.size}개를 지웠어요."
-        }
+        removeFromList(targets.map { it.id })
     }
 
     /** 작업을 지운다. 처리 중이면 대기열 처리기가 알아서 멈추고, 맡겨 둔 자막 입힌 동영상도 뺀다. */
@@ -234,6 +313,8 @@ class HomeViewModel(private val app: App) : ViewModel() {
     }
 
     companion object {
+        const val UNDO_WINDOW_MS = 6_000L
+
         fun requiredKeys(s: AppSettings): List<ApiKeyType> = buildList {
             when (s.transcriber) {
                 TranscriberId.GEMINI -> add(ApiKeyType.GEMINI)

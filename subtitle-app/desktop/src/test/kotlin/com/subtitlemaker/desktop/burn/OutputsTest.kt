@@ -16,7 +16,7 @@ class OutputsTest {
         val video = File(dir, "영상 (1).mp4")
         val o = Outputs(fallback = File(dir, "docs"))
         assertEquals(File(dir, "영상 (1).ko.srt"), o.srt(video.path, "영상 (1).mp4", SubtitleMode.KOREAN, null))
-        assertEquals(File(dir, "영상 (1).sub.mp4"), o.video(video.path, "영상 (1).mp4", null))
+        assertEquals(File(dir, "SUB_영상 (1).mp4"), o.video(video.path, "영상 (1).mp4", null))
         val chosen = File(dir, "자막").path
         assertEquals(File(chosen, "영상 (1).dual.srt"), o.srt(video.path, "영상 (1).mp4", SubtitleMode.DUAL, chosen))
     }

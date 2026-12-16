@@ -79,4 +79,33 @@ class JobMarksTest {
         val t = JobMarks.marks(job(), null, null, null, audioShort = true, fileIncomplete = true).map { it.text }
         assertTrue(t.toString(), "파일 덜 받아짐" in t && "소리 일부만" !in t)
     }
+
+    @Test fun badge_isOneColoredWordPerStage() {
+        assertEquals(JobMark("완성", MarkTone.DONE), JobMarks.badge(job()))
+        assertEquals(JobMark("대기", MarkTone.INFO), JobMarks.badge(job(Stage.QUEUED)))
+        assertEquals(JobMark("진행 중", MarkTone.INFO), JobMarks.badge(job(Stage.TRANSCRIBING)))
+        assertEquals(JobMark("실패", MarkTone.WARN), JobMarks.badge(job(Stage.FAILED)))
+        assertEquals(JobMark("멈춤", MarkTone.WARN), JobMarks.badge(job(Stage.CANCELLED)))
+    }
+
+    @Test fun detail_isTheLineNextToTheBadge() {
+        assertEquals("자막 120줄", JobMarks.detail(job(), null, SegmentCount(120, 0)))
+        assertEquals("자막 120줄 · 한국어", JobMarks.detail(job().copy(language = "ko"), null, SegmentCount(120, 120)))
+        assertEquals("자막 120줄 · 번역 안 된 3줄", JobMarks.detail(job(), null, SegmentCount(120, 3)))
+        assertEquals(JobQueue.waitingText(2), JobMarks.detail(job(Stage.QUEUED), 2, null))
+        assertEquals(Stage.TRANSCRIBING.labelKo() + " · 42%", JobMarks.detail(job(Stage.TRANSCRIBING).copy(progress = 0.42f), null, null))
+        assertEquals("소리를 꺼내지 못했어요", JobMarks.detail(job(Stage.FAILED).copy(errorMessage = "소리를 꺼내지 못했어요\n자세한 내용"), null, null))
+        assertEquals("실패했어요", JobMarks.detail(job(Stage.FAILED), null, null))
+        assertEquals("멈췄어요", JobMarks.detail(job(Stage.CANCELLED), null, null))
+    }
+
+    @Test fun compact_dropsTheObviousAndTheAbsent() {
+        val marks = JobMarks.marks(job(), JobOutput(srtSavedAt = 1), null, null, false)
+        // "완성"은 배지가, "없음"은 표시가 없는 것으로 알 수 있다.
+        assertEquals(listOf("SRT 저장함"), JobMarks.compact(marks).map { it.text })
+        val full = JobMarks.marks(job(), JobOutput(burnedAt = 2, burnedUri = "u", originalDeletedAt = 3), null, true, true)
+        assertEquals(listOf("소리 일부만", "영상 있음", "원본 지움"), JobMarks.compact(full).map { it.text })
+        val failed = JobMarks.marks(job(), JobOutput(burnFailedAt = 1, burnFailReason = "까닭"), null, null, false)
+        assertEquals(listOf(JobMark("영상 만들기 실패", MarkTone.WARN, "까닭")), JobMarks.compact(failed))
+    }
 }

@@ -16,5 +16,7 @@ class SrtFileNameTest {
 
     @Test fun blankName_fallsBack() = assertEquals("subtitle.ko.srt", SrtFileName.of(".mp4", SubtitleMode.KOREAN))
 
-    @Test fun burnInName() = assertEquals("movie.sub.mp4", SrtFileName.video("movie.mp4"))
+    @Test fun burnInName_startsWithSub() = assertEquals("SUB_movie.mp4", SrtFileName.video("movie.mp4"))
+
+    @Test fun burnInName_legacyFormStillKnown() = assertEquals("movie.sub.mp4", SrtFileName.legacyVideo("movie.mp4"))
 }

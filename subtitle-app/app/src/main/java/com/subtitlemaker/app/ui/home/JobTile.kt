@@ -2,6 +2,18 @@
 
 package com.subtitlemaker.app.ui.home
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -58,12 +70,80 @@ private val WORKING = setOf(Stage.COPYING, Stage.EXTRACTING, Stage.TRANSCRIBING,
 internal class TileInfo(
     val job: Job,
     val output: JobOutput?,
-    val status: String,
+    /** 색 배지 하나(대기·진행 중·완성·실패·멈춤)와 그 옆 한 줄. */
+    val badge: JobMark,
+    val detail: String,
+    /** 간결한 표시([JobMarks.compact]). */
     val marks: List<JobMark>,
     val burn: BurnInState?,
     val selecting: Boolean,
     val checked: Boolean,
 )
+
+/** 카드의 ⋮ 메뉴와 실패 카드의 "다시 시도". */
+internal class TileActions(val onOpen: () -> Unit, val onRetry: () -> Unit, val onRemove: () -> Unit)
+
+private fun retryable(job: Job) = job.stage == Stage.FAILED || job.stage == Stage.CANCELLED
+
+/** 오른쪽 위 ⋮: 열기, (실패·멈춤이면) 다시 시도, 목록에서 지우기. */
+@Composable
+private fun TileMenu(job: Job, actions: TileActions) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Filled.MoreVert, contentDescription = "작업 메뉴")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("열기") }, onClick = { open = false; actions.onOpen() })
+            if (retryable(job)) DropdownMenuItem(text = { Text("다시 시도") }, onClick = { open = false; actions.onRetry() })
+            DropdownMenuItem(
+                text = { Text("목록에서 지우기") },
+                leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                onClick = { open = false; actions.onRemove() },
+            )
+        }
+    }
+}
+
+/** 상태 배지: 완성(채운 색), 실패·멈춤(오류 색), 진행 중(보조 색), 대기(테두리만). */
+@Composable
+internal fun StatusBadge(mark: JobMark, small: Boolean = false) {
+    val scheme = MaterialTheme.colorScheme
+    val (bg, fg) = when {
+        mark.tone == MarkTone.DONE -> scheme.primary to scheme.onPrimary
+        mark.tone == MarkTone.WARN -> scheme.error to scheme.onError
+        mark.text == "대기" -> Color.Transparent to scheme.onSurfaceVariant
+        else -> scheme.tertiaryContainer to scheme.onTertiaryContainer
+    }
+    Surface(
+        color = bg,
+        contentColor = fg,
+        shape = RoundedCornerShape(4.dp),
+        border = if (bg == Color.Transparent) BorderStroke(1.dp, scheme.outline) else null,
+    ) {
+        Text(
+            mark.text,
+            style = if (small) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+        )
+    }
+}
+
+/** 배지 + 한 줄 설명. */
+@Composable
+private fun BadgeLine(info: TileInfo, small: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        StatusBadge(info.badge, small)
+        Spacer(Modifier.width(6.dp))
+        Text(
+            info.detail,
+            style = if (small) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
+            color = if (info.badge.tone == MarkTone.WARN) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
 
 /** 썸네일(못 읽으면 어두운 빈 칸) + 오른쪽 아래 길이. 누르면 [onTap]. */
 @Composable
@@ -94,43 +174,95 @@ private fun cardColors(checked: Boolean) =
 
 /** 목록 보기: 왼쪽 작은 썸네일 + 지금까지의 카드 내용. */
 @Composable
-internal fun JobListRow(info: TileInfo, thumbnails: Thumbnails, onClick: () -> Unit, onLongClick: () -> Unit, onThumb: () -> Unit) {
+internal fun JobListRow(info: TileInfo, thumbnails: Thumbnails, actions: TileActions, onClick: () -> Unit, onLongClick: () -> Unit, onThumb: () -> Unit) {
     val job = info.job
     Card(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick), colors = cardColors(info.checked)) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp), verticalAlignment = Alignment.Top) {
             if (info.selecting) {
                 Checkbox(checked = info.checked, onCheckedChange = { onClick() })
                 Spacer(Modifier.width(4.dp))
             }
-            JobThumb(info, thumbnails, Modifier.size(width = 112.dp, height = 64.dp), onTap = { if (info.selecting) onClick() else onThumb() })
+            JobThumb(info, thumbnails, Modifier.size(width = 104.dp, height = 60.dp), onTap = { if (info.selecting) onClick() else onThumb() })
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(job.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(2.dp))
-                Text(info.status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(job.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(4.dp))
+                BadgeLine(info, small = false)
                 if (info.marks.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        info.marks.forEach { MarkChip(it) }
+                    Spacer(Modifier.height(4.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        info.marks.forEach { MiniMark(it) }
                     }
                 }
                 if (job.stage in WORKING) {
                     Spacer(Modifier.height(6.dp))
                     LinearProgressIndicator(progress = { job.progress }, modifier = Modifier.fillMaxWidth())
                 }
+                if (retryable(job) && !info.selecting) {
+                    FilledTonalButton(
+                        onClick = actions.onRetry,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.padding(top = 6.dp).height(32.dp),
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("다시 시도", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
                 BurnLine(info.burn)
             }
+            if (!info.selecting) TileMenu(job, actions)
         }
+    }
+}
+
+/** 간결한 표시 하나: ✓ SRT 저장함 / ⚠ 영상 만들기 실패 ⓘ(누르면 까닭) / 원본 지움. */
+@Composable
+internal fun MiniMark(mark: JobMark) {
+    var showDetail by remember { mutableStateOf(false) }
+    val scheme = MaterialTheme.colorScheme
+    val (prefix, color) = when (mark.tone) {
+        MarkTone.DONE -> "✓ " to scheme.primary
+        MarkTone.WARN -> "⚠ " to scheme.error
+        MarkTone.INFO -> "· " to scheme.onSurfaceVariant
+    }
+    Text(
+        prefix + mark.text + if (mark.detail != null) " ⓘ" else "",
+        style = MaterialTheme.typography.labelMedium,
+        color = color,
+        modifier = if (mark.detail != null) Modifier.clickable { showDetail = true } else Modifier,
+    )
+    if (showDetail && mark.detail != null) {
+        AlertDialog(
+            onDismissRequest = { showDetail = false },
+            confirmButton = { TextButton(onClick = { showDetail = false }) { Text("닫기") } },
+            title = { Text(mark.text) },
+            text = { Text(mark.detail) },
+        )
     }
 }
 
 /** 격자 보기: 16:9 썸네일 + 이름 2줄 + 상태 1줄 + 표시를 한 줄로. */
 @Composable
-internal fun JobGridTile(info: TileInfo, thumbnails: Thumbnails, compact: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, onThumb: () -> Unit) {
+internal fun JobGridTile(
+    info: TileInfo,
+    thumbnails: Thumbnails,
+    compact: Boolean,
+    actions: TileActions,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onThumb: () -> Unit,
+) {
     Card(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick), colors = cardColors(info.checked)) {
         Box {
             JobThumb(info, thumbnails, Modifier.fillMaxWidth().aspectRatio(16f / 9f), onTap = { if (info.selecting) onClick() else onThumb() })
             if (info.selecting) Checkbox(checked = info.checked, onCheckedChange = { onClick() }, modifier = Modifier.align(Alignment.TopStart))
+            Box(Modifier.align(Alignment.TopStart).padding(4.dp)) { if (!info.selecting) StatusBadge(info.badge, small = true) }
+            if (!info.selecting) {
+                Box(Modifier.align(Alignment.TopEnd).background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(50))) {
+                    CompositionLocalProvider(LocalContentColor provides Color.White) { TileMenu(info.job, actions) }
+                }
+            }
         }
         Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
             Text(
@@ -139,7 +271,13 @@ internal fun JobGridTile(info: TileInfo, thumbnails: Thumbnails, compact: Boolea
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(info.status, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                info.detail,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (info.badge.tone == MarkTone.WARN) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (info.marks.isNotEmpty()) {
                 Text(
                     info.marks.joinToString(" ") { m ->
