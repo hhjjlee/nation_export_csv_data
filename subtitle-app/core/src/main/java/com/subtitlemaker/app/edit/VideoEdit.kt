@@ -97,6 +97,38 @@ data class VideoEdit(
         return if (side < min(w, h)) base else base.copy(shortSide = null)
     }
 
+    /** 남길 구간의 시작을 [ms]로 옮긴다. 끝이 그보다 앞이 되면 영상 끝까지 남긴다. */
+    fun withStart(ms: Long, durationMs: Long): VideoEdit =
+        copy(startMs = ms, endMs = endMs?.takeIf { it >= ms + MIN_LENGTH_MS }).normalized(durationMs)
+
+    /** 남길 구간의 끝을 [ms]로 옮긴다. 시작이 그보다 뒤가 되면 처음부터 남긴다. */
+    fun withEnd(ms: Long, durationMs: Long): VideoEdit =
+        copy(startMs = if (ms >= startMs + MIN_LENGTH_MS) startMs else 0, endMs = ms).normalized(durationMs)
+
+    /** 짧은 변이 [px]를 넘지 않게 한다(코덱 문제로 안전한 설정으로 다시 만들 때). 정해 두지 않았으면 [px]로 줄인다. */
+    fun withShortSideAtMost(px: Int): VideoEdit = copy(shortSide = min(shortSide ?: px, px))
+
+    /**
+     * 밝기·대비·채도·흑백을 한 번에 적용하는 색 행렬(4×5: 줄마다 R·G·B·A에 곱할 값과, 0~255 단위로 더할 값).
+     * 편집 화면의 미리보기에 쓴다. 편집한 동영상과 같은 순서(밝기 → 대비 → 색)로 계산하지만 채도는 조금 다르게 보일 수 있다.
+     */
+    fun colorMatrix(): FloatArray {
+        val b = brightness / 100f * BRIGHTNESS_RANGE
+        val k = contrast / 100f * CONTRAST_RANGE
+        // 대비가 0이면 편집한 동영상에서도 대비 처리를 아예 하지 않는다.
+        val factor = if (contrast == 0) 1f else (1f + k) / (1.0001f - k)
+        val offset = (factor * b + 0.5f * (1f - factor)) * 255f
+        // 채도: 1이면 그대로, 0이면 밝기만 남는다(흑백).
+        val sat = if (grayscale) 0f else 1f + saturation / 100f
+        val out = FloatArray(20)
+        for (row in 0..2) {
+            for (col in 0..2) out[row * 5 + col] = factor * (LUMA[col] * (1f - sat) + if (row == col) sat else 0f)
+            out[row * 5 + 4] = offset
+        }
+        out[18] = 1f
+        return out
+    }
+
     /** 결과 동영상의 길이. */
     fun outputDurationMs(durationMs: Long): Long =
         (((endMs ?: durationMs) - startMs).coerceAtLeast(0) / speed).roundToLong()
@@ -187,6 +219,9 @@ data class VideoEdit(
         private const val BRIGHTNESS_RANGE = 0.5f
         private const val CONTRAST_RANGE = 0.8f
         private val NOTHING = VideoEdit(subtitles = false)
+
+        /** 색을 밝기로 바꿀 때 R·G·B에 곱하는 값. */
+        private val LUMA = floatArrayOf(0.2126f, 0.7152f, 0.0722f)
 
         /** 값이 없거나 망가진 칸은 기본값으로 둔다. */
         fun decode(text: String): VideoEdit {

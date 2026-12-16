@@ -70,4 +70,46 @@ class GifPlanTest {
         assertEquals(30, GifPlan.frameCount(0, 3_000, 10))
         assertEquals(GifPlan.frameTimesMs(200, 3_333, 15).size, GifPlan.frameCount(200, 3_333, 15))
     }
+
+    @Test fun moveStart_keepsEndWhenTheLengthStillFits() =
+        assertEquals(6_000L to 9_000L, GifPlan.moveStart(5_000, 9_000, 6_000, 60_000))
+
+    @Test fun moveStart_pastTheEnd_keepsTheLength() =
+        assertEquals(12_000L to 16_000L, GifPlan.moveStart(5_000, 9_000, 12_000, 60_000))
+
+    @Test fun moveStart_farBeforeTheEnd_keepsTheLength() =
+        assertEquals(1_000L to 4_000L, GifPlan.moveStart(40_000, 43_000, 1_000, 60_000))
+
+    @Test fun moveStart_atTheVideoEnd_staysInside() =
+        assertEquals(60_000L - GifPlan.MIN_MS to 60_000L, GifPlan.moveStart(5_000, 9_000, 59_900, 60_000))
+
+    @Test fun moveEnd_keepsStartWhenTheLengthStillFits() =
+        assertEquals(5_000L to 8_000L, GifPlan.moveEnd(5_000, 9_000, 8_000, 60_000))
+
+    @Test fun moveEnd_beforeTheStart_keepsTheLengthEndingThere() =
+        assertEquals(16_000L to 20_000L, GifPlan.moveEnd(30_000, 34_000, 20_000, 60_000))
+
+    @Test fun moveEnd_farAfterTheStart_keepsTheLengthEndingThere() =
+        assertEquals(36_000L to 40_000L, GifPlan.moveEnd(5_000, 9_000, 40_000, 60_000))
+
+    @Test fun moveEnd_nearTheBeginning_startsAtZero() =
+        assertEquals(0L to 3_000L, GifPlan.moveEnd(5_000, 9_000, 3_000, 60_000))
+
+    @Test fun moveEnd_atTheVeryBeginning_getsMinimumLength() =
+        assertEquals(0L to GifPlan.MIN_MS, GifPlan.moveEnd(5_000, 9_000, 100, 60_000))
+
+    @Test fun moveEnd_pastTheVideoEnd_stopsAtTheVideoEnd() =
+        assertEquals(58_000L to 60_000L, GifPlan.moveEnd(58_000, 59_000, 70_000, 60_000))
+
+    @Test fun withLength_setsTheEndFromTheStart() =
+        assertEquals(5_000L to 10_000L, GifPlan.withLength(5_000, 5_000, 60_000))
+
+    @Test fun withLength_nearTheVideoEnd_movesTheStartBack() =
+        assertEquals(50_000L to 60_000L, GifPlan.withLength(57_000, 10_000, 60_000))
+
+    @Test fun withLength_longerThanTheVideo_isTheWholeVideo() =
+        assertEquals(0L to 4_000L, GifPlan.withLength(1_000, 10_000, 4_000))
+
+    @Test fun withLength_isLimited() =
+        assertEquals(5_000L to 5_000L + GifPlan.MAX_MS, GifPlan.withLength(5_000, 99_000, 600_000))
 }

@@ -39,6 +39,48 @@ object AppIcons {
     val FullscreenExit: ImageVector by lazy { icon("FullscreenExit", "M5,16h3v3h2v-5H5v2z M8,8H5v2h5V5H8v3z M14,19h2v-3h3v-2h-5v5z M16,8V5h-2v5h5V8h-3z") }
     val SkipPrevious: ImageVector by lazy { icon("SkipPrevious", "M6,6h2v12H6z M9.5,12l8.5,6V6z") }
     val SkipNext: ImageVector by lazy { icon("SkipNext", "M6,18l8.5,-6L6,6v12z M16,6v12h2V6h-2z") }
+    val FastRewind: ImageVector by lazy { icon("FastRewind", "M11,18V6l-8.5,6 8.5,6z M11.5,12l8.5,6V6l-8.5,6z") }
+    val FastForward: ImageVector by lazy { icon("FastForward", "M4,18l8.5,-6L4,6v12z M13,6v12l8.5,-6L13,6z") }
+
+    /** 사진기: 장면 캡처. */
+    val Camera: ImageVector by lazy {
+        icon(
+            "Camera",
+            "M12,8.8a3.2,3.2 0 1,0 0,6.4a3.2,3.2 0 1,0 0,-6.4z M9,2L7.17,4H4c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V6c0,-1.1 -0.9,-2 -2,-2h-3.17L15,2H9z " +
+                "M12,17c-2.76,0 -5,-2.24 -5,-5s2.24,-5 5,-5 5,2.24 5,5 -2.24,5 -5,5z",
+        )
+    }
+
+    /** 가위: 동영상 편집. */
+    val Cut: ImageVector by lazy {
+        icon(
+            "Cut",
+            "M9.64,7.64c0.23,-0.5 0.36,-1.05 0.36,-1.64 0,-2.21 -1.79,-4 -4,-4S2,3.79 2,6s1.79,4 4,4c0.59,0 1.14,-0.13 1.64,-0.36L10,12l-2.36,2.36C7.14,14.13 6.59,14 6,14c-2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4c0,-0.59 -0.13,-1.14 -0.36,-1.64L12,14l7,7h3v-1L9.64,7.64z " +
+                "M6,8c-1.1,0 -2,-0.89 -2,-2s0.9,-2 2,-2 2,0.89 2,2 -0.9,2 -2,2z M6,20c-1.1,0 -2,-0.89 -2,-2s0.9,-2 2,-2 2,0.89 2,2 -0.9,2 -2,2z " +
+                "M12,12.5c-0.28,0 -0.5,-0.22 -0.5,-0.5s0.22,-0.5 0.5,-0.5 0.5,0.22 0.5,0.5 -0.22,0.5 -0.5,0.5z M19,3l-6,6 2,2 7,-7V3z",
+        )
+    }
+
+    /** 시계 방향 화살표: 화면 돌리기. */
+    val RotateRight: ImageVector by lazy {
+        icon(
+            "RotateRight",
+            "M15.55,5.55L11,1v3.07C7.06,4.56 4,7.92 4,12s3.05,7.44 7,7.93v-2.02c-2.84,-0.48 -5,-2.94 -5,-5.91s2.16,-5.43 5,-5.91V10l4.55,-4.45z " +
+                "M19.93,11c-0.17,-1.39 -0.72,-2.73 -1.62,-3.89l-1.42,1.42c0.54,0.75 0.88,1.6 1.02,2.47h2.02z " +
+                "M13,17.9v2.02c1.39,-0.17 2.74,-0.71 3.9,-1.61l-1.44,-1.44c-0.75,0.54 -1.59,0.89 -2.46,1.03z " +
+                "M16.89,15.48l1.42,1.41c0.9,-1.16 1.45,-2.5 1.62,-3.89h-2.02c-0.14,0.87 -0.48,1.72 -1.02,2.48z",
+        )
+    }
+
+    /** 좌우 뒤집기. */
+    val Flip: ImageVector by lazy {
+        icon(
+            "Flip",
+            "M15,21h2v-2h-2v2z M19,9h2V7h-2v2z M3,5v14c0,1.1 0.9,2 2,2h4v-2H5V5h4V3H5c-1.1,0 -2,0.9 -2,2z M19,3v2h2c0,-1.1 -0.9,-2 -2,-2z " +
+                "M11,23h2V1h-2v22z M19,17h2v-2h-2v2z M15,5h2V3h-2v2z M19,13h2v-2h-2v2z M19,21c1.1,0 2,-0.9 2,-2h-2v2z",
+        )
+    }
+    val Close: ImageVector by lazy { icon("Close", "M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z") }
     val GridView: ImageVector by lazy { icon("GridView", "M3,3h8v8H3z M13,3h8v8h-8z M3,13h8v8H3z M13,13h8v8h-8z") }
     val ViewList: ImageVector by lazy { icon("ViewList", "M3,5h4v4H3z M9,5h12v4H9z M3,10h4v4H3z M9,10h12v4H9z M3,15h4v4H3z M9,15h12v4H9z") }
     val Sort: ImageVector by lazy { icon("Sort", "M3,18h6v-2H3v2z M3,6v2h18V6H3z M3,13h12v-2H3v2z") }

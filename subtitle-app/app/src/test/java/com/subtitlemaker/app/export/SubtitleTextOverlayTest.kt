@@ -1,5 +1,6 @@
 package com.subtitlemaker.app.export
 
+import com.subtitlemaker.app.edit.VideoEdit
 import com.subtitlemaker.app.model.Segment
 import com.subtitlemaker.app.model.SubtitleMode
 import androidx.media3.common.util.Size
@@ -29,6 +30,25 @@ class SubtitleTextOverlayTest {
 
     @Test fun gap_returnsSameBlankObject() {
         assertSame(overlay.getText(0), overlay.getText(500_000))
+    }
+
+    // 3초부터 2배속으로 만든 동영상: 결과의 0.2초는 원본의 3.4초다.
+    @Test fun timeMap_findsTheSubtitleAtTheSourceTime() {
+        val edit = VideoEdit(startMs = 3_000, speed = 2f)
+        val mapped = SubtitleTextOverlay(
+            listOf(Segment(0, 1000, 3000, "hello", "안녕"), Segment(1, 3000, 5000, "bye", "잘 가")),
+            SubtitleMode.KOREAN,
+            SubtitleStyle(),
+            null,
+            edit::sourceTimeMs,
+        )
+        val blank = overlay.getText(0)
+        // 결과 0.2초(원본 3.4초)와 0.9초(원본 4.8초)는 둘째 줄.
+        assertNotSame(blank, mapped.getText(200_000))
+        assertSame(mapped.getText(200_000), mapped.getText(900_000))
+        // 결과 1.1초(원본 5.2초)에는 대사가 없다. 시간을 바꾸지 않았다면 첫째 줄이 나왔을 자리다.
+        assertSame(blank, mapped.getText(1_100_000))
+        assertNotSame(blank, overlay.getText(1_100_000))
     }
 
     // 단위 시험에서는 android.util.Pair·span 조회가 빈 값이라, 오버레이가 쓰는 계산 값을 직접 본다.

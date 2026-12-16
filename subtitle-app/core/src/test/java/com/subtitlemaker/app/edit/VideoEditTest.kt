@@ -1,5 +1,6 @@
 package com.subtitlemaker.app.edit
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -200,4 +201,94 @@ class VideoEditTest {
         assertEquals(16f / 9f, CropRatio.WIDE.ratio!!, 1e-6f)
         assertEquals(listOf("원본", "16:9", "9:16", "1:1", "4:3", "3:4"), CropRatio.entries.map { it.label })
     }
+
+    @Test fun withShortSideAtMost_capsAndFillsIn() {
+        assertEquals(720, VideoEdit().withShortSideAtMost(720).shortSide)
+        assertEquals(720, VideoEdit(shortSide = 1080).withShortSideAtMost(720).shortSide)
+        assertEquals(480, VideoEdit(shortSide = 480).withShortSideAtMost(720).shortSide)
+    }
+
+    @Test fun withStart_keepsEndWhenItIsStillAfterTheStart() =
+        assertEquals(VideoEdit(startMs = 5_000, endMs = 20_000), VideoEdit(endMs = 20_000).withStart(5_000, 60_000))
+
+    @Test fun withStart_pastTheEnd_runsToTheVideoEnd() =
+        assertEquals(VideoEdit(startMs = 30_000), VideoEdit(startMs = 1_000, endMs = 20_000).withStart(30_000, 60_000))
+
+    @Test fun withStart_staysInsideTheVideo() {
+        assertEquals(VideoEdit(startMs = 59_500), VideoEdit().withStart(70_000, 60_000))
+        assertEquals(VideoEdit(), VideoEdit(startMs = 3_000).withStart(-5, 60_000))
+    }
+
+    @Test fun withEnd_keepsStartWhenItIsStillBeforeTheEnd() =
+        assertEquals(VideoEdit(startMs = 5_000, endMs = 20_000), VideoEdit(startMs = 5_000).withEnd(20_000, 60_000))
+
+    @Test fun withEnd_beforeTheStart_startsFromTheBeginning() =
+        assertEquals(VideoEdit(endMs = 3_000), VideoEdit(startMs = 5_000, endMs = 20_000).withEnd(3_000, 60_000))
+
+    @Test fun withEnd_atOrPastTheVideoEnd_meansToTheEnd() {
+        assertNull(VideoEdit(endMs = 20_000).withEnd(60_000, 60_000).endMs)
+        assertNull(VideoEdit(endMs = 20_000).withEnd(99_000, 60_000).endMs)
+    }
+
+    @Test fun withEnd_tooCloseToTheBeginning_getsMinimumLength() =
+        assertEquals(VideoEdit(endMs = VideoEdit.MIN_LENGTH_MS), VideoEdit().withEnd(100, 60_000))
+
+    private val identity = floatArrayOf(1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f)
+
+    @Test fun colorMatrix_nothingChanged_isIdentity() {
+        assertArrayEquals(identity, VideoEdit().colorMatrix(), 1e-4f)
+        // 색과 상관없는 설정은 색을 바꾸지 않는다.
+        assertArrayEquals(identity, VideoEdit(rotation = 90, flip = true, speed = 2f, crop = CropRatio.SQUARE).colorMatrix(), 1e-4f)
+    }
+
+    @Test fun colorMatrix_brightness_addsTheSameToEveryChannel() {
+        val m = VideoEdit(brightness = 100).colorMatrix()
+        // 100은 밝기 범위의 끝(0.5) → 0~255 단위로 127.5.
+        for (row in 0..2) {
+            assertEquals(127.5f, m[row * 5 + 4], 0.01f)
+            assertEquals(1f, m[row * 5 + row], 1e-4f)
+        }
+        assertEquals(-63.75f, VideoEdit(brightness = -50).colorMatrix()[4], 0.01f)
+    }
+
+    @Test fun colorMatrix_contrast_scalesAroundMiddleGray() {
+        val m = VideoEdit(contrast = 50).colorMatrix()
+        // 50 → 세기 0.4 → (1 + 0.4) / (1.0001 - 0.4)
+        assertEquals(1.4f / 0.6001f, m[0], 1e-3f)
+        // 중간 회색은 그대로 남는다.
+        for (row in 0..2) assertEquals(127.5f, m[row * 5 + row] * 127.5f + m[row * 5 + 4], 0.05f)
+        // 대비를 낮추면 1보다 작게 곱한다.
+        assertTrue(VideoEdit(contrast = -50).colorMatrix()[0] < 1f)
+    }
+
+    @Test fun colorMatrix_grayscale_usesLuminanceWeights_andIgnoresSaturation() {
+        val m = VideoEdit(grayscale = true, saturation = 80).colorMatrix()
+        for (row in 0..2) {
+            assertEquals(0.2126f, m[row * 5], 1e-3f)
+            assertEquals(0.7152f, m[row * 5 + 1], 1e-3f)
+            assertEquals(0.0722f, m[row * 5 + 2], 1e-3f)
+            assertEquals(0f, m[row * 5 + 4], 1e-4f)
+        }
+    }
+
+    @Test fun colorMatrix_noSaturation_looksLikeGrayscale() =
+        assertArrayEquals(VideoEdit(grayscale = true).colorMatrix(), VideoEdit(saturation = -100).colorMatrix(), 1e-4f)
+
+    @Test fun colorMatrix_moreSaturation_keepsGrayAsItIs() {
+        val m = VideoEdit(saturation = 100).colorMatrix()
+        // 세 채널이 같은 색(회색)은 그대로: 각 줄의 합이 1.
+        for (row in 0..2) assertEquals(1f, m[row * 5] + m[row * 5 + 1] + m[row * 5 + 2], 1e-3f)
+        assertTrue(m[0] > 1f)
+        assertTrue(m[1] < 0f)
+    }
+
+    @Test fun colorMatrix_brightnessThenContrast_likeTheExport() {
+        // 편집한 동영상은 밝기를 먼저, 대비를 그다음에 적용한다: f * (c + b) + 0.5 * (1 - f)
+        val m = VideoEdit(brightness = 20, contrast = 50).colorMatrix()
+        val f = 1.4f / 0.6001f
+        assertEquals((f * 0.1f + 0.5f * (1 - f)) * 255f, m[4], 0.05f)
+    }
+
+    @Test fun colorMatrix_neverTouchesAlpha() =
+        assertArrayEquals(floatArrayOf(0f, 0f, 0f, 1f, 0f), VideoEdit(brightness = 30, contrast = -40, saturation = 60).colorMatrix().copyOfRange(15, 20), 1e-6f)
 }

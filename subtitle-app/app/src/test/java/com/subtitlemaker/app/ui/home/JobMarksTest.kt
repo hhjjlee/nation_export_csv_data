@@ -64,6 +64,13 @@ class JobMarksTest {
     @Test fun burning_hasNoBurnMark() =
         assertEquals(listOf("완성", "자막 파일 저장 안 함"), texts(burn = BurnInState(true, 0.4f, 0)))
 
+    @Test fun makingAnEditedVideo_keepsTheBurnMark() =
+        // 편집한 동영상을 만드는 동안에도 자막 입힌 영상이 있는지는 그대로 보여 준다.
+        assertEquals(
+            listOf("완성", "자막 파일 저장 안 함", "자막 입힌 영상 있음"),
+            texts(JobOutput(burnedAt = 2, burnedUri = "content://m/1"), burn = BurnInState(true, 0.4f, 0, edit = true), burnedExists = true),
+        )
+
     @Test fun shortAudio_isWarned() {
         val marks = JobMarks.marks(job(), null, null, null, audioShort = true)
         assertEquals("소리 일부만", marks[1].text)

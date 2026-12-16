@@ -2,6 +2,7 @@
 
 package com.subtitlemaker.app.ui.editor
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
@@ -69,7 +70,15 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.subtitlemaker.app.ui.player.FullscreenPlayer
+import com.subtitlemaker.app.ui.player.PlayerTools
 import com.subtitlemaker.app.ui.player.VideoPlayerBox
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import com.subtitlemaker.app.capture.GifOptions
+import com.subtitlemaker.app.edit.VideoEdit
+import com.subtitlemaker.app.gif.GifPlan
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -90,6 +99,13 @@ import com.subtitlemaker.app.ui.SUBTITLE_MODES
 import kotlinx.coroutines.delay
 
 private val SHIFTS = listOf(-500L to "−0.5초", -100L to "−0.1초", 100L to "+0.1초", 500L to "+0.5초")
+
+private val EditSaver = Saver<VideoEdit, String>(save = { it.encode() }, restore = { VideoEdit.decode(it) })
+
+private val GifSaver = listSaver<GifOptions, Long>(
+    save = { listOf(it.startMs, it.endMs, it.width.toLong(), it.fps.toLong(), if (it.dither) 1 else 0, if (it.subtitles) 1 else 0) },
+    restore = { GifOptions(it[0], it[1], it[2].toInt(), it[3].toInt(), it[4] == 1L, it[5] == 1L) },
+)
 
 /** 완성된 자막을 영상과 함께 보며 고치고, SRT나 자막 입힌 동영상으로 내보낸다. */
 @Composable
@@ -115,7 +131,8 @@ fun EditorScreen(jobId: Long, startMs: Long?, onBack: () -> Unit) {
 
     val player = remember { ExoPlayer.Builder(context).build() }
     DisposableEffect(player) { onDispose { player.release() } }
-    val videoUri = remember(j.videoPath, j.sourceUri) { vm.videoUri(j) }
+    val source = remember(j.videoPath, j.sourceUri) { vm.source(j) }
+    val videoUri = source.uri
     var startHandled by rememberSaveable { mutableStateOf(false) }
     var confirmOriginal by remember { mutableStateOf(false) }
     com.subtitlemaker.app.ui.OriginalDeleteEffects(vm.deleteFlow)
@@ -140,10 +157,17 @@ fun EditorScreen(jobId: Long, startMs: Long?, onBack: () -> Unit) {
     LifecycleStartEffect(player) { onStopOrDispose { player.pause() } }
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     var videoAspect by remember { mutableFloatStateOf(16f / 9f) }
+    // 화면에 보이는 방향의 영상 크기(편집 결과 크기·GIF 크기 계산에 쓴다). 모르면 0.
+    var videoWidth by remember { mutableIntStateOf(0) }
+    var videoHeight by remember { mutableIntStateOf(0) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onVideoSizeChanged(size: VideoSize) {
-                if (size.width > 0 && size.height > 0) videoAspect = size.width * size.pixelWidthHeightRatio / size.height
+                if (size.width > 0 && size.height > 0) {
+                    videoAspect = size.width * size.pixelWidthHeightRatio / size.height
+                    videoWidth = (size.width * size.pixelWidthHeightRatio).roundToInt()
+                    videoHeight = size.height
+                }
             }
         }
         player.addListener(listener)
@@ -184,6 +208,71 @@ fun EditorScreen(jobId: Long, startMs: Long?, onBack: () -> Unit) {
     /** 재생 위치에 맞추려는 줄과, 단추를 누른 순간의 재생 위치. */
     var anchoring by remember { mutableStateOf<Pair<Segment, Long>?>(null) }
 
+    // ---- 캡처·GIF·편집 ----
+    var panel by rememberSaveable { mutableStateOf(ToolPanel.NONE) }
+    BackHandler(enabled = panel != ToolPanel.NONE) { panel = ToolPanel.NONE }
+    val notice by vm.tools.notice.collectAsStateWithLifecycle()
+    val gifProgress by vm.tools.gifProgress.collectAsStateWithLifecycle()
+    var gifOptions by rememberSaveable(stateSaver = GifSaver) { mutableStateOf(GifOptions(0, GifPlan.DEFAULT_MS)) }
+    var gifOpened by rememberSaveable { mutableStateOf(false) }
+    var edit by rememberSaveable(stateSaver = EditSaver) { mutableStateOf(VideoEdit()) }
+    var editOpened by rememberSaveable { mutableStateOf(false) }
+    // 넣을 자막이 있는지: 자막이 없거나, 보는 영상이 자막 입힌 영상(원본을 지운 경우)이면 넣지 않는다.
+    val subtitlesAvailable = sorted.isNotEmpty() && !source.subtitlesBaked
+    fun openGif() {
+        player.pause()
+        fullscreen = false
+        // 구간은 열 때마다 지금 장면에 맞추고, 크기·장 수·색은 지난번 고른 대로 둔다.
+        val (start, end) = GifPlan.defaultRange(SubtitleLookup.at(sorted, player.currentPosition), player.currentPosition, videoDurationMs)
+        gifOptions = gifOptions.copy(startMs = start, endMs = end, subtitles = if (gifOpened) gifOptions.subtitles else settings.toolSubtitles)
+        gifOpened = true
+        panel = ToolPanel.GIF
+    }
+    fun openEdit() {
+        player.pause()
+        fullscreen = false
+        if (!editOpened) edit = edit.copy(subtitles = settings.toolSubtitles)
+        editOpened = true
+        panel = ToolPanel.EDIT
+    }
+    val tools = PlayerTools(
+        subtitlesDefault = settings.toolSubtitles,
+        subtitlesAvailable = subtitlesAvailable,
+        notice = notice,
+        onCapture = { withSubtitle, screen ->
+            vm.tools.capture(videoUri, j.displayName, player.currentPosition, withSubtitle && subtitlesAvailable, mode, subtitlesAvailable, screen)
+        },
+        onGif = ::openGif,
+        onEdit = ::openEdit,
+    )
+    // "구간 미리 보기": 구간의 시작부터 재생하고 끝에서 멈춘다(그 전에 멈추거나 다른 곳으로 옮기면 그만둔다).
+    var previewEnd by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(previewEnd) {
+        val end = previewEnd ?: return@LaunchedEffect
+        while (player.playWhenReady && player.currentPosition < end) delay(40)
+        if (player.currentPosition >= end) player.pause()
+        previewEnd = null
+    }
+    fun previewRange(start: Long, end: Long) {
+        player.seekTo(start)
+        player.play()
+        previewEnd = end
+    }
+    // 편집 미리보기 장면: 편집 화면이 열려 있는 동안 재생 위치가 바뀌면 다시 읽는다.
+    var editFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(panel == ToolPanel.EDIT, videoUri) {
+        if (panel != ToolPanel.EDIT) return@LaunchedEffect
+        var shownAt = Long.MIN_VALUE
+        while (true) {
+            val at = player.currentPosition
+            if (kotlin.math.abs(at - shownAt) > 400) {
+                thumbs.frameAt(videoUri.toString(), at, 480)?.let { editFrame = it }
+                shownAt = at
+            }
+            delay(800)
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -200,6 +289,14 @@ fun EditorScreen(jobId: Long, startMs: Long?, onBack: () -> Unit) {
                             menuOpen = false
                             player.pause()
                             vm.burnIn(mode)
+                        })
+                        DropdownMenuItem(text = { Text("GIF 만들기") }, onClick = {
+                            menuOpen = false
+                            openGif()
+                        })
+                        DropdownMenuItem(text = { Text("동영상 편집") }, onClick = {
+                            menuOpen = false
+                            openEdit()
                         })
                         DropdownMenuItem(text = { Text("원본 동영상 지우기") }, onClick = {
                             menuOpen = false
@@ -234,6 +331,7 @@ fun EditorScreen(jobId: Long, startMs: Long?, onBack: () -> Unit) {
                         onToggleFullscreen = { fullscreen = true },
                         seekPreview = seekPreview,
                         modifier = boxModifier,
+                        tools = tools,
                     )
                 }
             }
@@ -246,110 +344,164 @@ fun EditorScreen(jobId: Long, startMs: Long?, onBack: () -> Unit) {
                     landscape = videoAspect > 1f,
                     seekPreview = seekPreview,
                     onDismiss = { fullscreen = false },
+                    tools = tools,
                 )
             }
-            // 영상만 위에 고정하고, 안내 카드·자막 모드·싱크 단추는 자막 목록과 함께 올라가게 해 목록 자리를 넓힌다.
-            LazyColumn(Modifier.fillMaxSize()) {
-                item(key = "header") {
-                    Column {
-                    Text(
-                        vm.costText(j, settings),
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    )
-                    burnState?.let { state ->
-                        // 백그라운드에서 만드는 중: 화면을 막지 않고 위에 상태만 보여 준다.
+            when (panel) {
+                ToolPanel.GIF -> GifPanel(
+                    options = gifOptions,
+                    onOptions = { gifOptions = it },
+                    positionMs = positionMs,
+                    durationMs = videoDurationMs,
+                    videoWidth = videoWidth,
+                    videoHeight = videoHeight,
+                    subtitlesAvailable = subtitlesAvailable,
+                    progress = gifProgress,
+                    onSeek = { player.seekTo(it) },
+                    onPreview = { previewRange(gifOptions.startMs, gifOptions.endMs) },
+                    onMake = {
+                        player.pause()
+                        vm.tools.makeGif(videoUri, j.displayName, gifOptions.copy(subtitles = gifOptions.subtitles && subtitlesAvailable), mode, subtitlesAvailable)
+                    },
+                    onCancel = vm.tools::cancelGif,
+                    onClose = { panel = ToolPanel.NONE },
+                )
+                ToolPanel.EDIT -> EditPanel(
+                    edit = edit,
+                    onEdit = { edit = it },
+                    positionMs = positionMs,
+                    durationMs = videoDurationMs,
+                    videoWidth = videoWidth,
+                    videoHeight = videoHeight,
+                    frame = editFrame,
+                    subtitlesAvailable = subtitlesAvailable,
+                    busy = burnState != null,
+                    onSeek = { player.seekTo(it) },
+                    onPreview = { previewRange(edit.startMs, edit.endMs ?: videoDurationMs) },
+                    onMake = {
+                        player.pause()
+                        val chosen = (if (subtitlesAvailable) edit else edit.copy(subtitles = false)).normalized(videoDurationMs, videoWidth, videoHeight)
+                        vm.makeEdit(chosen, mode, subtitlesAvailable)
+                        panel = ToolPanel.NONE
+                    },
+                    onClose = { panel = ToolPanel.NONE },
+                )
+                ToolPanel.NONE ->
+                // 영상만 위에 고정하고, 안내 카드·자막 모드·싱크 단추는 자막 목록과 함께 올라가게 해 목록 자리를 넓힌다.
+                LazyColumn(Modifier.fillMaxSize()) {
+                    item(key = "header") {
+                        Column {
+                        Text(
+                            vm.costText(j, settings),
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        )
+                        burnState?.let { state ->
+                            // 백그라운드에서 만드는 중: 화면을 막지 않고 위에 상태만 보여 준다.
+                            Card(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(state.text(), style = MaterialTheme.typography.bodyMedium)
+                                    if (state.running) {
+                                        LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())
+                                    } else {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    }
+                                    Text(
+                                        "다른 화면으로 가거나 앱을 나가도 계속 만들어요. 다 되면 알림으로 알려 드려요.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    TextButton(onClick = vm::cancelBurnIn) { Text("만들기 취소") }
+                                }
+                            }
+                        }
+                        gifProgress?.let { progress ->
                         Card(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(state.text(), style = MaterialTheme.typography.bodyMedium)
-                                if (state.running) {
-                                    LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())
-                                } else {
-                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                Text("GIF 만드는 중 · ${(progress * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium)
+                                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                                Row {
+                                    TextButton(onClick = { panel = ToolPanel.GIF }) { Text("GIF 화면 열기") }
+                                    TextButton(onClick = vm.tools::cancelGif) { Text("그만두기") }
                                 }
-                                Text(
-                                    "다른 화면으로 가거나 앱을 나가도 계속 만들어요. 다 되면 알림으로 알려 드려요.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                TextButton(onClick = vm::cancelBurnIn) { Text("만들기 취소") }
                             }
                         }
                     }
                     syncProgress?.let { progress ->
-                        Card(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(progress.text, style = MaterialTheme.typography.bodyMedium)
-                                val fraction = progress.fraction
-                                if (fraction != null) {
-                                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                                } else {
-                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                                }
-                                Text(
-                                    "이 화면을 열어 둔 채 기다려 주세요. 끝날 때까지 자막은 바뀌지 않아요.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                TextButton(onClick = vm::cancelAutoSync) { Text("그만두기") }
-                            }
-                        }
-                    }
-                    audioNotice?.let { notice ->
-                        val warn = notice.warning != null
-                        Card(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth(),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (warn) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
-                            ),
-                        ) {
-                            val onColor = if (warn) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(notice.warning ?: "소리 추출 정보", style = MaterialTheme.typography.bodySmall, color = onColor)
-                                if (notice.details.isNotEmpty()) {
-                                    if (noticeOpen) {
-                                        notice.details.forEach { d -> Text("• $d", style = MaterialTheme.typography.bodySmall, color = onColor) }
+                            Card(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(progress.text, style = MaterialTheme.typography.bodyMedium)
+                                    val fraction = progress.fraction
+                                    if (fraction != null) {
+                                        LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                                    } else {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     }
-                                    TextButton(onClick = { noticeOpen = !noticeOpen }) { Text(if (noticeOpen) "접기" else "원인 보기") }
+                                    Text(
+                                        "이 화면을 열어 둔 채 기다려 주세요. 끝날 때까지 자막은 바뀌지 않아요.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    TextButton(onClick = vm::cancelAutoSync) { Text("그만두기") }
                                 }
-                                // 파일이 덜 받아졌으면 다시 만들어도 같으므로 단추를 보여 주지 않는다.
-                                if (warn && !notice.incompleteFile) TextButton(onClick = { player.pause(); confirmRestart = true }) { Text("자막 처음부터 다시 만들기") }
                             }
                         }
-                    }
-                    Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SUBTITLE_MODES.forEach { (m, label) ->
-                            FilterChip(selected = mode == m, onClick = { vm.mode.value = m }, label = { Text(label) })
+                        audioNotice?.let { notice ->
+                            val warn = notice.warning != null
+                            Card(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth(),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (warn) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                ),
+                            ) {
+                                val onColor = if (warn) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(notice.warning ?: "소리 추출 정보", style = MaterialTheme.typography.bodySmall, color = onColor)
+                                    if (notice.details.isNotEmpty()) {
+                                        if (noticeOpen) {
+                                            notice.details.forEach { d -> Text("• $d", style = MaterialTheme.typography.bodySmall, color = onColor) }
+                                        }
+                                        TextButton(onClick = { noticeOpen = !noticeOpen }) { Text(if (noticeOpen) "접기" else "원인 보기") }
+                                    }
+                                    // 파일이 덜 받아졌으면 다시 만들어도 같으므로 단추를 보여 주지 않는다.
+                                    if (warn && !notice.incompleteFile) TextButton(onClick = { player.pause(); confirmRestart = true }) { Text("자막 처음부터 다시 만들기") }
+                                }
+                            }
+                        }
+                        Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SUBTITLE_MODES.forEach { (m, label) ->
+                                FilterChip(selected = mode == m, onClick = { vm.mode.value = m }, label = { Text(label) })
+                            }
+                        }
+                        Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("싱크 전체 이동", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                            if (canUndoSync) TextButton(onClick = vm::undoSync, enabled = syncProgress == null) { Text("되돌리기") }
+                            TextButton(onClick = { confirmAutoSync = true }, enabled = syncProgress == null && sorted.isNotEmpty()) { Text("자동으로 맞추기") }
+                        }
+                        Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SHIFTS.forEach { (delta, label) ->
+                                OutlinedButton(onClick = { vm.shift(delta) }, enabled = syncProgress == null, modifier = Modifier.weight(1f)) { Text(label, maxLines = 1) }
+                            }
+                        }
+                        HorizontalDivider(Modifier.padding(top = 8.dp))
                         }
                     }
-                    Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("싱크 전체 이동", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-                        if (canUndoSync) TextButton(onClick = vm::undoSync, enabled = syncProgress == null) { Text("되돌리기") }
-                        TextButton(onClick = { confirmAutoSync = true }, enabled = syncProgress == null && sorted.isNotEmpty()) { Text("자동으로 맞추기") }
+                    items(sorted, key = { it.index }) { seg ->
+                        SegmentRow(
+                            seg = seg,
+                            active = seg.index == current?.index,
+                            onSeek = { player.seekTo(seg.startMs) },
+                            onAnchor = {
+                                // 누른 순간의 위치를 잡아 둔다(묻는 동안 영상이 흘러가지 않게 멈춘다).
+                                val position = player.currentPosition
+                                player.pause()
+                                anchoring = seg to position
+                            },
+                            onEdit = { editing = seg },
+                            onDelete = { deleting = seg },
+                        )
+                        HorizontalDivider()
                     }
-                    Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SHIFTS.forEach { (delta, label) ->
-                            OutlinedButton(onClick = { vm.shift(delta) }, enabled = syncProgress == null, modifier = Modifier.weight(1f)) { Text(label, maxLines = 1) }
-                        }
-                    }
-                    HorizontalDivider(Modifier.padding(top = 8.dp))
-                    }
-                }
-                items(sorted, key = { it.index }) { seg ->
-                    SegmentRow(
-                        seg = seg,
-                        active = seg.index == current?.index,
-                        onSeek = { player.seekTo(seg.startMs) },
-                        onAnchor = {
-                            // 누른 순간의 위치를 잡아 둔다(묻는 동안 영상이 흘러가지 않게 멈춘다).
-                            val position = player.currentPosition
-                            player.pause()
-                            anchoring = seg to position
-                        },
-                        onEdit = { editing = seg },
-                        onDelete = { deleting = seg },
-                    )
-                    HorizontalDivider()
                 }
             }
         }

@@ -42,4 +42,12 @@ class BurnFailureTest {
             "원본 동영상을 찾을 수 없어요(지워졌거나 옮겨졌어요). [IO_FILE_NOT_FOUND] (안전한 설정으로 다시 해 봤지만 실패)",
             BurnFailure.explain("ERROR_CODE_IO_FILE_NOT_FOUND", null, retried = true),
         )
+
+    @Test fun explain_frameProcessing_saysWhatWasBeingMade() {
+        assertTrue(BurnFailure.explain("ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED", null).startsWith("화면에 자막을 그리다가 실패했어요."))
+        assertTrue(
+            BurnFailure.explain("ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED", null, edit = true)
+                .startsWith("화면을 바꾸다가 실패했어요(자르기·회전·색·자막)."),
+        )
+    }
 }

@@ -15,8 +15,10 @@ import com.subtitlemaker.app.data.Job
 import com.subtitlemaker.app.export.BurnInQueue
 import com.subtitlemaker.app.export.BurnInScheduler
 import com.subtitlemaker.app.export.BurnInState
+import com.subtitlemaker.app.export.JobSource
 import com.subtitlemaker.app.export.SrtExporter
-import com.subtitlemaker.app.export.videoUri
+import com.subtitlemaker.app.export.source
+import com.subtitlemaker.app.edit.VideoEdit
 import com.subtitlemaker.app.model.Segment
 import com.subtitlemaker.app.model.SegmentEdits
 import com.subtitlemaker.app.model.SubtitleMode
@@ -88,14 +90,14 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
         refreshUndo()
     }
 
-    /** 동영상 사본이 있으면 사본, 없으면(사본 정리) 원본 Uri. */
-    /** 앱 안 사본 → 원본. 원본을 지웠고 사본도 없으면 자막 입힌 영상으로 본다. */
-    fun videoUri(j: Job): Uri {
-        val out = app.outputs.all.value[j.id]
-        val copy = j.videoPath?.let { java.io.File(it).isFile } == true
-        if (!copy && out?.originalDeletedAt != null) out.burnedUri?.let { return Uri.parse(it) }
-        return j.videoUri()
-    }
+    /**
+     * 볼 동영상: 앱 안 사본 → 원본. 원본을 지웠고 사본도 없으면 자막 입힌 영상으로 본다
+     * (그때는 자막이 이미 그려져 있어 캡처·GIF·편집에 자막을 또 넣지 않는다).
+     */
+    fun source(j: Job): JobSource = j.source(app.outputs.all.value[j.id])
+
+    /** 장면 캡처와 GIF 만들기. 화면을 닫으면 하던 GIF 만들기는 멈춘다. */
+    val tools = EditorTools(app, viewModelScope, { segments.value }) { message.value = it }
 
     val deleteFlow = com.subtitlemaker.app.ui.OriginalDeleteFlow(app, viewModelScope) { message.value = it }
 
@@ -221,11 +223,16 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
         }
     }
 
+    /** 이 동영상으로 이미 맡긴 것이 있을 때 알릴 말. */
+    private fun alreadyQueued(): String =
+        if (app.burnIns.requests.value.firstOrNull { it.jobId == jobId }?.edit != null) "편집한 동영상을 만들고 있어요. 끝난 뒤에 다시 해 주세요."
+        else "자막 입힌 동영상을 만들고 있어요. 끝난 뒤에 다시 해 주세요."
+
     /** 자막 입힌 동영상 만들기를 백그라운드 대기열에 맡긴다. 화면을 나가거나 앱을 닫아도 계속 만든다. */
     fun burnIn(mode: SubtitleMode) {
         viewModelScope.launch {
             if (!app.burnIns.add(jobId, mode)) {
-                message.value = "이 동영상은 이미 만들고 있어요."
+                message.value = alreadyQueued()
                 return@launch
             }
             BurnInScheduler.kick(app)
@@ -234,6 +241,27 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
                 "자막 입힌 동영상 만들기를 맡겼어요. 앞의 ${ahead}개를 만든 뒤 시작해요. 앱을 나가도 계속 만들어요."
             } else {
                 "자막 입힌 동영상을 만들기 시작했어요. 다른 화면으로 가거나 앱을 나가도 계속 만들어요."
+            }
+        }
+    }
+
+    /**
+     * [edit]대로 편집한 새 동영상 만들기를 백그라운드 대기열에 맡긴다(원본은 그대로). 자막 입힌 동영상과 같은 대기열에서 차례로 만든다.
+     * [rememberSubtitles]: 자막 넣기를 고를 수 있었다(다음 캡처·GIF·편집의 기본값으로 남긴다).
+     */
+    fun makeEdit(edit: VideoEdit, mode: SubtitleMode, rememberSubtitles: Boolean) {
+        viewModelScope.launch {
+            if (rememberSubtitles) app.settings.update { it.copy(toolSubtitles = edit.subtitles) }
+            if (!app.burnIns.add(jobId, mode, edit)) {
+                message.value = alreadyQueued()
+                return@launch
+            }
+            BurnInScheduler.kick(app)
+            val ahead = app.burnIns.ahead(jobId) ?: 0
+            message.value = if (ahead > 0) {
+                "편집한 동영상 만들기를 맡겼어요. 앞의 ${ahead}개를 만든 뒤 시작해요. 앱을 나가도 계속 만들어요."
+            } else {
+                "편집한 동영상을 만들기 시작했어요. 다른 화면으로 가거나 앱을 나가도 계속 만들어요."
             }
         }
     }

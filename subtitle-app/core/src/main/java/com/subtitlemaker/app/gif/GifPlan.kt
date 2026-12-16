@@ -53,6 +53,30 @@ object GifPlan {
         return start to end
     }
 
+    /**
+     * 시작을 [newStartMs]로 옮긴다. 끝까지의 길이가 [MIN_MS]~[MAX_MS] 안이면 끝은 그대로 두고,
+     * 아니면(끝을 지나쳤거나 너무 멀면) 지금 길이를 그대로 들고 옮긴다.
+     */
+    fun moveStart(startMs: Long, endMs: Long, newStartMs: Long, durationMs: Long): Pair<Long, Long> {
+        val keepEnd = endMs - newStartMs in MIN_MS..MAX_MS
+        return clamp(newStartMs, if (keepEnd) endMs else newStartMs + (endMs - startMs), durationMs)
+    }
+
+    /** 끝을 [newEndMs]로 옮긴다. 시작부터의 길이가 [MIN_MS]~[MAX_MS] 안이면 시작은 그대로 두고, 아니면 지금 길이를 들고 옮긴다. */
+    fun moveEnd(startMs: Long, endMs: Long, newEndMs: Long, durationMs: Long): Pair<Long, Long> {
+        val end = if (durationMs > 0) min(newEndMs, durationMs) else newEndMs
+        val keepStart = end - startMs in MIN_MS..MAX_MS
+        return clamp(if (keepStart) startMs else max(0, end - (endMs - startMs)), end, durationMs)
+    }
+
+    /** [startMs]부터 [lengthMs] 동안. 영상 끝에 걸리면 끝에서 거꾸로 잡는다. */
+    fun withLength(startMs: Long, lengthMs: Long, durationMs: Long): Pair<Long, Long> {
+        val length = lengthMs.coerceIn(MIN_MS, MAX_MS)
+        var start = max(0, startMs)
+        if (durationMs in 1 until start + length) start = max(0, durationMs - length)
+        return clamp(start, start + length, durationMs)
+    }
+
     /** 처음 잡아 주는 구간: 지금 나오는 대사 한 줄, 없으면 지금 위치부터 [DEFAULT_MS](영상 끝에 걸리면 끝에서 거꾸로). */
     fun defaultRange(line: Segment?, positionMs: Long, durationMs: Long): Pair<Long, Long> {
         if (line != null) return clamp(line.startMs, line.endMs, durationMs)

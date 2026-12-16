@@ -47,6 +47,7 @@ object Notifications {
 
     private fun resultId(jobId: Long) = 20_000 + (jobId % 10_000).toInt()
     private fun burnInResultId(jobId: Long) = 30_000 + (jobId % 10_000).toInt()
+    private fun editResultId(jobId: Long) = 40_000 + (jobId % 10_000).toInt()
 
     private fun openIntent(context: Context, jobId: Long): PendingIntent {
         val intent = Intent(context, MainActivity::class.java)
@@ -115,9 +116,11 @@ object Notifications {
         context.getSystemService(NotificationManager::class.java).notify(resultId(job.id), n)
     }
 
-    // ---- 자막 입힌 동영상 만들기 ----
+    // ---- 자막 입힌 동영상·편집한 동영상 만들기([edit]: 편집한 동영상이다) ----
 
-    private fun burnInNotification(context: Context, job: Job, progress: Float, waiting: Int): Notification {
+    private fun videoName(edit: Boolean) = if (edit) "편집한 동영상" else "자막 입힌 동영상"
+
+    private fun burnInNotification(context: Context, job: Job, progress: Float, waiting: Int, edit: Boolean): Notification {
         val percent = (progress * 100).toInt().coerceIn(0, 100)
         val cancel = PendingIntent.getBroadcast(
             context,
@@ -128,7 +131,7 @@ object Notifications {
         return NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle(job.displayName)
-            .setContentText("자막 입힌 동영상 만드는 중" + (if (percent > 0) " · $percent%" else "") + waitingSuffix(waiting))
+            .setContentText("${videoName(edit)} 만드는 중" + (if (percent > 0) " · $percent%" else "") + waitingSuffix(waiting))
             .setProgress(100, percent, percent == 0)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -137,8 +140,8 @@ object Notifications {
             .build()
     }
 
-    fun burnInForegroundInfo(context: Context, job: Job, progress: Float, waiting: Int): ForegroundInfo {
-        val n = burnInNotification(context, job, progress, waiting)
+    fun burnInForegroundInfo(context: Context, job: Job, progress: Float, waiting: Int, edit: Boolean = false): ForegroundInfo {
+        val n = burnInNotification(context, job, progress, waiting, edit)
         return when {
             // 동영상 변환은 Android 15부터 "미디어 처리" 종류로 따로 허용된다.
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM ->
@@ -148,20 +151,25 @@ object Notifications {
         }
     }
 
-    fun updateBurnIn(context: Context, job: Job, progress: Float, waiting: Int) {
+    fun updateBurnIn(context: Context, job: Job, progress: Float, waiting: Int, edit: Boolean = false) {
         if (!canNotify(context)) return
-        context.getSystemService(NotificationManager::class.java).notify(BURN_IN_ID, burnInNotification(context, job, progress, waiting))
+        context.getSystemService(NotificationManager::class.java).notify(BURN_IN_ID, burnInNotification(context, job, progress, waiting, edit))
     }
 
     fun clearBurnIn(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(BURN_IN_ID)
 
-    /** 자막 입힌 동영상 결과. 저장했으면 눌러서 바로 볼 수 있게 한다(Android 10 이상, 갤러리 주소일 때). */
-    fun showBurnInResult(context: Context, job: Job, saved: Uri?, error: String?, deleteOriginalPending: Boolean = false) {
+    /**
+     * 자막 입힌 동영상(또는 [edit]: 편집한 동영상) 결과. 저장했으면 눌러서 바로 볼 수 있게 한다(Android 10 이상, 갤러리 주소일 때).
+     * 두 가지 결과는 서로 덮어쓰지 않게 따로 알린다.
+     */
+    fun showBurnInResult(context: Context, job: Job, saved: Uri?, error: String?, deleteOriginalPending: Boolean = false, edit: Boolean = false) {
         if (!canNotify(context)) return
+        val what = videoName(edit)
         val open = if (saved != null && saved.scheme == "content") {
             val view = Intent(Intent.ACTION_VIEW).setDataAndType(saved, "video/mp4")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            PendingIntent.getActivity(context, 50_000 + job.id.toInt(), view, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val code = (if (edit) 60_000 else 50_000) + job.id.toInt()
+            PendingIntent.getActivity(context, code, view, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         } else {
             openIntent(context, job.id)
         }
@@ -169,14 +177,14 @@ object Notifications {
             .setSmallIcon(if (saved != null) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error)
             .setContentTitle(job.displayName)
             .setContentText(
-                if (saved != null) "자막 입힌 동영상을 갤러리의 Movies/SubtitleApp 폴더에 저장했어요." + if (deleteOriginalPending) " 앱을 열면 원본을 지울게요." else ""
-                else "자막 입힌 동영상을 만들지 못했어요: ${error ?: "알 수 없는 오류"}",
+                if (saved != null) "${what}을 갤러리의 Movies/SubtitleApp 폴더에 저장했어요." + if (deleteOriginalPending) " 앱을 열면 원본을 지울게요." else ""
+                else "${what}을 만들지 못했어요: ${error ?: "알 수 없는 오류"}",
             )
             .setStyle(NotificationCompat.BigTextStyle())
             .setAutoCancel(true)
             .setContentIntent(open)
             .build()
-        context.getSystemService(NotificationManager::class.java).notify(burnInResultId(job.id), n)
+        context.getSystemService(NotificationManager::class.java).notify(if (edit) editResultId(job.id) else burnInResultId(job.id), n)
     }
 
     private fun canNotify(context: Context): Boolean =

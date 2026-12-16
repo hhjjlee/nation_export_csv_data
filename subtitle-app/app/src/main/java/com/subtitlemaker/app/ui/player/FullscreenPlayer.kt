@@ -32,6 +32,7 @@ fun FullscreenPlayer(
     landscape: Boolean,
     seekPreview: suspend (Long) -> ImageBitmap?,
     onDismiss: () -> Unit,
+    tools: PlayerTools? = null,
 ) {
     val activity = LocalContext.current.findActivity()
     DisposableEffect(landscape) {
@@ -64,6 +65,7 @@ fun FullscreenPlayer(
             onToggleFullscreen = onDismiss,
             seekPreview = seekPreview,
             modifier = Modifier.fillMaxSize(),
+            tools = tools,
         )
     }
 }
