@@ -136,3 +136,61 @@ jobs:
             self-check-out/self-check.png
           if-no-files-found: ignore
           retention-days: 30
+
+  # 두 윈도우에서 모두 통과한 실행 파일만 "릴리스"에 올린다.
+  # 그래야 GitHub에 로그인하지 않고도 주소 하나로 내려받을 수 있다(Artifacts는 로그인해야 하고 90일 뒤 사라진다).
+  release:
+    name: 내려받을 수 있게 올리기
+    needs: [windows, exe-on-windows-11]
+    if: github.ref_name == 'claude/blissful-keller-kqiezz'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      TAG: photo-renamer-windows-v1.0.0
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: PhotoRenamer-windows-x64
+          path: PhotoRenamer
+
+      - name: 하나의 zip으로 묶기
+        run: |
+          zip -r -q PhotoRenamer-windows-x64.zip PhotoRenamer
+          ls -l PhotoRenamer-windows-x64.zip
+
+      - name: 릴리스에 올리기 (있으면 바꿔 끼운다)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'NOTES'
+          윈도우 11용 **사진 이름 정리**입니다. 사진 내용을 보고 파일 이름을 지어 줍니다.
+
+          ### 받는 법
+          아래 **PhotoRenamer-windows-x64.zip**을 눌러 받고, 압축을 풉니다.
+          풀 곳은 `C:\PhotoRenamer`처럼 **한글·영문·숫자로만 된 경로**여야 합니다(이모지나 다른 나라 글자가 든 폴더에서는 켜지지 않습니다).
+          폴더 안의 `PhotoRenamer.exe`를 실행하세요.
+
+          ### 처음 실행할 때
+          서명하지 않은 프로그램이라 윈도우가 "PC를 보호했습니다" 창을 띄웁니다.
+          **추가 정보 → 실행**을 누르면 됩니다.
+
+          ### 쓰기 전에
+          설정에서 **Gemini 또는 Claude의 API 키**를 넣어야 이름 제안을 받을 수 있습니다.
+          키는 윈도우 계정으로 암호화해서 저장하며, 다른 곳으로 보내지 않습니다.
+
+          자세한 사용법과 알려진 제약: [desktop/README.md](https://github.com/hhjjlee/nation_export_csv_data/blob/claude/blissful-keller-kqiezz/photo-renamer/desktop/README.md)
+          NOTES
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" PhotoRenamer-windows-x64.zip --clobber
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" PhotoRenamer-windows-x64.zip \
+              --target "$GITHUB_SHA" \
+              --title "사진 이름 정리 (윈도우 11용)" \
+              --notes-file notes.md
+          fi
+          gh release view "$TAG" --json url,assets --jq '.url, (.assets[] | .name + " " + (.size|tostring))'
