@@ -30,7 +30,7 @@ fun SubtitleText(text: String, style: SubtitleStyle, boxWidthPx: Int, boxHeightP
     if (text.isBlank() || boxWidthPx <= 0 || boxHeightPx <= 0) return
     val context = LocalContext.current
     val density = LocalDensity.current
-    val family = remember(style.font, style.customFontName) { FontFamily(SubtitleTypefaces.of(context, style)) }
+    val family = remember(style.font, style.customFontName, SubtitleTypefaces.customFile(context).lastModified()) { FontFamily(SubtitleTypefaces.of(context, style)) }
     val sizePx = SubtitleLayout.textSizePx(style, boxWidthPx, boxHeightPx)
     val fontSize = with(density) { sizePx.toSp() }
     val bg = Color.Black.copy(alpha = SubtitleLayout.backgroundAlpha(style.background) / 255f)

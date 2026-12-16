@@ -1,10 +1,14 @@
 package com.subtitlemaker.app.ui.settings
 
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.subtitlemaker.app.App
 import com.subtitlemaker.app.data.Stage
 import com.subtitlemaker.app.gemini.GeminiClient
+import com.subtitlemaker.app.model.SubtitleFont
+import com.subtitlemaker.app.ui.SubtitleTypefaces
 import com.subtitlemaker.app.gemini.GeminiModelInfo
 import com.subtitlemaker.app.pipeline.AndroidPipelineEnv
 import com.subtitlemaker.app.settings.ApiKeyType
@@ -119,4 +123,42 @@ class SettingsViewModel(private val app: App) : ViewModel() {
             message.value = "끝난 작업 ${finished.size}개의 사본을 정리했어요."
         }
     }
+
+    /** 고른 글꼴 파일을 앱 안에 복사해 자막 글꼴로 쓴다. 글꼴이 아니면 저장하지 않는다. */
+    fun importFont(uri: Uri) {
+        viewModelScope.launch {
+            val name = withContext(Dispatchers.IO) {
+                val target = SubtitleTypefaces.customFile(app)
+                val temp = File(target.parentFile, "incoming-font")
+                try {
+                    target.parentFile?.mkdirs()
+                    app.contentResolver.openInputStream(uri)?.use { input -> temp.outputStream().use { input.copyTo(it) } }
+                        ?: return@withContext null
+                    if (SubtitleTypefaces.loadCustom(temp) == null) return@withContext null
+                    if (!temp.renameTo(target)) {
+                        temp.copyTo(target, overwrite = true)
+                    }
+                    displayName(uri) ?: "내 글꼴"
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                } finally {
+                    temp.delete()
+                }
+            }
+            if (name == null) {
+                message.value = "글꼴 파일을 읽지 못했어요."
+                return@launch
+            }
+            app.settings.update { it.copy(subtitleStyle = it.subtitleStyle.copy(font = SubtitleFont.CUSTOM, customFontName = name)) }
+            message.value = "글꼴을 불러왔어요."
+        }
+    }
+
+    private fun displayName(uri: Uri): String? = runCatching {
+        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()?.takeIf { it.isNotBlank() }
 }

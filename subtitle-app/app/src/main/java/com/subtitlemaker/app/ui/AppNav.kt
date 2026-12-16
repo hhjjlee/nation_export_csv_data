@@ -23,6 +23,7 @@ import com.subtitlemaker.app.ui.home.HomeScreen
 import com.subtitlemaker.app.ui.job.JobViewModel
 import com.subtitlemaker.app.ui.job.ProgressScreen
 import com.subtitlemaker.app.ui.settings.SettingsScreen
+import com.subtitlemaker.app.ui.settings.SubtitleStyleScreen
 
 /** 경로: home, job/{id}(완료면 편집기, 아니면 진행 화면), settings. */
 @Composable
@@ -42,7 +43,8 @@ fun AppNav(openJob: Long?, onOpenJobHandled: () -> Unit) {
             val id = entry.arguments?.getLong("id") ?: return@composable
             JobRoute(id, onBack = { nav.popBackStack() }, onOpenSettings = { nav.navigate("settings") })
         }
-        composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }) }
+        composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, onOpenSubtitleStyle = { nav.navigate("settings/subtitle") }) }
+        composable("settings/subtitle") { SubtitleStyleScreen(onBack = { nav.popBackStack() }) }
     }
 }
 

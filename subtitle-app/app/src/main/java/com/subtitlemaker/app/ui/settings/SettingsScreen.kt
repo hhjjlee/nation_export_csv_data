@@ -62,7 +62,7 @@ import com.subtitlemaker.app.transcribe.WhisperModel
 import com.subtitlemaker.app.translate.TranslatorId
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onOpenSubtitleStyle: () -> Unit = {}) {
     val context = LocalContext.current
     val vm: SettingsViewModel = viewModel { SettingsViewModel(context.app) }
     val s by vm.settings.collectAsStateWithLifecycle()
@@ -158,6 +158,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                 listOf(SubtitleMode.KOREAN to "한국어", SubtitleMode.DUAL to "이중 (원문 + 한국어)", SubtitleMode.SOURCE to "원문"),
                 s.defaultMode,
             ) { v -> vm.update { it.copy(defaultMode = v) } }
+
+            Section("자막 모양")
+            Text(
+                "크기 ${s.subtitleStyle.sizePercent}% · 위치 ${positionLabel(s.subtitleStyle.verticalPercent)} · ${fontLabel(s.subtitleStyle)}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            OutlinedButton(onClick = onOpenSubtitleStyle) { Text("자막 크기·위치·글꼴 바꾸기") }
 
             Section("자막 입힌 동영상")
             SwitchSetting(
