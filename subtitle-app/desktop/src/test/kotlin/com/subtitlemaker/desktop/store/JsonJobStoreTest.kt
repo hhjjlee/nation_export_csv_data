@@ -39,6 +39,18 @@ class JsonJobStoreTest {
     }
 
     @Test
+    fun deletingTheNewestJob_thenCreating_doesNotReuseTheId() = runTest {
+        val s = JsonJobStore(dir)
+        val a = s.create("a", "a")
+        val b = s.create("b", "b")
+        s.delete(b)
+        val c = s.create("c", "c")
+        // b를 지웠다고 c가 b와 같은 번호를 받으면, 그 번호로 만든 "자막 입힌 동영상"이 엉뚱한 작업에 붙을 수 있다.
+        assertTrue("새 번호는 지운 번호를 다시 쓰지 않는다", c > b)
+        assertTrue(b > a)
+    }
+
+    @Test
     fun appendChunk_addsSegmentsAndCountsChunks() = runTest {
         val s = JsonJobStore(dir)
         val id = s.create("a", "a")

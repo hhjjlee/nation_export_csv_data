@@ -14,9 +14,43 @@ interface SecretBox {
     fun open(sealed: String): String?
 
     companion object {
-        /** Windows에서는 사용자 계정에 묶인 DPAPI, 그 밖에서는 설정 폴더의 키 파일로 잠근다. */
-        fun forThisComputer(dir: File): SecretBox =
-            if (System.getProperty("os.name").orEmpty().startsWith("Windows")) DpapiSecretBox() else AesSecretBox(File(dir, "key.bin"))
+        /**
+         * Windows에서는 사용자 계정에 묶인 DPAPI로 잠그되, 그 기능을 쓸 수 없는 Windows(드물게 DPAPI 라이브러리가 없거나
+         * 막힌 환경)에서도 프로그램이 죽지 않도록 AES 키 파일로 물러선다. 그 밖의 운영체제에서는 처음부터 AES 키 파일을 쓴다.
+         */
+        fun forThisComputer(dir: File): SecretBox {
+            val aes = AesSecretBox(File(dir, "key.bin"))
+            return if (System.getProperty("os.name").orEmpty().startsWith("Windows")) FallbackSecretBox(DpapiSecretBox(), aes) else aes
+        }
+    }
+}
+
+/**
+ * 1차 금고로 잠그고 풀되, 1차 금고가 아예 작동하지 않으면(예: Windows인데 DPAPI 라이브러리를 못 불러옴) 조용히 2차 금고로
+ * 물러선다. 2차 금고로 잠근 값에는 [TAG]를 붙여, 다음에 열 때 어느 금고로 잠갔는지 알 수 있게 한다.
+ * 표시가 없는 값은 1차 금고로 잠근 것으로 보고 1차로 연다(이전 버전이 저장한 값과도 호환된다).
+ */
+class FallbackSecretBox(private val primary: SecretBox, private val fallback: SecretBox) : SecretBox {
+    override fun seal(plain: String): String = try {
+        primary.seal(plain)
+    } catch (_: Throwable) {
+        // 네이티브 라이브러리를 못 불러오는 등 어떤 문제로도 저장이 막히면 안 되므로 Throwable까지 받는다.
+        TAG + fallback.seal(plain)
+    }
+
+    override fun open(sealed: String): String? =
+        if (sealed.startsWith(TAG)) {
+            fallback.open(sealed.removePrefix(TAG))
+        } else {
+            try {
+                primary.open(sealed)
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+    private companion object {
+        const val TAG = "aes:"
     }
 }
 

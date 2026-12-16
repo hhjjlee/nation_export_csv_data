@@ -7,7 +7,7 @@
 - 받아쓰기 엔진: **Gemini(기본)** / Groq Whisper / 폰 안에서 처리(whisper.cpp)
 - 번역 엔진: **Gemini(기본)** / Claude(Opus 5.5 기본, Sonnet 5.5·Haiku 5.5 선택 가능)
 
-## Windows 11용 PC 프로그램 (자막 만들기 1.0.0)
+## Windows 11용 PC 프로그램 (자막 만들기 1.0.1)
 
 휴대폰 앱과 같은 받아쓰기·번역 코드(`:core`)를 쓰는 Windows 11(64비트) 프로그램입니다. 설치 없이 zip을 풀어 실행합니다.
 
@@ -15,7 +15,7 @@
 - **편집·싱크**: 영상 미리보기를 보며 자막 고치기, 전체 옮기기, 말소리에 자동 맞추기, ◎로 한 줄 맞추기
 - **자막 입힌 동영상(MP4)** 만들기, 여러 개 한꺼번에 저장·다시 시도·지우기
 - 받아쓰기: Gemini / Groq, 번역: Gemini / Claude (PC 안에서 받아쓰기는 다음 버전 예정)
-- 키는 Windows 사용자 계정으로 암호화(DPAPI)해 `%APPDATA%\SubtitleMaker`에 저장
+- 키는 Windows 사용자 계정으로 암호화(DPAPI)해 `%APPDATA%\SubtitleMaker`에 저장(DPAPI를 못 쓰면 대체 방식으로 저장)
 
 zip 안: `SubtitleMaker.exe`(실행기), `app\`(프로그램), `runtime\`(Java 21), `ffmpeg\`(FFmpeg 7.1.1, GPL), `debug-run.bat`.
 

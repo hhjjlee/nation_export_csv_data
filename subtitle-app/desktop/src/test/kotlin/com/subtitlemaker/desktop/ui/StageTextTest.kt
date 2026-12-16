@@ -5,6 +5,7 @@ import com.subtitlemaker.app.data.Job
 import com.subtitlemaker.app.data.Stage
 import com.subtitlemaker.app.export.BurnInState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -37,6 +38,17 @@ class StageTextTest {
         assertEquals("설정에서 Claude API 키를 입력해 주세요.", StageText.status(job(Stage.FAILED, kind = ErrorKind.MISSING_KEY, msg = "Claude"), null, 0, null))
         assertTrue(StageText.status(job(Stage.FAILED, kind = ErrorKind.BILLING, msg = "visit ai.studio to add credits"), null, 0, null).startsWith("Gemini API 크레딧"))
         assertEquals("멈췄어요. 다시 시도하면 끝난 부분부터 이어서 해요.", StageText.status(job(Stage.CANCELLED), null, 0, null))
+    }
+
+    @Test
+    fun canEdit_onlyWhenNotRunning_andThereAreLines() {
+        // 처리 중에는 자막이 계속 늘어나므로 "편집" 단추를 숨긴다(완성은 "편집·싱크" 단추가 따로 있다).
+        assertTrue(StageText.canEdit(job(Stage.FAILED), lines = 3))
+        assertTrue(StageText.canEdit(job(Stage.CANCELLED), lines = 3))
+        assertFalse(StageText.canEdit(job(Stage.TRANSCRIBING), lines = 3))
+        assertFalse(StageText.canEdit(job(Stage.TRANSLATING), lines = 3))
+        assertFalse("자막이 아직 없으면 편집할 게 없다", StageText.canEdit(job(Stage.FAILED), lines = 0))
+        assertFalse("완성은 전용 단추가 따로 있다", StageText.canEdit(job(Stage.DONE), lines = 3))
     }
 
     @Test

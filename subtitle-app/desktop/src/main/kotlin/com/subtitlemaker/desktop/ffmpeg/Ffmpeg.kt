@@ -76,7 +76,7 @@ class FfmpegTools(val ffmpeg: File, val ffprobe: File) {
      * 취소되면 프로세스를 죽이고, 그러면 출력이 닫혀 읽기도 끝난다.
      */
     private suspend fun exec(cmd: List<String>, onLine: (String) -> Unit): Triple<Int, String, String> = coroutineScope {
-        val p = ProcessBuilder(cmd).start()
+        val p = ChildProcesses.start(ProcessBuilder(cmd))
         val tail = StderrTail(40)
         val err = thread(isDaemon = true, name = "ffmpeg-stderr") {
             try {

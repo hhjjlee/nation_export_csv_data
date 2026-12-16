@@ -5,8 +5,10 @@ import com.subtitlemaker.desktop.store.JsonJobStore
 import java.nio.file.Files
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -63,6 +65,30 @@ class JobRunnerTest {
         assertEquals(Stage.CANCELLED, store.get(a)!!.stage)
         assertEquals(Stage.DONE, store.get(b)!!.stage)
         assertEquals(listOf(a, b), ran)
+        scope.cancel()
+    }
+
+    @Test
+    fun cancel_stays_whenPipelineWritesQueuedWhileStopping() = runTest {
+        // 파이프라인이 멈추면서 작업을 '대기 중'으로 적어 버리는 최악의 경우(멈추기가 적은 CANCELLED를 덮는 상황).
+        // 멈추기는 파이프라인이 다 멈출 때까지 기다린 뒤 CANCELLED를 다시 확정해야 저절로 재시작되지 않는다.
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val started = CompletableDeferred<Unit>()
+        val runner = JobRunner(store, scope, pipeline = { id ->
+            started.complete(Unit)
+            try {
+                awaitCancellation()
+            } finally {
+                withContext(NonCancellable) { store.update(id) { it.copy(stage = Stage.QUEUED, progress = 0f) } }
+            }
+        }, onFinished = {})
+        val a = store.create("a", "a")
+        runner.start()
+        scope.testScheduler.runCurrent()
+        started.await()
+        runner.cancel(a)
+        scope.advanceUntilIdle()
+        assertEquals(Stage.CANCELLED, store.get(a)!!.stage)
         scope.cancel()
     }
 

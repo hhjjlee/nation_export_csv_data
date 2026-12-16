@@ -135,12 +135,16 @@ fun HomeScreen(app: AppContainer, onPickVideos: () -> List<File>, onOpen: (Long)
         } else {
             LazyColumn(contentPadding = PaddingValues(20.dp, 8.dp, 20.dp, 80.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(jobs, key = { it.id }) { job ->
+                    val audioShort = remember(job.id, job.stage, job.durationMs) {
+                        job.stage == Stage.DONE && app.env.reports.load(job.id)?.short == true
+                    }
                     JobCard(
                         job = job,
                         count = counts[job.id],
                         ahead = JobQueue.ahead(jobs, job.id),
                         burnText = BurnInQueue.stateOf(job.id, burnRequests, burnProgress),
                         madeVideo = made[job.id],
+                        audioShort = audioShort,
                         checked = job.id in selected,
                         onCheck = { selected = if (it) selected + job.id else selected - job.id },
                         onOpen = { onOpen(job.id) },
@@ -261,6 +265,7 @@ private fun JobCard(
     ahead: Int?,
     burnText: com.subtitlemaker.app.export.BurnInState?,
     madeVideo: File?,
+    audioShort: Boolean,
     checked: Boolean,
     onCheck: (Boolean) -> Unit,
     onOpen: () -> Unit,
@@ -291,6 +296,13 @@ private fun JobCard(
                 StageText.detail(job)?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4, overflow = TextOverflow.Ellipsis)
                 }
+                if (audioShort) {
+                    Text(
+                        "⚠ 소리가 영상보다 짧아요 — 편집·싱크를 열면 자세히 볼 수 있어요.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 if (StageText.isRunning(job)) LinearProgressIndicator(progress = { job.progress }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
                 if (burnText?.running == true) LinearProgressIndicator(progress = { burnText.progress }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
             }
@@ -305,7 +317,7 @@ private fun JobCard(
                         if (madeVideo != null) TextButton(onClick = { openFile(madeVideo) }) { Text("재생") }
                     }
                 }
-                if (job.stage != Stage.DONE && lines > 0) TextButton(onClick = onOpen) { Text("편집") }
+                if (StageText.canEdit(job, lines)) TextButton(onClick = onOpen) { Text("편집") }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "더 보기") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

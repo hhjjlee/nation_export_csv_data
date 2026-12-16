@@ -1,5 +1,6 @@
 package com.subtitlemaker.desktop.player
 
+import com.subtitlemaker.desktop.ffmpeg.ChildProcesses
 import com.subtitlemaker.desktop.ffmpeg.FfmpegTools
 import java.awt.image.BufferedImage
 import java.io.File
@@ -120,17 +121,19 @@ class PreviewPlayer(private val tools: FfmpegTools, private val video: File, pri
     private fun seconds(ms: Long) = String.format(Locale.ROOT, "%.3f", ms / 1000.0)
 
     private fun start(args: List<String>): Process {
-        val p = ProcessBuilder(listOf(tools.ffmpeg.path, "-nostdin", "-v", "error") + args).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        val p = ChildProcesses.start(ProcessBuilder(listOf(tools.ffmpeg.path, "-nostdin", "-v", "error") + args).redirectError(ProcessBuilder.Redirect.DISCARD))
         processes = processes + p
         return p
     }
 
     /** [ms] 위치의 한 장면. */
     private suspend fun grab(ms: Long): BufferedImage? = withContext(Dispatchers.IO) {
-        val p = ProcessBuilder(
-            listOf(tools.ffmpeg.path, "-nostdin", "-v", "error", "-ss", seconds(ms), "-i", video.path, "-an", "-sn", "-frames:v", "1") +
-                videoOut(),
-        ).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        val p = ChildProcesses.start(
+            ProcessBuilder(
+                listOf(tools.ffmpeg.path, "-nostdin", "-v", "error", "-ss", seconds(ms), "-i", video.path, "-an", "-sn", "-frames:v", "1") +
+                    videoOut(),
+            ).redirectError(ProcessBuilder.Redirect.DISCARD),
+        )
         try {
             readFrame(p.inputStream)
         } finally {
@@ -181,7 +184,10 @@ class PreviewPlayer(private val tools: FfmpegTools, private val video: File, pri
         }
     }
 
-    /** 소리를 내보내기 시작하고, 재생 위치를 재는 시계를 돌려준다. */
+    /**
+     * 소리를 내보내기 시작하고, 재생 위치를 재는 시계를 돌려준다. 소리가 없으면 벽시계로 잰다. 소리가 영상보다 먼저 끝나면
+     * 그 지점부터 벽시계로 이어 재서, 화면이 소리 끝에서 멈춰 보이지 않게 한다.
+     */
     private fun startAudio(startMs: Long): () -> Long {
         val t0 = System.nanoTime()
         val wall = { startMs + (System.nanoTime() - t0) / 1_000_000 }
@@ -195,6 +201,7 @@ class PreviewPlayer(private val tools: FfmpegTools, private val video: File, pri
         line = out
         val audio = start(listOf("-ss", seconds(startMs), "-i", video.path, "-vn", "-sn", "-ac", "2", "-ar", "$RATE", "-f", "s16le", "pipe:1"))
         out.start()
+        val clock = PlaybackClock()
         thread(isDaemon = true, name = "preview-audio") {
             try {
                 val buf = ByteArray(RATE)
@@ -203,10 +210,14 @@ class PreviewPlayer(private val tools: FfmpegTools, private val video: File, pri
                     if (n < 0) break
                     out.write(buf, 0, n - n % 4)
                 }
+                out.drain()
             } catch (_: Exception) {
+            } finally {
+                // 소리가 다 끝났다: 이 지점부터는 벽시계로 이어 잰다.
+                clock.audioEnded(startMs + out.longFramePosition * 1000 / RATE)
             }
         }
-        return { startMs + out.longFramePosition * 1000 / RATE }
+        return { clock.now(startMs + out.longFramePosition * 1000 / RATE) }
     }
 
     companion object {

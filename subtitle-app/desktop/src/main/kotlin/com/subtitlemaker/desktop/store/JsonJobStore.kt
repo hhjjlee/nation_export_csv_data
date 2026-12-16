@@ -38,6 +38,10 @@ class JsonJobStore(
     private val jobs = MutableStateFlow<Map<Long, Job>>(emptyMap())
     private val segs = MutableStateFlow<Map<Long, List<Segment>>>(emptyMap())
 
+    /** 이번 실행에서 발급한 가장 큰 작업 번호. 가장 최근 작업을 지운 뒤 만들어도 번호가 겹치지 않게 한다. */
+    @Volatile
+    private var highestId = 0L
+
     init {
         dir.mkdirs()
         val loaded = dir.listFiles { f -> f.name.endsWith(JOB_SUFFIX) }.orEmpty().mapNotNull { f ->
@@ -48,6 +52,7 @@ class JsonJobStore(
             }
         }
         jobs.value = loaded.associateBy { it.id }
+        highestId = loaded.maxOfOrNull { it.id } ?: 0L
         segs.value = loaded.associate { job ->
             val list = try {
                 File(dir, "${job.id}$SEGS_SUFFIX").takeIf { it.isFile }
@@ -60,7 +65,8 @@ class JsonJobStore(
     }
 
     override suspend fun create(displayName: String, sourceUri: String): Long = lock.withLock {
-        val id = (jobs.value.keys.maxOrNull() ?: 0L) + 1
+        val id = maxOf(jobs.value.keys.maxOrNull() ?: 0L, highestId) + 1
+        highestId = id
         val job = Job(
             id = id, displayName = displayName, sourceUri = sourceUri, videoPath = null, durationMs = 0, stage = Stage.QUEUED,
             progress = 0f, errorKind = null, errorMessage = null, language = null, chunkCount = 0, chunksDone = 0,
@@ -127,23 +133,32 @@ class JsonJobStore(
         write(File(dir, "$id$SEGS_SUFFIX"), JSON.encodeToString(StoredSegments.serializer(), StoredSegments(list.map(StoredSegment::of))))
     }
 
-    /** 다 쓴 뒤 이름을 바꿔, 쓰다가 꺼져도 반쯤 쓴 파일이 남지 않게 한다. 디스크에 못 써도 이번 실행 동안은 메모리 값으로 이어 간다. */
+    /**
+     * 다 쓴 뒤 이름을 바꿔, 쓰다가 꺼져도 반쯤 쓴 파일이 남지 않게 한다. Windows에서는 백신·탐색기가 파일을 잠깐 쥐고 있어
+     * 이름 바꾸기가 한 번 실패할 수 있어, 몇 번 짧게 다시 해 본다. 그래도 못 쓰면 이번 실행 동안은 메모리 값으로 이어 간다.
+     */
     private suspend fun write(file: File, text: String) = withContext(NonCancellable + io) {
-        try {
-            val tmp = File(file.path + ".tmp")
-            tmp.writeText(text)
+        val tmp = File(file.path + ".tmp")
+        repeat(RETRIES) { attempt ->
             try {
-                Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                tmp.writeText(text)
+                try {
+                    Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                }
+                return@withContext
+            } catch (_: IOException) {
+                if (attempt < RETRIES - 1) Thread.sleep(RETRY_PAUSE_MS)
             }
-        } catch (_: IOException) {
         }
     }
 
     private companion object {
         const val JOB_SUFFIX = ".job.json"
         const val SEGS_SUFFIX = ".segs.json"
+        const val RETRIES = 4
+        const val RETRY_PAUSE_MS = 60L
         val JSON = Json { ignoreUnknownKeys = true }
     }
 }

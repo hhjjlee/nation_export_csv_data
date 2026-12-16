@@ -8,6 +8,7 @@ import com.subtitlemaker.app.pipeline.PipelineRunner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -42,8 +43,11 @@ class JobRunner(
                 val id = next.id
                 val work = launch { runOne(id) }
                 current = id to work
-                work.join()
-                current = null
+                try {
+                    work.join()
+                } finally {
+                    current = null
+                }
                 try {
                     onFinished(id)
                 } catch (e: CancellationException) {
@@ -59,10 +63,14 @@ class JobRunner(
         wakeUp.trySend(Unit)
     }
 
-    /** 대기 중이거나 처리 중인 작업을 멈춘다(끝난 부분은 남는다). */
+    /**
+     * 대기 중이거나 처리 중인 작업을 멈춘다(끝난 부분은 남는다). 처리 중이면 그 처리가 실제로 멈출 때까지 기다린 뒤
+     * 멈춤을 다시 확정한다: 멈추는 사이 파이프라인이 단계를 덮어써(예: '대기 중'으로) 작업이 저절로 재시작되는 것을 막는다.
+     */
     suspend fun cancel(id: Long) {
         store.update(id) { if (it.stage in JobQueue.ACTIVE) it.copy(stage = Stage.CANCELLED, progress = 0f) else it }
-        current?.takeIf { it.first == id }?.second?.cancel()
+        current?.takeIf { it.first == id }?.second?.cancelAndJoin()
+        store.update(id) { if (it.stage == Stage.DONE || it.stage == Stage.FAILED) it else it.copy(stage = Stage.CANCELLED, progress = 0f) }
         wake()
     }
 
@@ -73,6 +81,9 @@ class JobRunner(
     }
 
     fun isRunning(id: Long): Boolean = current?.first == id
+
+    /** 지금 처리 중인 작업이 있는지. */
+    fun isBusy(): Boolean = current != null
 
     private suspend fun runOne(id: Long) {
         try {

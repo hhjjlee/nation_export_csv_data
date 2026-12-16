@@ -9,6 +9,8 @@ import com.subtitlemaker.app.transcribe.TranscriberId
 import com.subtitlemaker.app.translate.TranslatorId
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,9 +72,12 @@ class DesktopSettings(private val file: File, private val box: SecretBox) {
                 file.parentFile?.mkdirs()
                 val tmp = File(file.path + ".tmp")
                 tmp.writeText(JSON.encodeToString(Stored.serializer(), next))
-                if (!tmp.renameTo(file)) {
-                    file.delete()
-                    tmp.renameTo(file)
+                // 원자적으로 교체한다(Windows에서는 대상 파일이 있으면 renameTo가 실패하므로).
+                try {
+                    Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                } catch (_: Exception) {
+                    // ATOMIC_MOVE를 지원하지 않는 파일 시스템이면 보통 교체로 되돌린다.
+                    Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
                 }
             } catch (_: IOException) {
             }

@@ -34,6 +34,12 @@ object StageText {
 
     fun isRunning(job: Job): Boolean = job.stage in setOf(Stage.COPYING, Stage.EXTRACTING, Stage.TRANSCRIBING, Stage.TRANSLATING)
 
+    /**
+     * 작업 목록에서 "편집" 단추(부분 자막 보기·고치기)를 보일지. 완성 작업은 "편집·싱크" 전용 단추가 따로 있고,
+     * 처리 중에는 자막이 계속 늘어나 편집이 뒤엉키므로 숨긴다. 멈췄거나 실패해 자막이 조금이라도 남은 작업에만 보인다.
+     */
+    fun canEdit(job: Job, lines: Int): Boolean = lines > 0 && job.stage != Stage.DONE && !isRunning(job)
+
     private fun error(job: Job): String {
         val kind = job.errorKind ?: ErrorKind.UNKNOWN
         val engine = when (kind) {

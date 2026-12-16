@@ -3,15 +3,21 @@ package com.subtitlemaker.desktop
 import com.subtitlemaker.app.data.Stage
 import com.subtitlemaker.app.model.Segment
 import com.subtitlemaker.app.model.SubtitleMode
+import com.subtitlemaker.desktop.ffmpeg.ChildProcesses
+import com.subtitlemaker.desktop.ffmpeg.FfmpegTools
+import com.subtitlemaker.desktop.store.JsonJobStore
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class AppContainerTest {
@@ -63,5 +69,36 @@ class AppContainerTest {
         app.delete(id)
         assertEquals(null, app.store.get(id))
         assertEquals(null, app.dirs.syncFiles.envelope(id))
+    }
+
+    /** 실행하면 [body]를 하는 가짜 프로그램(Linux에서만). */
+    private fun script(name: String, body: String): File = File(root, "bin/$name").apply {
+        parentFile.mkdirs()
+        writeText("#!/bin/sh\n$body\n")
+        setExecutable(true)
+    }
+
+    @Test
+    fun shutdown_endsFfmpeg_andLeavesTheJobWaitingForNextTime() = runBlocking {
+        assumeTrue(File("/bin/sh").canExecute())
+        val started = File(root, "started")
+        // 길이 100초짜리 소리가 있다고 답하는 ffprobe와, 시작했다고 표시한 뒤 한참 도는 ffmpeg.
+        val probe = script("ffprobe", """echo '{"streams":[{"codec_type":"audio"}],"format":{"duration":"100"}}'""")
+        val ffmpeg = script("ffmpeg", "touch '${started.path}'\nexec sleep 120")
+        val dirs = AppDirs(File(root, "data2"))
+        val busy = AppContainer(dirs, findTools = { FfmpegTools(ffmpeg, probe) })
+        assertFalse(busy.isWorking())
+        busy.start()
+        busy.addFiles(listOf(File(root, "long.mp4").apply { writeText("x") }))
+        withTimeout(10_000) { while (!started.exists()) delay(20) }
+        assertTrue(busy.isWorking())
+        assertEquals(1, ChildProcesses.liveCount())
+
+        busy.shutdown()
+
+        assertEquals(0, ChildProcesses.liveCount())
+        assertFalse(busy.isWorking())
+        // 디스크에도 '대기 중'으로 남아야 다음에 켰을 때 이어서 한다.
+        assertEquals(listOf(Stage.QUEUED), JsonJobStore(dirs.jobs).observeAll().first().map { it.stage })
     }
 }

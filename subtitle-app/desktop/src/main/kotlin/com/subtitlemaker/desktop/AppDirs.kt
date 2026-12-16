@@ -9,11 +9,14 @@ class AppDirs(val root: File) {
     val pcm = File(root, "pcm")
     val sync = File(root, "sync")
     val work = File(root, "work")
+    val reports = File(root, "reports")
     val settingsFile = File(root, "settings.json")
     val burnQueueFile = File(root, "burn-queue.txt")
     val syncFiles = SyncFiles(sync)
 
     fun pcmFile(jobId: Long) = File(pcm, "$jobId.pcm")
+
+    fun reportFile(jobId: Long) = File(reports, "$jobId.audio.txt")
 
     companion object {
         fun default(): AppDirs {

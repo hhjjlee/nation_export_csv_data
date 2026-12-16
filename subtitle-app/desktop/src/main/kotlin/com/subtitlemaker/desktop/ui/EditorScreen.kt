@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.subtitlemaker.app.audio.AudioNotice
 import com.subtitlemaker.app.data.Stage
 import com.subtitlemaker.app.export.BurnInQueue
 import com.subtitlemaker.app.model.Segment
@@ -108,6 +109,13 @@ fun EditorScreen(app: AppContainer, jobId: Long, onBack: () -> Unit) {
     }
 
     val position by (player?.position ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0L) }).collectAsState()
+    val videoDurationMs by (player?.durationMs ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0L) }).collectAsState()
+    // 소리가 영상보다 많이 짧으면(잘린 추출·덜 받은 파일 등) 알려 준다. job.durationMs는 꺼낸 소리 길이.
+    val audioReport = remember(jobId, job?.durationMs, job?.stage) { app.env.reports.load(jobId) }
+    val audioNotice = remember(job?.durationMs, videoDurationMs, audioReport) {
+        val j = job
+        if (j != null && (audioReport != null || j.stage == Stage.DONE)) AudioNotice.of(j.durationMs, videoDurationMs, audioReport) else null
+    }
     val sorted = remember(segments) { segments.sortedBy { it.startMs } }
     val current = SubtitleLookup.at(sorted, position)
 
@@ -150,6 +158,10 @@ fun EditorScreen(app: AppContainer, jobId: Long, onBack: () -> Unit) {
                     else -> "원본 동영상을 찾을 수 없어 미리보기를 할 수 없어요.\n옮기거나 지웠다면 자막만 고칠 수 있어요."
                 }
                 PlayerView(player, noPreview, subtitle = current?.displayText(mode))
+                audioNotice?.let {
+                    Spacer(Modifier.height(12.dp))
+                    AudioNoticeCard(it)
+                }
                 Spacer(Modifier.height(12.dp))
                 SyncPanel(
                     canUndo = canUndo,
@@ -175,6 +187,36 @@ fun EditorScreen(app: AppContainer, jobId: Long, onBack: () -> Unit) {
                 onDelete = controller::delete,
                 modifier = Modifier.weight(0.44f).fillMaxHeight(),
             )
+        }
+    }
+}
+
+/** "소리가 영상보다 짧아요" 같은 소리 추출 안내. 경고가 있으면 눈에 띄는 색으로, 진단 기록은 작게 덧붙인다. */
+@Composable
+private fun AudioNoticeCard(notice: AudioNotice) {
+    val warn = notice.warning != null
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = if (warn) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            notice.warning?.let {
+                Text("⚠ 소리 확인이 필요해요", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
+                Spacer(Modifier.height(4.dp))
+                Text(it, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (notice.details.isNotEmpty()) {
+                if (warn) Spacer(Modifier.height(8.dp))
+                notice.details.forEach { d ->
+                    Text(
+                        "• $d",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = (if (warn) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.9f),
+                    )
+                }
+            }
         }
     }
 }

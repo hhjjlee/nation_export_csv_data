@@ -12,6 +12,7 @@ import com.subtitlemaker.app.sync.SpeechEnvelope
 import com.subtitlemaker.desktop.burn.BurnIn
 import com.subtitlemaker.desktop.burn.BurnInService
 import com.subtitlemaker.desktop.burn.Outputs
+import com.subtitlemaker.desktop.ffmpeg.ChildProcesses
 import com.subtitlemaker.desktop.ffmpeg.Ffmpeg
 import com.subtitlemaker.desktop.ffmpeg.FfmpegAudio
 import com.subtitlemaker.desktop.ffmpeg.FfmpegTools
@@ -29,9 +30,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** 프로그램 전체가 함께 쓰는 것들을 한곳에서 만들고 잇는다. 만들기만 하고, [start]해야 처리를 시작한다. */
 class AppContainer(
@@ -64,6 +69,22 @@ class AppContainer(
     fun start() {
         runner.start()
         burn.start()
+    }
+
+    /** 지금 자막을 만들거나 자막 입힌 동영상을 만드는 중인지(창을 닫기 전에 물어볼지 정한다). */
+    fun isWorking(): Boolean = runner.isBusy() || burn.queue.progress.value != null
+
+    /**
+     * 프로그램을 닫을 때 부른다. 하던 일을 멈추고(자막 작업은 '대기 중'으로 돌아가 다음에 켜면 이어서 한다) 띄워 둔 ffmpeg를
+     * 모두 끝낸다. 이렇게 하지 않으면 Windows에서는 창을 닫은 뒤에도 ffmpeg가 뒤에서 계속 돈다.
+     * 멈추는 데 [timeoutMs]보다 오래 걸리면 기다리지 않고 ffmpeg만 끝낸다.
+     */
+    fun shutdown(timeoutMs: Long = 3000) {
+        try {
+            runBlocking { withTimeoutOrNull(timeoutMs) { scope.coroutineContext.job.cancelAndJoin() } }
+        } finally {
+            ChildProcesses.killAll()
+        }
     }
 
     /**
@@ -135,7 +156,7 @@ class AppContainer(
         val ffmpeg = tools() ?: throw FfmpegMissingException()
         val scratch = File(dirs.work, "sync-$jobId.pcm")
         try {
-            val pcm = FfmpegAudio(ffmpeg).extract(video, scratch) { p -> progress("동영상에서 소리를 다시 꺼내는 중…", p * 0.8f) }
+            val pcm = FfmpegAudio(ffmpeg).extract(video, scratch, onProgress = { p -> progress("동영상에서 소리를 다시 꺼내는 중…", p * 0.8f) })
             val envelope = withContext(Dispatchers.Default) {
                 SpeechEnvelope.of(pcm) { p ->
                     ensureActive()

@@ -19,6 +19,7 @@ import com.subtitlemaker.app.translate.GeminiTranslator
 import com.subtitlemaker.app.translate.Translator
 import com.subtitlemaker.app.translate.TranslatorId
 import com.subtitlemaker.desktop.AppDirs
+import com.subtitlemaker.desktop.audio.AudioReports
 import com.subtitlemaker.desktop.ffmpeg.Ffmpeg
 import com.subtitlemaker.desktop.ffmpeg.FfmpegAudio
 import com.subtitlemaker.desktop.ffmpeg.FfmpegTools
@@ -42,6 +43,9 @@ class DesktopPipelineEnv(
     private val tools: () -> FfmpegTools?,
 ) : PipelineEnv {
 
+    /** 소리 추출 진단 기록(소리가 영상보다 짧을 때 편집·목록 화면에서 알림). */
+    val reports = AudioReports(dirs::reportFile)
+
     override suspend fun ensureVideoCopied(job: Job, onProgress: (Float) -> Unit): String {
         val file = File(job.sourceUri)
         if (!file.isFile) throw FileNotFoundException("원본 동영상을 찾을 수 없어요: ${file.path}\n옮기거나 지웠다면 다시 추가해 주세요.")
@@ -54,7 +58,8 @@ class DesktopPipelineEnv(
         if (PcmCache.isValid(out)) return PcmFile(out)
         val video = File(job.videoPath ?: job.sourceUri)
         val ffmpeg = tools() ?: throw FfmpegMissingException()
-        return FfmpegAudio(ffmpeg).extract(video, out, onProgress)
+        reports.delete(job.id)
+        return FfmpegAudio(ffmpeg).extract(video, out, onProgress) { report -> reports.save(job.id, report) }
     }
 
     override fun deletePcm(job: Job) {
@@ -93,5 +98,6 @@ class DesktopPipelineEnv(
     fun deleteJobFiles(jobId: Long) {
         PcmCache.clear(dirs.pcmFile(jobId))
         dirs.syncFiles.delete(jobId)
+        reports.delete(jobId)
     }
 }
