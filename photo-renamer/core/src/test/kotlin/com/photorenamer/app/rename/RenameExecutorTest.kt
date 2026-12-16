@@ -1,6 +1,7 @@
 package com.photorenamer.app.rename
 
 import com.photorenamer.app.media.CopyFolder
+import com.photorenamer.app.history.HistoryStore
 import com.photorenamer.app.history.RecordState
 import com.photorenamer.app.history.RenameRecord
 import com.photorenamer.app.rename.RenameOutcome.Failed
@@ -9,7 +10,10 @@ import com.photorenamer.app.rename.RenameOutcome.Skipped
 import com.photorenamer.app.testing.FakeHistoryStore
 import com.photorenamer.app.testing.FakeMediaGateway
 import com.photorenamer.app.testing.photo
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,6 +47,27 @@ class RenameExecutorTest {
             ),
             history.records,
         )
+    }
+
+    /** 이름을 바꾼 바로 뒤에 작업이 멈춰도(창을 닫는 등) 기록은 남긴다. 기록이 없으면 되돌릴 수 없다. */
+    @Test fun rename_whenTheWorkStopsRightAfterARename_stillKeepsTheRecord() = runTest {
+        val media = FakeMediaGateway(listOf(p1))
+        val job = Job()
+        media.afterRename = { job.cancel() }
+        val executor = RenameExecutor(media, PausingHistory(history)) { 7_000L }
+
+        runCatching { withContext(job) { executor.rename(listOf(PlannedRename("u1", "IMG_1.jpg", "영수증.jpg"))) } }
+
+        assertEquals("영수증.jpg", media.photos["u1"]!!.name)
+        assertEquals(listOf("영수증.jpg"), history.records.map { it.newName })
+    }
+
+    /** 파일에 쓰는 실제 저장소처럼, 기록을 남기는 동안 한 번 멈췄다 이어간다. */
+    private class PausingHistory(private val inner: FakeHistoryStore) : HistoryStore by inner {
+        override suspend fun add(record: RenameRecord): Long {
+            yield()
+            return inner.add(record)
+        }
     }
 
     @Test fun rename_leavesFileAloneWhenItWasRenamedElsewhereAfterPreview() = runTest {

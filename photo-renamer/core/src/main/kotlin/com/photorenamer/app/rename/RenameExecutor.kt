@@ -9,6 +9,8 @@ import com.photorenamer.app.naming.Deduper
 import com.photorenamer.app.naming.FileNames
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /** 사진 한 장을 처리한 결과. */
 sealed interface RenameOutcome {
@@ -39,17 +41,20 @@ class RenameExecutor(
         val folders = FolderNames()
         return plans.map { plan ->
             val result = if (plan.copy) copy(plan, folders) else change(plan.uri, expectedName = plan.oldName, desiredName = plan.newName, folders)
-            when (result) {
-                is RenameOutcome.Renamed -> history.add(
-                    RenameRecord(batchId = batchId, uri = plan.uri, oldName = result.oldName, newName = result.newName, renamedAt = now()),
-                )
-                is RenameOutcome.Copied -> history.add(
-                    RenameRecord(
-                        batchId = batchId, uri = result.savedUri, oldName = result.oldName, newName = result.newName,
-                        renamedAt = now(), state = RecordState.COPIED,
-                    ),
-                )
-                else -> {}
+            // 이름은 이미 바뀌었다. 여기서 작업이 멈추면 되돌릴 길이 없어지므로, 기록만큼은 끝까지 남긴다.
+            withContext(NonCancellable) {
+                when (result) {
+                    is RenameOutcome.Renamed -> history.add(
+                        RenameRecord(batchId = batchId, uri = plan.uri, oldName = result.oldName, newName = result.newName, renamedAt = now()),
+                    )
+                    is RenameOutcome.Copied -> history.add(
+                        RenameRecord(
+                            batchId = batchId, uri = result.savedUri, oldName = result.oldName, newName = result.newName,
+                            renamedAt = now(), state = RecordState.COPIED,
+                        ),
+                    )
+                    else -> {}
+                }
             }
             result
         }
@@ -73,9 +78,12 @@ class RenameExecutor(
         val folders = FolderNames()
         return records.filter { it.state == RecordState.RENAMED }.sortedByDescending { it.id }.map { record ->
             val result = change(record.uri, expectedName = record.newName, desiredName = record.oldName, folders)
-            when {
-                result is RenameOutcome.Renamed -> history.setState(record.id, RecordState.REVERTED)
-                result is RenameOutcome.Failed && result.reason == MISSING -> history.setState(record.id, RecordState.MISSING)
+            // 파일은 이미 원래 이름으로 돌아갔다. 기록의 상태만 남지 않으면 또 되돌리려 들게 되므로 끝까지 남긴다.
+            withContext(NonCancellable) {
+                when {
+                    result is RenameOutcome.Renamed -> history.setState(record.id, RecordState.REVERTED)
+                    result is RenameOutcome.Failed && result.reason == MISSING -> history.setState(record.id, RecordState.MISSING)
+                }
             }
             result
         }

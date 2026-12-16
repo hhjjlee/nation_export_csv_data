@@ -105,7 +105,11 @@ class GalleryViewModel(private val media: MediaGateway, private val settings: Se
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(loading = false) }
+                // 앞서 보던 목록을 그대로 두면 다른 폴더의 사진이 새 제목 아래 남는다. 비우고 안내만 남긴다.
+                drag = null
+                _state.update {
+                    it.copy(loading = false, photos = emptyList(), albums = emptyList(), album = null, selected = LinkedHashSet(), range = null)
+                }
                 message.value = "사진을 불러오지 못했어요. ${e.messageKo()}"
             }
         }.also { loading = it }

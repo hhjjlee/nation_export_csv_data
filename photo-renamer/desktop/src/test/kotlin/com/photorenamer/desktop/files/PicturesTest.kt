@@ -113,4 +113,18 @@ class PicturesTest {
             }
         }
     }
+
+    /**
+     * 사진을 읽는 동안에도 그 사진의 이름을 바꿀 수 있어야 한다.
+     * (자바의 옛 방식으로 열면 윈도우에서 그 파일이 잠겨, 우리 앱이 우리 앱의 이름 바꾸기를 막는다.)
+     */
+    @Test fun openingAPicture_doesNotStopItsOwnRename() {
+        val photo = file("바다.jpg", TestImages.jpeg(40, 30))
+
+        Pictures.openInput(photo).use {
+            Files.move(photo, photo.resolveSibling("새 이름.jpg"))
+        }
+
+        assertTrue(Files.exists(tmp.root.toPath().resolve("새 이름.jpg")))
+    }
 }

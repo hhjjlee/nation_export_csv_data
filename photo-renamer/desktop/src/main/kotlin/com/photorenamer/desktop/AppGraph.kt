@@ -58,7 +58,11 @@ class AppGraph(
     val media = FolderGateway(meta, io)
     val images: ImageSource = wrapImages(DesktopImageEncoder(media, meta, io = io), media)
     val thumbnails = Thumbnails(media, meta, io = io)
-    val history: HistoryStore = JsonHistoryStore(dataDir.resolve(HISTORY_FILE), io)
+    private val historyStore = JsonHistoryStore(dataDir.resolve(HISTORY_FILE), io)
+    val history: HistoryStore = historyStore
+
+    /** 기록을 파일에 남기지 못했을 때 알려 줄 말. 화면이 띄운다. */
+    val historyProblem = historyStore.problem
     val settings = DesktopSettings(dataDir.resolve(SETTINGS_FILE), cipher, io)
 
     /** 제목을 짓는 AI. 요청할 때마다 그때의 설정(엔진·모델·키)을 읽는다. */

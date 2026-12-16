@@ -60,6 +60,7 @@ fun PreviewScreen(vm: PreviewViewModel, graph: AppGraph, onBack: () -> Unit, onS
     val phase by vm.phase.collectAsState()
     val consent by vm.consent.collectAsState()
     val message by vm.message.collectAsState()
+    val historyProblem by graph.historyProblem.collectAsState()
     val learning by vm.learning.collectAsState()
 
     // 사용자가 버튼을 눌러 생긴 요청이다. 따로 물어볼 시스템 창이 없으니 그대로 진행한다.
@@ -110,7 +111,9 @@ fun PreviewScreen(vm: PreviewViewModel, graph: AppGraph, onBack: () -> Unit, onS
             VerticalScrollbar(rememberScrollbarAdapter(listState), Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp))
         }
         RenameBar(state, phase, onRename = vm::requestRename)
-        message?.let { MessageBar(it, onDismiss = { vm.message.value = null }) }
+        (message ?: historyProblem)?.let { text ->
+            MessageBar(text, onDismiss = { if (message != null) vm.message.value = null else graph.historyProblem.value = null })
+        }
     }
 }
 

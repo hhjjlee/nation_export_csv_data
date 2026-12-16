@@ -66,12 +66,21 @@ suspend fun showIntake(intake: Intake, graph: AppGraph, vm: GalleryViewModel) {
     if (source != Source.None) {
         graph.media.show(source)
         vm.clearSelection()
-        if (source is Source.Folder) graph.settings.rememberFolder(source.path.toString())
         // 다른 곳에서 새로 읽기를 다시 시작하면 먼저 시작한 읽기는 취소된다. 끝까지 읽은 목록이 나올 때까지 기다린다.
         while (true) {
             val reading = vm.refresh()
             reading.join()
             if (!reading.isCancelled) break
+        }
+        // 폴더 기억은 다음에 켤 때를 위한 것일 뿐이다. 여기서 실패해도 지금 연 폴더는 그대로 보여 준다.
+        if (source is Source.Folder) {
+            try {
+                graph.settings.rememberFolder(source.path.toString())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 설정 파일에 쓰지 못했다. 다음에 켤 때 이 폴더가 다시 열리지 않을 뿐이다.
+            }
         }
         if (source is Source.Files) {
             val s = vm.state.value

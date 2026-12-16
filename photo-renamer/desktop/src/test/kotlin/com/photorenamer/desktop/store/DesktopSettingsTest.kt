@@ -52,6 +52,21 @@ class DesktopSettingsTest {
         assertEquals(Engine.CLAUDE, s.settings.first().engine)
     }
 
+    /**
+     * 설정 파일이 있는데 읽을 수 없으면(잠겨 있거나 접근이 막힘) 기본값으로 뜨되, 그 파일을 그냥 덮어쓰지 않는다.
+     * 덮어쓰면 그 안의 API 키까지 사라진다. 읽지 못한 내용은 `settings.json.bad`로 남겨 둔다.
+     */
+    @Test fun settings_unreadableFile_isKeptAsideBeforeTheNextSave() = runBlocking {
+        Files.createDirectories(file)
+
+        val s = open()
+
+        assertEquals(AppSettings(), s.settings.first())
+        s.update { it.copy(engine = Engine.CLAUDE) }
+        assertTrue(Files.isDirectory(file.resolveSibling("settings.json.bad")))
+        assertEquals(Engine.CLAUDE, open().settings.first().engine)
+    }
+
     @Test fun settings_brokenFile_isSetAsideAndDefaultsApply() = runBlocking {
         Files.createDirectories(file.parent)
         Files.writeString(file, "{ 깨진 설정")

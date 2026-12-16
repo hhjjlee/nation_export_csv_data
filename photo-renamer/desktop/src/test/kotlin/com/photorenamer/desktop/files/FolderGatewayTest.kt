@@ -47,6 +47,24 @@ class FolderGatewayTest {
         }
     }
 
+    /** 파일 정보를 몇 번, 어떤 방식으로 읽었는지 센다. */
+    private class CountingFacts : FileFactsReader {
+        val full = java.util.concurrent.atomic.AtomicInteger()
+        val marks = java.util.concurrent.atomic.AtomicInteger()
+
+        fun count(): Int = full.get() + marks.get()
+
+        override fun read(file: Path): FileFacts? {
+            full.incrementAndGet()
+            return RealFileFacts.read(file)
+        }
+
+        override fun mark(file: Path): FileFacts? {
+            marks.incrementAndGet()
+            return RealFileFacts.mark(file)
+        }
+    }
+
     /** 크기가 [size]인 파일을 만든다. 크기를 서로 다르게 해서 테스트 파일들의 표시가 겹치지 않게 한다. */
     private fun file(name: String, size: Int, inDir: Path = dir): Path = Files.write(inDir.resolve(name), ByteArray(size) { (it % 7).toByte() })
 
@@ -137,6 +155,42 @@ class FolderGatewayTest {
         Files.move(a, dir.resolve("탐색기에서 바꾼 이름.jpg"))
 
         assertEquals("탐색기에서 바꾼 이름.jpg", g.find(uri)?.name)
+    }
+
+    /**
+     * 사진이 많은 폴더에서 되돌리기가 오래 걸리지 않게, 한 번 찾아낸 자리는 기억한다.
+     * (프로그램을 껐다 켜면 기록에 적힌 이름은 옛 이름이라, 폴더를 훑어야 한 번 찾을 수 있다. 그다음부터는 훑지 않는다.)
+     */
+    @Test fun find_afterTheFolderWasScannedOnce_remembersWhereItIs() = runBlocking {
+        repeat(200) { n -> file("other$n.jpg", 100 + n) }
+        val a = file("a.jpg", 11)
+        val uri = FileRef(dir.toString(), "a.jpg", RealFileFacts.read(a)!!.createdMs, 11).encode()
+        Files.move(a, dir.resolve("새 이름.jpg"))
+        val counting = CountingFacts()
+        val g = FolderGateway(FakeMeta(), facts = counting)
+
+        assertEquals("새 이름.jpg", g.find(uri)?.name)
+        val afterScan = counting.count()
+        assertEquals("새 이름.jpg", g.find(uri)?.name)
+
+        assertTrue("폴더를 한 번 훑었어야 한다: $afterScan", afterScan > 100)
+        assertTrue("두 번째는 훑지 않아야 한다: ${counting.count() - afterScan}", counting.count() - afterScan < 5)
+    }
+
+    /** 표시(만든 시각·크기)만 보면 되는 일에서는 클라우드 여부까지 묻지 않는다(윈도우에서 속성 조회가 한 번 더 늘어난다). */
+    @Test fun locating_doesNotAskWhetherEachFileIsOnlineOnly() = runBlocking {
+        repeat(50) { n -> file("other$n.jpg", 100 + n) }
+        val a = file("a.jpg", 11)
+        val uri = FileRef(dir.toString(), "a.jpg", RealFileFacts.read(a)!!.createdMs, 11).encode()
+        Files.move(a, dir.resolve("새 이름.jpg"))
+        val counting = CountingFacts()
+        val g = FolderGateway(FakeMeta(), facts = counting)
+
+        g.find(uri)
+
+        // 찾아낸 사진 한 장은 화면에 보여 주려고 끝까지 읽는다. 폴더의 나머지 파일은 표시만 본다.
+        assertEquals("클라우드 여부까지 물은 파일 수", 1, counting.full.get())
+        assertTrue("표시만 본 파일 수: ${counting.marks.get()}", counting.marks.get() > 40)
     }
 
     /** 만든 시각과 크기가 같은 파일이 둘이면 어느 것이 그 사진인지 알 수 없다. 틀린 파일을 건드리느니 못 찾은 것으로 한다. */

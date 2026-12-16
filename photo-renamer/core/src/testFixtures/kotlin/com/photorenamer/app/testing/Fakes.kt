@@ -65,6 +65,9 @@ class FakeMediaGateway(initial: List<Photo>) : MediaGateway {
     override suspend fun namesInFolder(folderKey: String): Set<String> =
         photos.values.filter { it.folderKey == folderKey }.map { it.name.lowercase() }.toSet()
 
+    /** 이름을 바꾼 바로 뒤에 일어나는 일(작업 취소 등)을 흉내 낸다. */
+    var afterRename: (String) -> Unit = {}
+
     override suspend fun rename(uri: String, newName: String): String {
         renameCalls += uri to newName
         if (uri in failRename) throw IllegalStateException("시스템이 거부함")
@@ -74,6 +77,7 @@ class FakeMediaGateway(initial: List<Photo>) : MediaGateway {
             "다른 파일을 덮어쓰려 함: $actual"
         }
         photos[uri] = p.copy(name = actual)
+        afterRename(actual)
         return actual
     }
 

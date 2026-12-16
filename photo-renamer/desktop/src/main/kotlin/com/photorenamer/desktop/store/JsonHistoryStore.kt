@@ -35,6 +35,12 @@ class JsonHistoryStore(private val file: Path, private val io: CoroutineDispatch
     private var nextId = 1L
     private val flow = MutableStateFlow<List<RenameRecord>>(emptyList())
 
+    /**
+     * 기록을 파일에 남기지 못했을 때 알려 줄 말. 남기지 못해도 이름 바꾸기는 멈추지 않고,
+     * 이번에 켠 동안에는 되돌릴 수 있다(프로그램을 끄면 그 기록은 사라진다).
+     */
+    val problem = MutableStateFlow<String?>(null)
+
     init {
         load()
     }
@@ -55,9 +61,19 @@ class JsonHistoryStore(private val file: Path, private val io: CoroutineDispatch
         records[id] = old.copy(state = state)
     }
 
+    /** 다시 쓸 수 있게 됐으면 알림을 거둔다. */
+    private fun wrote() {
+        problem.value = null
+    }
+
     override suspend fun clear() = change {
         // 번호는 이어 간다. 지운 뒤의 기록이 옛 번호와 섞이지 않는다.
-        JsonFiles.write(file, nextLine() + "\n")
+        try {
+            JsonFiles.write(file, nextLine() + "\n")
+            wrote()
+        } catch (e: IOException) {
+            problem.value = CANNOT_WRITE
+        }
         records.clear()
     }
 
@@ -71,9 +87,19 @@ class JsonHistoryStore(private val file: Path, private val io: CoroutineDispatch
 
     private fun nextLine(): String = buildJsonObject { put("next", nextId) }.toString()
 
+    /**
+     * 한 줄 덧붙인다. 쓰지 못해도 예외를 던지지 않는다: 파일은 이미 이름이 바뀐 뒤라서, 여기서 멈추면
+     * 바뀐 사진이 기록에 없는 채로 남고 결과 화면도 "바꾼 사진이 없다"고 말하게 된다.
+     * 대신 기억에만 남겨 이번에 켠 동안은 되돌릴 수 있게 하고, [problem]으로 알린다.
+     */
     private fun append(line: JsonObject) {
-        file.parent?.let { Files.createDirectories(it) }
-        Files.write(file, (line.toString() + "\n").toByteArray(Charsets.UTF_8), StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+        try {
+            file.parent?.let { Files.createDirectories(it) }
+            Files.write(file, (line.toString() + "\n").toByteArray(Charsets.UTF_8), StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+            wrote()
+        } catch (e: IOException) {
+            problem.value = CANNOT_WRITE
+        }
     }
 
     private fun load() {
@@ -147,6 +173,8 @@ class JsonHistoryStore(private val file: Path, private val io: CoroutineDispatch
     )
 
     private companion object {
+        const val CANNOT_WRITE = "기록을 파일에 남기지 못했어요(디스크가 찼거나 저장 폴더에 닿을 수 없는 듯해요). " +
+            "바꾼 이름은 그대로이고 지금은 되돌릴 수 있지만, 프로그램을 끄면 그 기록은 사라져요."
         const val SLACK = 16
     }
 }

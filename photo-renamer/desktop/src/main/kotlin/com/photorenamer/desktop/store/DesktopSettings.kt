@@ -40,8 +40,17 @@ class DesktopSettings(
 
     private val lock = Mutex()
 
+    /** 파일은 있는데 읽지 못했다. 그 내용을 모르므로, 처음 저장할 때 덮어쓰지 않고 `settings.json.bad`로 치워 둔다. */
     @Volatile
-    private var stored: Stored = JsonFiles.read(file, ::parse) ?: Stored()
+    private var unread = false
+
+    @Volatile
+    private var stored: Stored = try {
+        JsonFiles.read(file, ::parse) ?: Stored()
+    } catch (e: java.io.IOException) {
+        unread = true
+        Stored()
+    }
 
     /** 암호화할 수 없는 곳에서 이번 실행 동안만 들고 있는 키. */
     private val memoryKeys = java.util.concurrent.ConcurrentHashMap<ApiKeyType, String>()
@@ -96,6 +105,10 @@ class DesktopSettings(
     private suspend fun save(change: (Stored) -> Stored) = lock.withLock {
         withContext(io) {
             val next = change(stored)
+            if (unread) {
+                JsonFiles.keepAside(file)
+                unread = false
+            }
             JsonFiles.write(file, toJson(next).toString())
             stored = next
             state.value = next.settings

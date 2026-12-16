@@ -98,6 +98,22 @@ class GalleryViewModelTest {
         assertEquals(3, vm.state.value.visible.size)
     }
 
+    /** 새로 읽기가 실패하면 앞서 보던 사진을 그대로 두지 않는다(다른 폴더의 사진이 새 제목 아래 남으면 안 된다). */
+    @Test fun refresh_whenReadingFails_showsNoPhotos() = runTest {
+        val vm = loaded()
+        assertEquals(3, vm.state.value.photos.size)
+
+        media.failList = IllegalStateException("권한 없음")
+        vm.refresh()
+
+        val s = vm.state.value
+        assertTrue(s.photos.isEmpty())
+        assertTrue(s.albums.isEmpty())
+        assertTrue(s.selected.isEmpty())
+        assertNull(s.album)
+        assertTrue(vm.message.value!!.startsWith("사진을 불러오지 못했어요"))
+    }
+
     @Test fun refresh_whenTheShownAlbumIsGone_goesBackToAll() = runTest {
         val vm = loaded()
         vm.showAlbum(shots)

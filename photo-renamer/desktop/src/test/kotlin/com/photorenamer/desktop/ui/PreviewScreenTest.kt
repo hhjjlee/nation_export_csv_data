@@ -215,4 +215,13 @@ class PreviewScreenTest {
         assertEquals(1, wentBack)
         assertEquals(setOf("a.jpg", "b.png", "메모.txt"), namesIn(folder))
     }
+
+    /** 기록 파일에 쓰지 못했으면, 이름은 바뀌었어도 그 사실을 알려 준다(끄면 되돌릴 수 없게 되므로). */
+    @Test fun whenTheHistoryCannotBeWritten_theScreenSaysSo() {
+        graph.historyProblem.value = "기록을 파일에 남기지 못했어요."
+
+        open()
+
+        waitFor("기록을 파일에 남기지 못했어요.")
+    }
 }

@@ -3,6 +3,7 @@ package com.photorenamer.desktop.store
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
@@ -10,12 +11,13 @@ import java.nio.file.StandardCopyOption
 object JsonFiles {
     /**
      * [file]을 읽어 [parse]한다. 파일이 없으면 null.
+     * 파일은 있는데 읽지 못하면(잠겨 있거나 접근이 막힘) 예외가 나간다. 없는 것과 같이 다루면 그 내용을 모르는 채로 덮어쓰게 된다.
      * 내용이 깨져 있으면(비어 있는 것도 포함) 지우지 않고 `이름.bad`로 치워 둔 뒤 null을 준다. 앱은 빈 상태로 계속 뜬다.
      */
     fun <T> read(file: Path, parse: (String) -> T): T? {
         val text = try {
             String(Files.readAllBytes(file), Charsets.UTF_8)
-        } catch (e: IOException) {
+        } catch (e: NoSuchFileException) {
             return null
         }
         return try {
@@ -37,6 +39,9 @@ object JsonFiles {
             Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING)
         }
     }
+
+    /** 읽지 못한 파일을 `이름.bad`로 치워 둔다. 덮어쓰기 전에 내용을 남겨 두기 위한 것이다. */
+    fun keepAside(file: Path) = setAside(file)
 
     fun badCopyOf(file: Path): Path = file.resolveSibling(file.fileName.toString() + ".bad")
 

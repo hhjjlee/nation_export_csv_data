@@ -15,6 +15,12 @@ data class FileFacts(val createdMs: Long, val size: Long, val modifiedMs: Long, 
 /** 보통 파일이 아니거나 없으면 null. */
 fun interface FileFactsReader {
     fun read(file: Path): FileFacts?
+
+    /**
+     * 표시(만든 시각·크기)만 쓸 때. 그 파일이 맞는지 가려내는 데는 클라우드 여부가 필요 없고,
+     * 윈도우에서 그것까지 물으면 파일마다 속성 조회가 한 번 더 늘어난다(사진이 수천 장인 폴더에서 눈에 띈다).
+     */
+    fun mark(file: Path): FileFacts? = read(file)
 }
 
 object RealFileFacts : FileFactsReader {
@@ -25,9 +31,13 @@ object RealFileFacts : FileFactsReader {
     private const val RECALL_ON_OPEN = 0x40000
     private const val RECALL_ON_DATA_ACCESS = 0x400000
 
-    override fun read(file: Path): FileFacts? = try {
+    override fun read(file: Path): FileFacts? = facts(file) { onlineOnly(file) }
+
+    override fun mark(file: Path): FileFacts? = facts(file) { false }
+
+    private inline fun facts(file: Path, online: () -> Boolean): FileFacts? = try {
         val a = Files.readAttributes(file, BasicFileAttributes::class.java)
-        if (!a.isRegularFile) null else FileFacts(a.creationTime().toMillis(), a.size(), a.lastModifiedTime().toMillis(), onlineOnly(file))
+        if (!a.isRegularFile) null else FileFacts(a.creationTime().toMillis(), a.size(), a.lastModifiedTime().toMillis(), online())
     } catch (e: IOException) {
         null
     }

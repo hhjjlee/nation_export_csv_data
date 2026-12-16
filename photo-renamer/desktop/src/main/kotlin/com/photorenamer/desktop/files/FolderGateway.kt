@@ -54,7 +54,7 @@ class FolderGateway(
     private val _source = MutableStateFlow<Source>(Source.None)
     val source: StateFlow<Source> = _source.asStateFlow()
 
-    /** 이번 실행에서 이름을 바꾼 사진: 주소 → 지금 있는 곳. */
+    /** 지금까지 찾아낸 사진의 자리: 주소 → 지금 있는 곳(이름을 바꾼 것과, 폴더를 훑어 찾아낸 것). */
     private val moved = ConcurrentHashMap<String, Path>()
 
     /** 한 번 읽은 사진 정보. 파일이 그대로면(표시와 수정 시각이 같으면) 다시 열지 않는다. */
@@ -212,7 +212,7 @@ class FolderGateway(
         } catch (e: InvalidPathException) {
             return null
         }
-        fun isIt(p: Path): Boolean = facts.read(p)?.let { it.createdMs == ref.createdMs && it.size == ref.size } == true
+        fun isIt(p: Path): Boolean = facts.mark(p)?.let { it.createdMs == ref.createdMs && it.size == ref.size } == true
 
         moved[uri]?.let { p -> if (isIt(p)) return p else moved.remove(uri) }
         if (!Files.isDirectory(folder)) throw UserFacingError(FOLDER_GONE)
@@ -227,7 +227,8 @@ class FolderGateway(
         } catch (e: IOException) {
             throw UserFacingError(FOLDER_GONE, e)
         }
-        return same.singleOrNull()
+        // 폴더를 훑어 찾아낸 자리는 기억해 둔다. 되돌릴 사진마다 폴더를 다시 훑으면 사진이 많은 폴더에서 아주 느리다.
+        return same.singleOrNull()?.also { moved[uri] = it }
     }
 
     private companion object {

@@ -8,6 +8,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
+import javax.imageio.stream.ImageInputStream
 import kotlin.math.max
 import kotlin.math.min
 import org.jetbrains.skia.Bitmap
@@ -46,9 +47,23 @@ object Pictures {
         return upright
     }
 
+    /**
+     * 그림을 읽으려고 파일을 연다. 윈도우에서 자바의 옛 방식(File)으로 열면 그 파일이 잠겨,
+     * 읽는 동안 이 앱 자신의 이름 바꾸기가 "다른 프로그램이 쓰고 있어요"로 실패한다. 새 방식(NIO)은 그렇지 않다.
+     */
+    fun openInput(file: Path): ImageInputStream? {
+        val stream = Files.newInputStream(file)
+        return try {
+            ImageIO.createImageInputStream(stream) ?: stream.close().let { null }
+        } catch (e: Throwable) {
+            stream.close()
+            throw e
+        }
+    }
+
     /** ImageIO로 읽는다. 맞는 판독기가 없으면 null. */
     private fun withImageIo(file: Path, maxSide: Int, orientation: Int): BufferedImage? {
-        val input = ImageIO.createImageInputStream(file.toFile()) ?: return null
+        val input = openInput(file) ?: return null
         input.use {
             val reader = ImageIO.getImageReaders(input).asSequence().firstOrNull() ?: return null
             try {

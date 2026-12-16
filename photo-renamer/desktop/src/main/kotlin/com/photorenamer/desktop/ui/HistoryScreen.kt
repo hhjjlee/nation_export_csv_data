@@ -56,6 +56,7 @@ fun HistoryScreen(vm: HistoryViewModel, graph: AppGraph, onBack: () -> Unit) {
     val busy by vm.busy.collectAsState()
     val consent by vm.consent.collectAsState()
     val message by vm.message.collectAsState()
+    val historyProblem by graph.historyProblem.collectAsState()
     var confirmClear by remember { mutableStateOf(false) }
 
     // [되돌리기]를 누른 것이 곧 확인이다. 윈도우에는 따로 뜨는 허용 창이 없다.
@@ -102,7 +103,9 @@ fun HistoryScreen(vm: HistoryViewModel, graph: AppGraph, onBack: () -> Unit) {
                 VerticalScrollbar(rememberScrollbarAdapter(listState), Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp))
             }
         }
-        message?.let { MessageBar(it, onDismiss = { vm.message.value = null }) }
+        (message ?: historyProblem)?.let { text ->
+            MessageBar(text, onDismiss = { if (message != null) vm.message.value = null else graph.historyProblem.value = null })
+        }
     }
 }
 

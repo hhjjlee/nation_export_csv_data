@@ -120,4 +120,28 @@ class JsonHistoryStoreTest {
         assertEquals(RecordState.RENAMED, reopened.observeAll().first().single().state)
         assertTrue("줄 수: $before → ${Files.readAllLines(file).size}", Files.readAllLines(file).size < before)
     }
+
+    /**
+     * 기록 파일에 쓸 수 없어도(디스크가 찼거나 폴더에 닿을 수 없을 때) 이름 바꾸기를 멈추지 않는다.
+     * 바뀐 것은 적어도 이번에 켠 동안에는 되돌릴 수 있어야 하고, 쓰지 못했다는 사실을 알려 준다.
+     */
+    @Test fun add_whenTheFileCannotBeWritten_keepsTheRecordAndTellsWhy() = runBlocking {
+        // 기록 파일이 있어야 할 자리에 폴더를 둬서 쓸 수 없게 만든다.
+        Files.createDirectories(file)
+        val store = JsonHistoryStore(file)
+
+        val id = store.add(record(1))
+
+        assertEquals(1L, id)
+        assertEquals(listOf(record(1).copy(id = 1)), store.observeAll().first())
+        assertTrue(store.problem.value.orEmpty(), store.problem.value?.contains("기록") == true)
+    }
+
+    @Test fun add_whenTheFileCanBeWritten_tellsOfNoProblem() = runBlocking {
+        val store = JsonHistoryStore(file)
+
+        store.add(record(1))
+
+        assertEquals(null, store.problem.value)
+    }
 }
