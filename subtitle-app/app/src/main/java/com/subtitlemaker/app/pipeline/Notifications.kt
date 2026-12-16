@@ -155,7 +155,7 @@ object Notifications {
     fun clearBurnIn(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(BURN_IN_ID)
 
     /** 자막 입힌 동영상 결과. 저장했으면 눌러서 바로 볼 수 있게 한다(Android 10 이상, 갤러리 주소일 때). */
-    fun showBurnInResult(context: Context, job: Job, saved: Uri?, error: String?) {
+    fun showBurnInResult(context: Context, job: Job, saved: Uri?, error: String?, deleteOriginalPending: Boolean = false) {
         if (!canNotify(context)) return
         val open = if (saved != null && saved.scheme == "content") {
             val view = Intent(Intent.ACTION_VIEW).setDataAndType(saved, "video/mp4")
@@ -168,7 +168,7 @@ object Notifications {
             .setSmallIcon(if (saved != null) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error)
             .setContentTitle(job.displayName)
             .setContentText(
-                if (saved != null) "자막 입힌 동영상을 갤러리의 Movies/SubtitleApp 폴더에 저장했어요."
+                if (saved != null) "자막 입힌 동영상을 갤러리의 Movies/SubtitleApp 폴더에 저장했어요." + if (deleteOriginalPending) " 앱을 열면 원본을 지울게요." else ""
                 else "자막 입힌 동영상을 만들지 못했어요: ${error ?: "알 수 없는 오류"}",
             )
             .setStyle(NotificationCompat.BigTextStyle())

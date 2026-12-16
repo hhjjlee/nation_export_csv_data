@@ -108,6 +108,23 @@ class HomeViewModel(private val app: App) : ViewModel() {
         viewModelScope.launch { app.settings.update { it.copy(homeSort = s) } }
     }
 
+    val deleteFlow = com.subtitlemaker.app.ui.OriginalDeleteFlow(app, viewModelScope) { message.value = it }
+    private var autoDeleteTried = false
+
+    fun deleteOriginalsSelected() {
+        deleteFlow.start(chosen().map { it.id })
+        clearSelection()
+    }
+
+    /** 앱을 열 때 한 번: 자동 지우기로 모아 둔 원본이 있으면 지운다(취소하면 다음에 앱을 열 때 다시 묻는다). */
+    fun runPendingDeletes() {
+        if (autoDeleteTried) return
+        val ids = app.pendingDeletes.ids.value
+        if (ids.isEmpty()) return
+        autoDeleteTried = true
+        deleteFlow.start(ids, auto = true)
+    }
+
     fun setPinnedSources(pinned: List<String>) {
         viewModelScope.launch { app.settings.update { it.copy(pinnedSources = pinned) } }
     }

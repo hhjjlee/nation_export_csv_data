@@ -117,6 +117,17 @@ fun EditorScreen(jobId: Long, startMs: Long?, onBack: () -> Unit) {
     DisposableEffect(player) { onDispose { player.release() } }
     val videoUri = remember(j.videoPath, j.sourceUri) { vm.videoUri(j) }
     var startHandled by rememberSaveable { mutableStateOf(false) }
+    var confirmOriginal by remember { mutableStateOf(false) }
+    com.subtitlemaker.app.ui.OriginalDeleteEffects(vm.deleteFlow)
+    if (confirmOriginal) {
+        AlertDialog(
+            onDismissRequest = { confirmOriginal = false },
+            title = { Text("원본 동영상 지우기") },
+            text = { Text("자막 입힌 동영상이 갤러리에 있을 때만 원본을 지워요. 안드로이드가 확인 창을 띄워요. 지운 뒤에는 자막 입힌 동영상(또는 앱 안 사본)으로 볼 수 있어요.") },
+            confirmButton = { TextButton(onClick = { confirmOriginal = false; player.pause(); vm.deleteOriginal() }) { Text("지우기") } },
+            dismissButton = { TextButton(onClick = { confirmOriginal = false }) { Text("취소") } },
+        )
+    }
     LaunchedEffect(videoUri) {
         player.setMediaItem(MediaItem.fromUri(videoUri))
         // 미리보기 장면에서 열었으면 그 자리부터(처음 한 번만).
@@ -189,6 +200,10 @@ fun EditorScreen(jobId: Long, startMs: Long?, onBack: () -> Unit) {
                             menuOpen = false
                             player.pause()
                             vm.burnIn(mode)
+                        })
+                        DropdownMenuItem(text = { Text("원본 동영상 지우기") }, onClick = {
+                            menuOpen = false
+                            confirmOriginal = true
                         })
                         DropdownMenuItem(text = { Text("자막 처음부터 다시 만들기") }, onClick = {
                             menuOpen = false

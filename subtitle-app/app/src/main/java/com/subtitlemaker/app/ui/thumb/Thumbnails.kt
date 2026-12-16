@@ -76,7 +76,7 @@ class Thumbnails(context: Context) {
         return null
     }
 
-    private fun originalDeleted(output: JobOutput?): Boolean = false
+    private fun originalDeleted(output: JobOutput?): Boolean = output?.originalDeletedAt != null
 
     private fun readDisk(id: Long): Cover? = try {
         val jpg = File(dir, "$id.jpg")

@@ -85,7 +85,11 @@ class BurnInWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
         // 작업 목록의 "자막 입힌 영상 있음/만들기 실패" 표시. 대기열에서 빼기 전에 남겨 표시가 비지 않게 한다.
         when (outcome) {
-            is ExportOutcome.Done -> app.outputs.burned(job.id, outcome.value.toString())
+            is ExportOutcome.Done -> {
+                app.outputs.burned(job.id, outcome.value.toString())
+                // 설정의 "원본 지우기": 확인 창은 앱 화면에서만 띄울 수 있어, 앱을 열 때 지우도록 모아 둔다.
+                if (app.settings.settings.first().deleteOriginalAfterBurn) app.pendingDeletes.add(job.id)
+            }
             is ExportOutcome.Failed -> app.outputs.burnFailed(job.id)
             ExportOutcome.Cancelled -> {}
         }
@@ -93,7 +97,7 @@ class BurnInWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         queue.progress.value = null
         when (outcome) {
             is ExportOutcome.Done -> {
-                Notifications.showBurnInResult(applicationContext, job, outcome.value, null)
+                Notifications.showBurnInResult(applicationContext, job, outcome.value, null, app.settings.settings.first().deleteOriginalAfterBurn)
                 queue.events.tryEmit(BurnInEvent(job.id, "자막 입힌 동영상을 갤러리의 Movies/SubtitleApp 폴더에 저장했어요."))
             }
             is ExportOutcome.Failed -> {

@@ -89,7 +89,17 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
     }
 
     /** 동영상 사본이 있으면 사본, 없으면(사본 정리) 원본 Uri. */
-    fun videoUri(j: Job): Uri = j.videoUri()
+    /** 앱 안 사본 → 원본. 원본을 지웠고 사본도 없으면 자막 입힌 영상으로 본다. */
+    fun videoUri(j: Job): Uri {
+        val out = app.outputs.all.value[j.id]
+        val copy = j.videoPath?.let { java.io.File(it).isFile } == true
+        if (!copy && out?.originalDeletedAt != null) out.burnedUri?.let { return Uri.parse(it) }
+        return j.videoUri()
+    }
+
+    val deleteFlow = com.subtitlemaker.app.ui.OriginalDeleteFlow(app, viewModelScope) { message.value = it }
+
+    fun deleteOriginal() = deleteFlow.start(listOf(jobId))
 
     fun costText(j: Job, s: AppSettings): String {
         val usage = TokenUsage(j.inputTokens, j.outputTokens)

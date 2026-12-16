@@ -117,7 +117,11 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenJobA
     val outputs by vm.outputs.collectAsStateWithLifecycle()
     val counts by vm.segmentCounts.collectAsStateWithLifecycle()
     val files by vm.files.collectAsStateWithLifecycle()
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.recheckFiles() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        vm.recheckFiles()
+        vm.runPendingDeletes()
+    }
+    com.subtitlemaker.app.ui.OriginalDeleteEffects(vm.deleteFlow)
     val selectedIds by vm.selected.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val filter by vm.filter.collectAsStateWithLifecycle()
@@ -134,6 +138,7 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenJobA
     val queuePos = remember(jobs) { JobQueue.order(jobs).withIndex().associate { (i, j) -> j.id to i } }
     var exportKind by remember { mutableStateOf<BatchExport?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmOriginals by remember { mutableStateOf(false) }
     var srtMode by rememberSaveable { mutableStateOf<SubtitleMode?>(null) }
 
     BackHandler(enabled = selecting) { vm.clearSelection() }
@@ -256,6 +261,7 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenJobA
                     BatchAction(Icons.Filled.PlayArrow, "동영상 만들기") {
                         if (doneCount > 0) exportKind = BatchExport.VIDEO else vm.message.value = needDone
                     }
+                    BatchAction(AppIcons.Broom, "원본 지우기") { confirmOriginals = true }
                     BatchAction(Icons.Filled.Delete, "삭제") { confirmDelete = true }
                 }
             }
@@ -416,6 +422,21 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenJobA
                 }) { Text(if (kind == BatchExport.SRT) "폴더 고르기" else "만들기") }
             },
             dismissButton = { TextButton(onClick = { exportKind = null }) { Text("취소") } },
+        )
+    }
+
+    if (confirmOriginals && selecting) {
+        AlertDialog(
+            onDismissRequest = { confirmOriginals = false },
+            title = { Text("원본 동영상 지우기") },
+            text = {
+                Text(
+                    "고른 작업 중 자막 입힌 동영상이 갤러리에 있는 것만 원본을 지워요. 안드로이드가 확인 창을 한 번 띄워요. " +
+                        "자막과 자막 입힌 동영상은 그대로 남아요.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { confirmOriginals = false; vm.deleteOriginalsSelected() }) { Text("지우기") } },
+            dismissButton = { TextButton(onClick = { confirmOriginals = false }) { Text("취소") } },
         )
     }
 

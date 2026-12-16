@@ -173,6 +173,11 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSubtitleStyle: () -> Unit = {}) {
                     "켠 뒤에 완성되는 자막부터 만들어요.",
                 checked = s.autoBurnIn,
             ) { v -> vm.update { it.copy(autoBurnIn = v) } }
+            SwitchSetting(
+                title = "자막 입힌 동영상이 만들어지면 원본 지우기",
+                description = "안드로이드가 삭제 확인 창을 한 번 띄워요(앱을 열 때). 앱 안 사본이 있으면 편집은 계속할 수 있어요.",
+                checked = s.deleteOriginalAfterBurn,
+            ) { v -> vm.update { it.copy(deleteOriginalAfterBurn = v) } }
 
             Section("화면 모드")
             Choice(

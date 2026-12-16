@@ -52,4 +52,22 @@ class JobOutputsTest {
         o.srtSaved(1, at = 5)
         assertEquals(5L, o.all.value[1]!!.srtSavedAt)
     }
+
+    @Test fun originalDeleted_persists() = runTest {
+        val f = File(tmp.root, "od.txt")
+        val o = JobOutputs(f)
+        o.burned(1, "content://media/external/video/media/7", at = 200)
+        o.originalDeleted(1, at = 300)
+        assertEquals(300L, JobOutputs(f).all.value[1]!!.originalDeletedAt)
+        assertEquals("content://media/external/video/media/7", JobOutputs(f).all.value[1]!!.burnedUri)
+    }
+
+    // 예전 버전이 남긴 5칸짜리 기록도 그대로 읽는다(작업 표시가 사라지지 않게).
+    @Test fun oldFiveColumnLines_stillLoad() {
+        val f = File(tmp.root, "old.txt")
+        f.writeText("1\t100\t200\t-\tcontent://m/7\n2\t-\t-\t300\t-\n")
+        val back = JobOutputs(f).all.value
+        assertEquals(JobOutput(srtSavedAt = 100, burnedAt = 200, burnedUri = "content://m/7"), back[1])
+        assertEquals(JobOutput(burnFailedAt = 300), back[2])
+    }
 }

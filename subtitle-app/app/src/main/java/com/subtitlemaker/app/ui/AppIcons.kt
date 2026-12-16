@@ -32,6 +32,8 @@ object AppIcons {
     /** 달: 다크 모드로. */
     val Moon: ImageVector by lazy { icon("Moon", "M12,3a9,9 0 1,0 9,9a7,7 0 0,1 -9,-9z") }
 
+    /** 빗자루: 원본 지우기. */
+    val Broom: ImageVector by lazy { icon("Broom", "M19.36,2.72l1.42,1.42l-5.72,5.71c1.07,1.54 1.22,3.39 0.32,4.59L9.06,8.12c1.2,-0.9 3.05,-0.75 4.59,0.32L19.36,2.72z M5.93,17.57c-2.01,-2.01 -3.24,-4.41 -3.58,-6.65l4.88,-2.09l7.44,7.44l-2.09,4.88C10.34,20.81 7.94,19.58 5.93,17.57z") }
     val Pause: ImageVector by lazy { icon("Pause", "M6,5h4v14h-4z M14,5h4v14h-4z") }
     val Fullscreen: ImageVector by lazy { icon("Fullscreen", "M7,14H5v5h5v-2H7v-3z M5,10h2V7h3V5H5v5z M17,17h-3v2h5v-5h-2v3z M14,5v2h3v3h2V5h-5z") }
     val FullscreenExit: ImageVector by lazy { icon("FullscreenExit", "M5,16h3v3h2v-5H5v2z M8,8H5v2h5V5H8v3z M14,19h2v-3h3v-2h-5v5z M16,8V5h-2v5h5V8h-3z") }

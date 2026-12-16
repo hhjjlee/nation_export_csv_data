@@ -54,6 +54,7 @@ object JobMarks {
                 else -> JobMark("자막 입힌 영상 없음", MarkTone.INFO)
             }
         }
+        if (output?.originalDeletedAt != null) marks += JobMark("원본 지움", MarkTone.INFO)
         return marks
     }
 }

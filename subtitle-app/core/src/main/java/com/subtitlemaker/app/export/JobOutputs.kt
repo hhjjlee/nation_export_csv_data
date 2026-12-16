@@ -15,11 +15,14 @@ data class JobOutput(
     val burnedAt: Long? = null,
     val burnedUri: String? = null,
     val burnFailedAt: Long? = null,
+    /** 자막 입힌 동영상을 만든 뒤 원본 동영상을 지운 때. */
+    val originalDeletedAt: Long? = null,
 )
 
 /**
  * 작업마다 자막 파일·자막 입힌 동영상을 만들었는지 기록한다(작업 목록에 표시). 파일에 남겨 앱을 다시 켜도 유지한다.
- * 한 줄에 "작업 번호, 저장한 때, 만든 때, 실패한 때, 주소"를 탭으로 나눠 적는다(없으면 -).
+ * 한 줄에 "작업 번호, 저장한 때, 만든 때, 실패한 때, 주소, 원본 지운 때"를 탭으로 나눠 적는다(없으면 -).
+ * 예전 버전의 5칸짜리 줄도 읽는다.
  */
 class JobOutputs(private val file: File) {
     private val lock = Mutex()
@@ -32,6 +35,8 @@ class JobOutputs(private val file: File) {
         change(jobId) { it.copy(burnedAt = at, burnedUri = uri, burnFailedAt = null) }
 
     suspend fun burnFailed(jobId: Long, at: Long = System.currentTimeMillis()) = change(jobId) { it.copy(burnFailedAt = at) }
+
+    suspend fun originalDeleted(jobId: Long, at: Long = System.currentTimeMillis()) = change(jobId) { it.copy(originalDeletedAt = at) }
 
     /** 작업을 지우거나 자막을 처음부터 다시 만들면 예전 기록은 맞지 않는다. */
     suspend fun forget(jobId: Long) = lock.withLock {
@@ -61,7 +66,7 @@ class JobOutputs(private val file: File) {
     }
 
     private fun encode(id: Long, o: JobOutput): String =
-        listOf(id.toString(), o.srtSavedAt.cell(), o.burnedAt.cell(), o.burnFailedAt.cell(), o.burnedUri ?: "-").joinToString("\t") + "\n"
+        listOf(id.toString(), o.srtSavedAt.cell(), o.burnedAt.cell(), o.burnFailedAt.cell(), o.burnedUri ?: "-", o.originalDeletedAt.cell()).joinToString("\t") + "\n"
 
     private fun Long?.cell() = this?.toString() ?: "-"
 
@@ -69,9 +74,15 @@ class JobOutputs(private val file: File) {
         val lines = runCatching { if (file.isFile) file.readLines() else emptyList() }.getOrDefault(emptyList())
         return lines.mapNotNull { line ->
             val c = line.split('\t')
-            if (c.size != 5) return@mapNotNull null
+            if (c.size != 5 && c.size != 6) return@mapNotNull null
             val id = c[0].toLongOrNull() ?: return@mapNotNull null
-            id to JobOutput(c[1].toLongOrNull(), c[2].toLongOrNull(), c[4].takeIf { it != "-" && it.isNotBlank() }, c[3].toLongOrNull())
+            id to JobOutput(
+                c[1].toLongOrNull(),
+                c[2].toLongOrNull(),
+                c[4].takeIf { it != "-" && it.isNotBlank() },
+                c[3].toLongOrNull(),
+                c.getOrNull(5)?.toLongOrNull(),
+            )
         }.toMap()
     }
 }
