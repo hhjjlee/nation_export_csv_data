@@ -75,7 +75,7 @@ class BurnInWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             try {
                 // 대기열에서 빠지면(화면·알림의 취소, 작업 삭제) 이 동영상만 멈춘다.
                 runCancellable(cancelled = { queue.requests.first { list -> list.none { it.jobId == job.id } } }) {
-                    BurnInExporter(applicationContext).export(job.videoUri(), app.store.segments(job.id), mode, job.displayName) { p ->
+                    BurnInExporter(applicationContext).export(job.videoUri(), app.store.segments(job.id), mode, job.displayName, app.settings.settings.first().subtitleStyle) { p ->
                         queue.progress.value = job.id to p
                     }
                 }

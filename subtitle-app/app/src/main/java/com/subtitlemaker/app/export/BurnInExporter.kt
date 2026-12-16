@@ -24,6 +24,8 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.subtitlemaker.app.model.Segment
 import com.subtitlemaker.app.model.SubtitleMode
+import com.subtitlemaker.app.model.SubtitleStyle
+import com.subtitlemaker.app.ui.SubtitleTypefaces
 import java.io.File
 import java.io.IOException
 import kotlin.coroutines.resume
@@ -40,18 +42,19 @@ class BurnInExporter(private val context: Context) {
         segments: List<Segment>,
         mode: SubtitleMode,
         displayName: String,
+        style: SubtitleStyle,
         onProgress: (Float) -> Unit,
     ): Uri {
         val out = File(context.cacheDir, "burnin-${System.currentTimeMillis()}.mp4")
         try {
-            withContext(Dispatchers.Main) { transform(video, out, segments, mode, onProgress) }
+            withContext(Dispatchers.Main) { transform(video, out, segments, mode, style, onProgress) }
             return withContext(Dispatchers.IO) { publish(out, SrtFileName.video(displayName)) }
         } finally {
             out.delete()
         }
     }
 
-    private suspend fun transform(video: Uri, out: File, segments: List<Segment>, mode: SubtitleMode, onProgress: (Float) -> Unit) =
+    private suspend fun transform(video: Uri, out: File, segments: List<Segment>, mode: SubtitleMode, style: SubtitleStyle, onProgress: (Float) -> Unit) =
         suspendCancellableCoroutine { cont ->
             val handler = Handler(Looper.getMainLooper())
             val holder = ProgressHolder()
@@ -71,7 +74,7 @@ class BurnInExporter(private val context: Context) {
                 })
                 .build()
             val item = EditedMediaItem.Builder(MediaItem.fromUri(video))
-                .setEffects(Effects(emptyList(), listOf(OverlayEffect(listOf(SubtitleTextOverlay(segments, mode))))))
+                .setEffects(Effects(emptyList(), listOf(OverlayEffect(listOf(SubtitleTextOverlay(segments, mode, style, SubtitleTypefaces.of(context, style)))))))
                 .build()
             val tick = object : Runnable {
                 override fun run() {

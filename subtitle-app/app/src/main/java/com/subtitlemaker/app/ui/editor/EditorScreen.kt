@@ -57,16 +57,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -75,6 +70,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import com.subtitlemaker.app.ui.player.SubtitleText
 import com.subtitlemaker.app.app
 import com.subtitlemaker.app.audio.AudioNotice
 import com.subtitlemaker.app.export.SrtFileName
@@ -97,6 +95,7 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
     val job by vm.job.collectAsStateWithLifecycle()
     val segments by vm.segments.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
     val audioReport by vm.audioReport.collectAsStateWithLifecycle()
     val modeOverride by vm.mode.collectAsStateWithLifecycle()
     val burnState by vm.burnState.collectAsStateWithLifecycle()
@@ -180,25 +179,17 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black).onSizeChanged { boxSize = it }) {
                 AndroidView(
                     factory = { ctx -> PlayerView(ctx).apply { this.player = player } },
                     modifier = Modifier.fillMaxSize(),
                 )
-                val text = current?.displayText(mode)?.trim().orEmpty()
-                if (text.isNotEmpty()) {
-                    Text(
-                        text,
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = 28.dp)
-                            .background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 6.dp, vertical = 2.dp),
-                        style = TextStyle(
-                            color = Color.White,
-                            fontSize = 16.sp,
-                            textAlign = TextAlign.Center,
-                            shadow = Shadow(Color.Black, Offset(2f, 2f), blurRadius = 4f),
-                        ),
-                    )
-                }
+                SubtitleText(
+                    current?.displayText(mode)?.trim().orEmpty(),
+                    settings.subtitleStyle,
+                    boxSize.width,
+                    boxSize.height,
+                )
             }
             Text(
                 vm.costText(j, settings),
