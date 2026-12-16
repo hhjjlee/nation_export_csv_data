@@ -40,6 +40,8 @@ data class AppSettings(
     val parallelJobs: Int = 2,
     /** 작업 목록 첫 안내(길게 누르기·밀어서 지우기)를 닫았다. */
     val homeTipSeen: Boolean = false,
+    /** 캡처·GIF·편집한 동영상에 자막을 넣을지(마지막으로 고른 값). */
+    val toolSubtitles: Boolean = true,
 )
 
 enum class ApiKeyType { GEMINI, CLAUDE, GROQ }

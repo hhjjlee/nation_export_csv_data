@@ -1,5 +1,6 @@
 package com.subtitlemaker.app.export
 
+import com.subtitlemaker.app.edit.VideoEdit
 import com.subtitlemaker.app.model.SubtitleMode
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -11,14 +12,21 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-data class BurnInRequest(val jobId: Long, val mode: SubtitleMode)
+/** 만들어 달라고 맡긴 동영상 하나. [edit]가 있으면 편집한 동영상, 없으면 자막 입힌 동영상. */
+data class BurnInRequest(val jobId: Long, val mode: SubtitleMode, val edit: VideoEdit? = null)
 
-/** 한 작업의 자막 입힌 동영상 만들기 상태: 만드는 중이면 [progress], 기다리는 중이면 앞에 [ahead]개. */
-data class BurnInState(val running: Boolean, val progress: Float, val ahead: Int) {
-    fun text(): String = when {
-        running -> "자막 입힌 동영상 만드는 중 · ${(progress * 100).toInt()}%"
-        ahead <= 0 -> "자막 입힌 동영상: 곧 시작해요"
-        else -> "자막 입힌 동영상: 앞의 ${ahead}개를 만든 뒤 시작해요"
+/**
+ * 한 작업의 동영상 만들기 상태: 만드는 중이면 [progress], 기다리는 중이면 앞에 [ahead]개.
+ * [edit]: 자막 입힌 동영상이 아니라 편집한 동영상을 만드는 것이다.
+ */
+data class BurnInState(val running: Boolean, val progress: Float, val ahead: Int, val edit: Boolean = false) {
+    fun text(): String {
+        val what = if (edit) "편집한 동영상" else "자막 입힌 동영상"
+        return when {
+            running -> "$what 만드는 중 · ${(progress * 100).toInt()}%"
+            ahead <= 0 -> "$what: 곧 시작해요"
+            else -> "$what: 앞의 ${ahead}개를 만든 뒤 시작해요"
+        }
     }
 }
 
@@ -40,10 +48,10 @@ class BurnInQueue(private val file: File) {
     /** 끝나거나 실패했을 때 열려 있는 화면에 알릴 말. */
     val events = MutableSharedFlow<BurnInEvent>(extraBufferCapacity = 16)
 
-    /** 대기열 끝에 넣는다. 이미 있으면 false. */
-    suspend fun add(jobId: Long, mode: SubtitleMode): Boolean = lock.withLock {
+    /** 대기열 끝에 넣는다. 이미 있으면 false. [edit]를 주면 그 설정대로 편집한 동영상을 만든다. */
+    suspend fun add(jobId: Long, mode: SubtitleMode, edit: VideoEdit? = null): Boolean = lock.withLock {
         if (_requests.value.any { it.jobId == jobId }) return false
-        save(_requests.value + BurnInRequest(jobId, mode))
+        save(_requests.value + BurnInRequest(jobId, mode, edit))
         true
     }
 
@@ -57,11 +65,14 @@ class BurnInQueue(private val file: File) {
     fun ahead(jobId: Long): Int? = _requests.value.indexOfFirst { it.jobId == jobId }.takeIf { it >= 0 }
 
     companion object {
+        private const val EDIT_MARK = "edit:"
+
         /** [jobId]의 상태. 대기열에 없으면 null. [progress]는 지금 만드는 작업과 진행률. */
         fun stateOf(jobId: Long, requests: List<BurnInRequest>, progress: Pair<Long, Float>?): BurnInState? {
             val ahead = requests.indexOfFirst { it.jobId == jobId }
             if (ahead < 0) return null
-            return if (progress?.first == jobId) BurnInState(true, progress.second, 0) else BurnInState(false, 0f, ahead)
+            val edit = requests[ahead].edit != null
+            return if (progress?.first == jobId) BurnInState(true, progress.second, 0, edit) else BurnInState(false, 0f, ahead, edit)
         }
     }
 
@@ -79,7 +90,8 @@ class BurnInQueue(private val file: File) {
                 }
                 file.parentFile?.mkdirs()
                 val tmp = File(file.path + ".tmp")
-                tmp.writeText(list.joinToString("") { "${it.jobId} ${it.mode.name}\n" })
+                // 한 줄: 작업 번호, 자막 종류, (편집이면) "edit:" + 편집 설정.
+                tmp.writeText(list.joinToString("") { "${it.jobId} ${it.mode.name}${it.edit?.let { e -> " $EDIT_MARK${e.encode()}" }.orEmpty()}\n" })
                 if (!tmp.renameTo(file)) {
                     file.delete()
                     tmp.renameTo(file)
@@ -94,7 +106,8 @@ class BurnInQueue(private val file: File) {
             val parts = line.trim().split(' ')
             val id = parts.getOrNull(0)?.toLongOrNull() ?: return@mapNotNull null
             val mode = SubtitleMode.entries.firstOrNull { it.name == parts.getOrNull(1) } ?: return@mapNotNull null
-            BurnInRequest(id, mode)
+            val edit = parts.getOrNull(2)?.takeIf { it.startsWith(EDIT_MARK) }?.let { VideoEdit.decode(it.removePrefix(EDIT_MARK)) }
+            BurnInRequest(id, mode, edit)
         }.distinctBy { it.jobId }
     }
 }

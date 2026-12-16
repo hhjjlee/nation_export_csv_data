@@ -19,4 +19,14 @@ class SrtFileNameTest {
     @Test fun burnInName_startsWithSub() = assertEquals("SUB_movie.mp4", SrtFileName.video("movie.mp4"))
 
     @Test fun burnInName_legacyFormStillKnown() = assertEquals("movie.sub.mp4", SrtFileName.legacyVideo("movie.mp4"))
+
+    @Test fun captureName_hasPrefixAndPosition() = assertEquals("CAP_movie_0-00-54.320.png", SrtFileName.capture("movie.mp4", 54_320))
+
+    @Test fun captureName_overAnHour() = assertEquals("CAP_movie_2-28-17.005.png", SrtFileName.capture("movie.mkv", 8_897_005))
+
+    @Test fun captureName_negativePositionCountsAsZero() = assertEquals("CAP_movie_0-00-00.000.png", SrtFileName.capture("movie.mp4", -5))
+
+    @Test fun gifName_hasPrefixAndStart() = assertEquals("GIF_movie_0-00-54.320.gif", SrtFileName.gif("movie.mp4", 54_320))
+
+    @Test fun editedName_startsWithEdit() = assertEquals("EDIT_a_b.mp4", SrtFileName.edited("a:b.avi"))
 }

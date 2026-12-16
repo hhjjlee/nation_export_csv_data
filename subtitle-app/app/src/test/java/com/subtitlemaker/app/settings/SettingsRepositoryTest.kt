@@ -122,4 +122,10 @@ class SettingsRepositoryTest {
         repo.update { it.copy(homeTipSeen = true) }
         assertEquals(true, repo.settings.first().homeTipSeen)
     }
+
+    @Test fun toolSubtitles_defaultsTrue_andPersists() = runTest {
+        assertEquals(true, repo.settings.first().toolSubtitles)
+        repo.update { it.copy(toolSubtitles = false) }
+        assertEquals(false, repo.settings.first().toolSubtitles)
+    }
 }

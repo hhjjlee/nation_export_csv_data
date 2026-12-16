@@ -1,6 +1,7 @@
 package com.subtitlemaker.app.model
 
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** [SubtitleStyle]을 화면·영상 크기에 맞춘 숫자로. 미리보기와 자막 입힌 동영상이 같은 계산을 쓴다. */
 object SubtitleLayout {
@@ -23,6 +24,16 @@ object SubtitleLayout {
         style.verticalPercent > 55 -> -1f
         style.verticalPercent < 45 -> 1f
         else -> 0f
+    }
+
+    /**
+     * 높이 [frameHeight]인 화면에 높이 [overlayHeight]인 자막 상자를 그릴 때 상자 위 끝의 y(px, 위가 0).
+     * 자막 입힌 동영상과 같은 자리([backgroundAnchorY]에 상자의 [overlayAnchorY] 쪽을 맞춘다). 화면 밖으로 나가지 않게 한다.
+     */
+    fun overlayTopPx(style: SubtitleStyle, frameHeight: Int, overlayHeight: Int): Int {
+        val anchorOnFrame = frameHeight / 2f * (1f - backgroundAnchorY(style))
+        val anchorInBox = overlayHeight / 2f * (1f - overlayAnchorY(style))
+        return (anchorOnFrame - anchorInBox).roundToInt().coerceIn(0, (frameHeight - overlayHeight).coerceAtLeast(0))
     }
 
     /** 배경의 불투명도(0~255). */

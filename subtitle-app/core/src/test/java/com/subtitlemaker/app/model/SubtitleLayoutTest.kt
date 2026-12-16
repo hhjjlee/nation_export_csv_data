@@ -37,4 +37,20 @@ class SubtitleLayoutTest {
         assertEquals(0xAA, SubtitleLayout.backgroundAlpha(SubtitleBackground.TRANSLUCENT))
         assertEquals(0xEE, SubtitleLayout.backgroundAlpha(SubtitleBackground.SOLID))
     }
+
+    @Test fun overlayTop_bottomStyle_putsBoxBottomAt96Percent() =
+        assertEquals(860, SubtitleLayout.overlayTopPx(SubtitleStyle(), 1000, 100))
+
+    @Test fun overlayTop_topStyle_putsBoxTopAt6Percent() =
+        assertEquals(60, SubtitleLayout.overlayTopPx(SubtitleStyle(verticalPercent = SubtitleStyle.TOP), 1000, 100))
+
+    @Test fun overlayTop_middleStyle_centersBox() =
+        assertEquals(450, SubtitleLayout.overlayTopPx(SubtitleStyle(verticalPercent = SubtitleStyle.MIDDLE), 1000, 100))
+
+    @Test fun overlayTop_staysInsideFrame() {
+        assertEquals(0, SubtitleLayout.overlayTopPx(SubtitleStyle(verticalPercent = 0), 1000, 100))
+        assertEquals(900, SubtitleLayout.overlayTopPx(SubtitleStyle(verticalPercent = 100), 1000, 100))
+        // 자막 상자가 화면보다 크면 맨 위에 붙인다.
+        assertEquals(0, SubtitleLayout.overlayTopPx(SubtitleStyle(), 100, 300))
+    }
 }

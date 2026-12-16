@@ -1,5 +1,7 @@
 package com.subtitlemaker.app.export
 
+import com.subtitlemaker.app.edit.CropRatio
+import com.subtitlemaker.app.edit.VideoEdit
 import com.subtitlemaker.app.model.SubtitleMode
 import java.io.File
 import java.nio.file.Files
@@ -77,5 +79,41 @@ class BurnInQueueTest {
         assertEquals("자막 입힌 동영상 만드는 중 · 40%", BurnInState(running = true, progress = 0.4f, ahead = 0).text())
         assertEquals("자막 입힌 동영상: 곧 시작해요", BurnInState(running = false, progress = 0f, ahead = 0).text())
         assertEquals("자막 입힌 동영상: 앞의 2개를 만든 뒤 시작해요", BurnInState(running = false, progress = 0f, ahead = 2).text())
+    }
+
+    @Test fun editRequest_isSavedWithItsSettings_andRestored() = runTest {
+        val edit = VideoEdit(startMs = 1_000, endMs = 9_000, crop = CropRatio.WIDE, speed = 1.5f, mute = true, subtitles = false)
+        BurnInQueue(file).apply {
+            add(4, SubtitleMode.KOREAN)
+            assertTrue(add(5, SubtitleMode.DUAL, edit))
+        }
+        assertEquals(
+            listOf(BurnInRequest(4, SubtitleMode.KOREAN), BurnInRequest(5, SubtitleMode.DUAL, edit)),
+            BurnInQueue(file).requests.value,
+        )
+    }
+
+    @Test fun oldQueueFile_withoutEditColumn_stillLoads() {
+        file.writeText("5 KOREAN\n8 DUAL edit:s=2000;t=1\n9 SOURCE edit:\n")
+        assertEquals(
+            listOf(
+                BurnInRequest(5, SubtitleMode.KOREAN),
+                BurnInRequest(8, SubtitleMode.DUAL, VideoEdit(startMs = 2_000)),
+                BurnInRequest(9, SubtitleMode.SOURCE, VideoEdit()),
+            ),
+            BurnInQueue(file).requests.value,
+        )
+    }
+
+    @Test fun stateOf_marksEditRequests() {
+        val reqs = listOf(BurnInRequest(1, SubtitleMode.KOREAN, VideoEdit()), BurnInRequest(2, SubtitleMode.KOREAN))
+        assertEquals(BurnInState(running = true, progress = 0.4f, ahead = 0, edit = true), BurnInQueue.stateOf(1, reqs, 1L to 0.4f))
+        assertEquals(BurnInState(running = false, progress = 0f, ahead = 1), BurnInQueue.stateOf(2, reqs, 1L to 0.4f))
+    }
+
+    @Test fun stateText_forEdits() {
+        assertEquals("편집한 동영상 만드는 중 · 40%", BurnInState(running = true, progress = 0.4f, ahead = 0, edit = true).text())
+        assertEquals("편집한 동영상: 곧 시작해요", BurnInState(running = false, progress = 0f, ahead = 0, edit = true).text())
+        assertEquals("편집한 동영상: 앞의 2개를 만든 뒤 시작해요", BurnInState(running = false, progress = 0f, ahead = 2, edit = true).text())
     }
 }
