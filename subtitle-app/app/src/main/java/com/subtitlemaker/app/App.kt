@@ -25,6 +25,7 @@ class App : Application() {
     val burnIns: BurnInQueue by lazy { BurnInQueue(File(filesDir, "burnin-queue.txt")) }
     val outputs: JobOutputs by lazy { JobOutputs(File(filesDir, "job-outputs.txt")) }
     val sync: SyncFiles by lazy { SyncFiles(File(filesDir, "sync")) }
+    val thumbnails: com.subtitlemaker.app.ui.thumb.Thumbnails by lazy { com.subtitlemaker.app.ui.thumb.Thumbnails(this) }
 
     override fun onCreate() {
         super.onCreate()

@@ -189,6 +189,7 @@ class HomeViewModel(private val app: App) : ViewModel() {
         app.burnIns.remove(job.id)
         app.store.delete(job.id)
         AndroidPipelineEnv.deleteJobFiles(app, job.id)
+        app.thumbnails.forget(job.id)
         app.outputs.forget(job.id)
         withContext(Dispatchers.IO) { app.sync.delete(job.id) }
     }
