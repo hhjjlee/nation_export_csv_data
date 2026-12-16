@@ -53,4 +53,48 @@ class VideoSourcesTest {
         assertEquals("기본 파일 선택기", VideoSources.arrange(found, emptyList(), own, "system").first().label)
         assertEquals("파일관리자 +", VideoSources.arrange(found, emptyList(), own, "picker:gone.app").first().label)
     }
+
+    private val found = listOf(
+        picker("com.alphainventor.filemanager", "파일관리자 +"),
+        picker("com.google.android.apps.photos", "포토"),
+        picker("com.example.gallery", "갤러리"),
+    )
+
+    @Test fun pinned_comeFirst_inPinnedOrder_thenLastUsed() {
+        val list = VideoSources.arrange(
+            found, emptyList(), own, last = "picker:com.alphainventor.filemanager",
+            pinned = listOf("picker:com.google.android.apps.photos", "system"),
+        )
+        assertEquals(listOf("포토", "기본 파일 선택기", "파일관리자 +", "갤러리"), list.map { it.label })
+    }
+
+    @Test fun pinned_missingApp_isIgnored() {
+        val list = VideoSources.arrange(found, emptyList(), own, null, pinned = listOf("picker:gone.app", "picker:com.example.gallery"))
+        assertEquals(listOf("갤러리", "파일관리자 +", "포토", "기본 파일 선택기"), list.map { it.label })
+    }
+
+    @Test fun added_withoutPicker_becomesOpenApp() {
+        val list = VideoSources.arrange(found, emptyList(), own, null, added = listOf(VideoSource.OpenApp("com.example.cloud", "클라우드")))
+        assertEquals(VideoSource.OpenApp("com.example.cloud", "클라우드"), list[3])
+        assertEquals(5, list.size)
+    }
+
+    @Test fun added_withPicker_keepsPicker_once() {
+        val list = VideoSources.arrange(found, emptyList(), own, null, added = listOf(VideoSource.OpenApp("com.google.android.apps.photos", "포토")))
+        assertEquals(1, list.count { it.label == "포토" })
+        assertTrue(list.first { it.label == "포토" } is VideoSource.Picker)
+    }
+
+    @Test fun pins_toggle() {
+        assertEquals(listOf("a", "b"), Pins.toggle(listOf("a"), "b"))
+        assertEquals(listOf("b"), Pins.toggle(listOf("a", "b"), "a"))
+    }
+
+    @Test fun pins_move() {
+        assertEquals(listOf("b", "a", "c"), Pins.move(listOf("a", "b", "c"), "b", -1))
+        assertEquals(listOf("a", "c", "b"), Pins.move(listOf("a", "b", "c"), "b", 1))
+        assertEquals(listOf("a", "b", "c"), Pins.move(listOf("a", "b", "c"), "a", -1))
+        assertEquals(listOf("a", "b", "c"), Pins.move(listOf("a", "b", "c"), "c", 1))
+        assertEquals(listOf("a", "b"), Pins.move(listOf("a", "b"), "x", 1))
+    }
 }

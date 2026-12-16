@@ -64,21 +64,44 @@ object VideoSources {
     /**
      * 목록을 만든다: 파일 관리자의 고르기 화면 → 그 밖의 고르기 화면(갤러리 등) → 고르기 화면이 없는 파일 관리자(앱 열기)
      * → 기본 파일 선택기. 같은 앱은 한 번만(가장 알맞은 방식으로) 넣고, 이 앱과 기본 파일 선택기의 GET_CONTENT 항목은 뺀다.
-     * 마지막에 쓴 곳([last]: [VideoSource.key])이 있으면 맨 앞으로.
+     * 맨 앞에는 고정한 곳([pinned] 순서, 목록에 실제로 있는 것만), 그다음 마지막에 쓴 곳([last]: [VideoSource.key]).
+     * [added]는 사용자가 직접 넣은 앱: 고르기 화면이 이미 있으면 그쪽을 쓰고, 없으면 앱 열기로 넣는다.
      */
-    fun arrange(found: List<VideoSource.Picker>, fileManagers: List<VideoSource.OpenApp>, ownPackage: String, last: String?): List<VideoSource> {
+    fun arrange(
+        found: List<VideoSource.Picker>,
+        fileManagers: List<VideoSource.OpenApp>,
+        ownPackage: String,
+        last: String?,
+        pinned: List<String> = emptyList(),
+        added: List<VideoSource.OpenApp> = emptyList(),
+    ): List<VideoSource> {
         val pickers = found
             .filter { it.packageName != ownPackage && it.packageName !in SYSTEM_PICKERS }
             .groupBy { it.packageName }
             .map { (_, all) -> all.minBy { it.variant.ordinal } }
             .sortedWith(compareBy<VideoSource.Picker> { if (it.packageName in FILE_MANAGERS) 0 else 1 }.thenBy { it.label })
         val picking = pickers.map { it.packageName }.toSet()
-        val apps = fileManagers
+        val apps = (fileManagers + added)
             .filter { it.packageName != ownPackage && it.packageName !in picking }
             .distinctBy { it.packageName }
             .sortedBy { it.label }
         val all = pickers + apps + VideoSource.System
-        val first = all.firstOrNull { it.key == last } ?: return all
-        return listOf(first) + (all - first)
+        val byKey = all.associateBy { it.key }
+        val front = (pinned + listOfNotNull(last)).distinct().mapNotNull { byKey[it] }
+        return front + (all - front.toSet())
+    }
+}
+
+/** "동영상 가져오기"에서 고정한 곳([VideoSource.key])의 순서. */
+object Pins {
+    /** 있으면 빼고, 없으면 끝에 넣는다. */
+    fun toggle(pinned: List<String>, key: String): List<String> = if (key in pinned) pinned - key else pinned + key
+
+    /** [key]를 [delta]칸 옮긴다(-1 위로, 1 아래로). 범위 밖이거나 없으면 그대로. */
+    fun move(pinned: List<String>, key: String, delta: Int): List<String> {
+        val i = pinned.indexOf(key)
+        val j = i + delta
+        if (i < 0 || j !in pinned.indices) return pinned
+        return pinned.toMutableList().apply { add(j, removeAt(i)) }
     }
 }

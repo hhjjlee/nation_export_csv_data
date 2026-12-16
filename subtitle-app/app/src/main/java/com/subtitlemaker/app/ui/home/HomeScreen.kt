@@ -170,7 +170,17 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenJobA
             if (fallback == null || runCatching { picker.launch(fallback) }.isFailure) vm.message.value = "파일 선택기를 열 수 없어요."
         }
     }
-    if (showSources) VideoSourceSheet(settings.videoSource, onDismiss = { showSources = false }, onPick = ::pickWith)
+    if (showSources) {
+        VideoSourceSheet(
+            lastUsed = settings.videoSource,
+            pinned = settings.pinnedSources,
+            addedApps = settings.addedApps,
+            onPinnedChange = vm::setPinnedSources,
+            onAddedChange = vm::setAddedApps,
+            onDismiss = { showSources = false },
+            onPick = ::pickWith,
+        )
+    }
     guide?.let { g ->
         OpenAppGuide(
             g,

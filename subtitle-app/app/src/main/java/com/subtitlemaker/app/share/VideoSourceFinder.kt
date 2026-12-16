@@ -34,6 +34,26 @@ object VideoSourceFinder {
         return pickers to apps
     }
 
+    /** 홈 화면에 보이는 앱 전부(이 앱 제외), 이름순. "앱 추가" 목록에 쓴다. */
+    fun launchableApps(context: Context): List<VideoSource.OpenApp> {
+        val pm = context.packageManager
+        return query(pm, Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER))
+            .mapNotNull { it.activityInfo?.packageName }
+            .filter { it != context.packageName }
+            .distinct()
+            .map { VideoSource.OpenApp(it, labelOf(pm, it)) }
+            .sortedBy { it.label.lowercase() }
+    }
+
+    /** 사용자가 추가한 앱 중 아직 설치되어 있고 열 수 있는 것. 지워진 앱은 뺀다. */
+    fun added(context: Context, packages: List<String>): List<VideoSource.OpenApp> {
+        val pm = context.packageManager
+        return packages.distinct().mapNotNull { pkg ->
+            pm.getLaunchIntentForPackage(pkg) ?: return@mapNotNull null
+            VideoSource.OpenApp(pkg, labelOf(pm, pkg))
+        }
+    }
+
     /** [source]로 동영상을 고르게 하는 Intent. [VideoSource.OpenApp]은 그 앱을 그냥 연다(결과를 받지 않는다). */
     fun launchIntent(context: Context, source: VideoSource): Intent? = when (source) {
         is VideoSource.Picker -> {

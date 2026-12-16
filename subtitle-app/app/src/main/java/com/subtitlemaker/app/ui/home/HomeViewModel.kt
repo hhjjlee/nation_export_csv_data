@@ -108,6 +108,14 @@ class HomeViewModel(private val app: App) : ViewModel() {
         viewModelScope.launch { app.settings.update { it.copy(homeSort = s) } }
     }
 
+    fun setPinnedSources(pinned: List<String>) {
+        viewModelScope.launch { app.settings.update { it.copy(pinnedSources = pinned) } }
+    }
+
+    fun setAddedApps(added: List<String>, pinned: List<String>) {
+        viewModelScope.launch { app.settings.update { it.copy(addedApps = added, pinnedSources = pinned) } }
+    }
+
     /** 동영상을 가져온 곳을 기억해 다음에 목록 맨 앞에 둔다. */
     fun rememberSource(key: String) {
         viewModelScope.launch { app.settings.update { it.copy(videoSource = key) } }

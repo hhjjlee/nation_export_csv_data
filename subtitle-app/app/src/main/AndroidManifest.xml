@@ -40,6 +40,11 @@
         <package android:name="com.rhmsoft.fm" />
         <package android:name="com.google.android.documentsui" />
         <package android:name="com.android.documentsui" />
+        <!-- "동영상 가져오기"에 사용자가 직접 앱을 더할 수 있게, 설치된 앱 목록(홈 화면에 보이는 앱)을 읽는다. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application
