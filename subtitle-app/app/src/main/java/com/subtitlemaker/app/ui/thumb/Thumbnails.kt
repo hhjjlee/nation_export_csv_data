@@ -28,16 +28,18 @@ class Thumbnails(context: Context) {
     private val app = context.applicationContext
     private val dir = File(app.filesDir, "thumbs")
     private val memory = LruCache<Long, Cover>(40)
-    private val missing = Collections.synchronizedSet(HashSet<Long>())
+    // 장면을 못 찾은 작업(작업 번호·자막 입힌 영상·사본이 그대로인 동안은 다시 찾지 않는다).
+    private val missing = Collections.synchronizedSet(HashSet<String>())
     // 동영상 해독기는 무거워서 한꺼번에 두 개까지만 연다.
     private val gate = Semaphore(2)
 
     suspend fun cover(job: Job, output: JobOutput?): Cover? {
         memory.get(job.id)?.let { return it }
-        if (job.id in missing) return null
+        val tag = "${job.id}|${output?.burnedUri}|${job.videoPath}"
+        if (tag in missing) return null
         return withContext(Dispatchers.IO) {
             readDisk(job.id) ?: makeCover(job, output)?.also { writeDisk(job.id, it) }
-        }?.also { memory.put(job.id, it) } ?: run { missing += job.id; null }
+        }?.also { memory.put(job.id, it) } ?: run { missing += tag; null }
     }
 
     /** 다음 [cover]에서 다시 찾아보게 한다(자막 입힌 영상이 새로 생겼을 때 등). */
@@ -60,7 +62,7 @@ class Thumbnails(context: Context) {
 
     fun forget(jobId: Long) {
         memory.remove(jobId)
-        missing -= jobId
+        missing.removeAll { it.startsWith("$jobId|") }
         File(dir, "$jobId.jpg").delete()
         File(dir, "$jobId.ms").delete()
     }
