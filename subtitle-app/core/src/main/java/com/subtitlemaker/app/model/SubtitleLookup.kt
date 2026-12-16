@@ -19,4 +19,10 @@ object SubtitleLookup {
         val seg = sorted[candidate]
         return if (timeMs < seg.endMs) seg else null
     }
+
+    /** 다음 대사: 지금보다 0.2초 넘게 뒤에서 시작하는 첫 줄. */
+    fun next(sorted: List<Segment>, positionMs: Long): Segment? = sorted.firstOrNull { it.startMs > positionMs + 200 }
+
+    /** 이전 대사: 지금보다 1.5초 넘게 앞에서 시작한 마지막 줄(막 시작한 줄에서 누르면 그 앞 줄로). */
+    fun previous(sorted: List<Segment>, positionMs: Long): Segment? = sorted.lastOrNull { it.startMs < positionMs - 1500 }
 }

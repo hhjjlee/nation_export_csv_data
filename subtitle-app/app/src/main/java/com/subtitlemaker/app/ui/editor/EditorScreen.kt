@@ -62,17 +62,21 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.IntSize
-import com.subtitlemaker.app.ui.player.SubtitleText
+import com.subtitlemaker.app.ui.player.FullscreenPlayer
+import com.subtitlemaker.app.ui.player.VideoPlayerBox
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import com.subtitlemaker.app.app
 import com.subtitlemaker.app.audio.AudioNotice
 import com.subtitlemaker.app.export.SrtFileName
@@ -95,7 +99,6 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
     val job by vm.job.collectAsStateWithLifecycle()
     val segments by vm.segments.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
-    var boxSize by remember { mutableStateOf(IntSize.Zero) }
     val audioReport by vm.audioReport.collectAsStateWithLifecycle()
     val modeOverride by vm.mode.collectAsStateWithLifecycle()
     val burnState by vm.burnState.collectAsStateWithLifecycle()
@@ -118,6 +121,19 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
         player.prepare()
     }
     LifecycleStartEffect(player) { onStopOrDispose { player.pause() } }
+    var fullscreen by rememberSaveable { mutableStateOf(false) }
+    var videoAspect by remember { mutableFloatStateOf(16f / 9f) }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onVideoSizeChanged(size: VideoSize) {
+                if (size.width > 0 && size.height > 0) videoAspect = size.width * size.pixelWidthHeightRatio / size.height
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+    val thumbs = context.app.thumbnails
+    val seekPreview: suspend (Long) -> ImageBitmap? = remember(videoUri) { { ms -> thumbs.frameAt(videoUri.toString(), ms) } }
     var positionMs by remember { mutableLongStateOf(0L) }
     var videoDurationMs by remember { mutableLongStateOf(0L) }
     LaunchedEffect(player) {
@@ -179,16 +195,36 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black).onSizeChanged { boxSize = it }) {
-                AndroidView(
-                    factory = { ctx -> PlayerView(ctx).apply { this.player = player } },
-                    modifier = Modifier.fillMaxSize(),
-                )
-                SubtitleText(
-                    current?.displayText(mode)?.trim().orEmpty(),
-                    settings.subtitleStyle,
-                    boxSize.width,
-                    boxSize.height,
+            // 영상 비율대로, 화면 높이의 55%까지. 전체화면 동안에는 같은 자리를 검게 비워 둔다.
+            Box(
+                Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.55f).dp).background(Color.Black),
+                contentAlignment = Alignment.Center,
+            ) {
+                val boxModifier = Modifier.aspectRatio(videoAspect)
+                if (fullscreen) {
+                    Box(boxModifier)
+                } else {
+                    VideoPlayerBox(
+                        player = player,
+                        segments = sorted,
+                        mode = mode,
+                        style = settings.subtitleStyle,
+                        fullscreen = false,
+                        onToggleFullscreen = { fullscreen = true },
+                        seekPreview = seekPreview,
+                        modifier = boxModifier,
+                    )
+                }
+            }
+            if (fullscreen) {
+                FullscreenPlayer(
+                    player = player,
+                    segments = sorted,
+                    mode = mode,
+                    style = settings.subtitleStyle,
+                    landscape = videoAspect > 1f,
+                    seekPreview = seekPreview,
+                    onDismiss = { fullscreen = false },
                 )
             }
             Text(

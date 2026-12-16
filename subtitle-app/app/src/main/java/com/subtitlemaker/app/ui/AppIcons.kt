@@ -32,6 +32,18 @@ object AppIcons {
     /** 달: 다크 모드로. */
     val Moon: ImageVector by lazy { icon("Moon", "M12,3a9,9 0 1,0 9,9a7,7 0 0,1 -9,-9z") }
 
+    val Pause: ImageVector by lazy { icon("Pause", "M6,5h4v14h-4z M14,5h4v14h-4z") }
+    val Fullscreen: ImageVector by lazy { icon("Fullscreen", "M7,14H5v5h5v-2H7v-3z M5,10h2V7h3V5H5v5z M17,17h-3v2h5v-5h-2v3z M14,5v2h3v3h2V5h-5z") }
+    val FullscreenExit: ImageVector by lazy { icon("FullscreenExit", "M5,16h3v3h2v-5H5v2z M8,8H5v2h5V5H8v3z M14,19h2v-3h3v-2h-5v5z M16,8V5h-2v5h5V8h-3z") }
+    val SkipPrevious: ImageVector by lazy { icon("SkipPrevious", "M6,6h2v12H6z M9.5,12l8.5,6V6z") }
+    val SkipNext: ImageVector by lazy { icon("SkipNext", "M6,18l8.5,-6L6,6v12z M16,6v12h2V6h-2z") }
+    val GridView: ImageVector by lazy { icon("GridView", "M3,3h8v8H3z M13,3h8v8h-8z M3,13h8v8H3z M13,13h8v8h-8z") }
+    val ViewList: ImageVector by lazy { icon("ViewList", "M3,5h4v4H3z M9,5h12v4H9z M3,10h4v4H3z M9,10h12v4H9z M3,15h4v4H3z M9,15h12v4H9z") }
+    val Sort: ImageVector by lazy { icon("Sort", "M3,18h6v-2H3v2z M3,6v2h18V6H3z M3,13h12v-2H3v2z") }
+    val Pin: ImageVector by lazy { icon("Pin", "M16,9V4h1V2H7v2h1v5c0,1.66 -1.34,3 -3,3v2h5.97v7l1,1l1,-1v-7H19v-2C17.34,12 16,10.66 16,9z") }
+    /** 맞춤 ↔ 채우기 전환. */
+    val AspectRatio: ImageVector by lazy { icon("AspectRatio", "M19,12h-2v3h-3v2h5v-5z M7,9h3V7H5v5h2V9z M21,3H3C1.9,3 1,3.9 1,5v14c0,1.1 0.9,2 2,2h18c1.1,0 2,-0.9 2,-2V5C23,3.9 22.1,3 21,3z M21,19H3V5h18v14z") }
+
     private fun icon(name: String, path: String, fill: PathFillType = PathFillType.NonZero): ImageVector =
         ImageVector.Builder(name = name, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
             .addPath(pathData = addPathNodes(path), pathFillType = fill, fill = SolidColor(Color.Black))
