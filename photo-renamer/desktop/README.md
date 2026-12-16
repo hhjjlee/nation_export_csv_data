@@ -15,18 +15,21 @@
 
 ## 내려받기와 실행
 
-실행 파일은 GitHub의 윈도우 서버에서 만들어 그곳에 올려 둡니다. **GitHub에 로그인**해야 내려받을 수 있습니다.
+**받는 주소 (로그인 없이 바로 받습니다):**
 
-1. 저장소의 **Actions → "사진 이름 정리 (윈도우)"** 로 갑니다:
-   <https://github.com/hhjjlee/nation_export_csv_data/actions/workflows/photo-renamer-windows.yml>
-2. 목록에서 **초록색 체크(✓)가 붙은 가장 위의 실행**을 누릅니다.
-3. 화면 맨 아래 **Artifacts**에서 **`PhotoRenamer-windows-x64`** 를 눌러 내려받습니다(압축 파일 약 100MB).
-4. 압축 파일을 마우스 오른쪽 버튼 → **압축 풀기**로 풉니다. 풀린 폴더(약 220MB)를 원하는 곳에 둡니다.
+<https://github.com/hhjjlee/nation_export_csv_data/releases/download/photo-renamer-windows-v1.0.0/PhotoRenamer-windows-x64.zip>
+
+1. 위 주소를 누르면 **`PhotoRenamer-windows-x64.zip`**(약 97MB)이 내려받아집니다.
+   설명과 함께 보려면 [릴리스 페이지](https://github.com/hhjjlee/nation_export_csv_data/releases/tag/photo-renamer-windows-v1.0.0)로 가서 맨 아래 **Assets**의 zip을 눌러도 됩니다.
+2. 압축 파일을 마우스 오른쪽 버튼 → **압축 풀기**로 풉니다. 풀린 `PhotoRenamer` 폴더(약 220MB)를 원하는 곳에 둡니다.
    - **영문·한글 이름의 폴더**에 두세요. 예: `C:\PhotoRenamer`, `D:\프로그램\PhotoRenamer`. 그림 글자(이모지)나 한국어 윈도우가 쓰지 않는 외국 글자가 든 폴더에서는 켜지지 않습니다(아래 "알려진 제약").
    - 압축 파일 안에서 바로 실행하지 말고 **반드시 먼저 푸세요**.
-5. 폴더 안의 **`PhotoRenamer.exe`** 를 두 번 눌러 실행합니다. 설치 과정은 없습니다. 자바가 함께 들어 있어 따로 깔 것도 없습니다.
+3. 폴더 안의 **`PhotoRenamer.exe`** 를 두 번 눌러 실행합니다. 설치 과정은 없습니다. 자바가 함께 들어 있어 따로 깔 것도 없습니다.
 
-내려받는 파일은 **만든 날부터 90일 뒤 GitHub에서 지워집니다.** 내려받은 압축 파일을 따로 보관해 두세요.
+이 주소는 **사라지지 않습니다.** 새 판이 나오면 같은 주소의 파일이 새것으로 바뀝니다.
+저장소가 공개라 **주소를 아는 사람은 누구나 받을 수 있습니다**(소스 코드도 공개 상태입니다).
+
+GitHub에 로그인해서 받고 싶다면, [Actions → "사진 이름 정리 (윈도우)"](https://github.com/hhjjlee/nation_export_csv_data/actions/workflows/photo-renamer-windows.yml)의 초록색 체크가 붙은 실행 → 맨 아래 **Artifacts**에서도 같은 것을 받을 수 있습니다(이쪽은 90일 뒤 지워집니다).
 
 필요 환경: **윈도우 11**(64비트). ARM 윈도우 11에서도 돕니다.
 

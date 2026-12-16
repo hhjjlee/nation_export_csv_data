@@ -9,7 +9,8 @@
 - 사진을 지우거나 옮기지 않고, 내용도 건드리지 않습니다. **이름만** 바꿉니다.
 
 > **윈도우 11용도 있습니다.** PC의 폴더에 있는 사진을 같은 방식으로 정리합니다(폴더 열기 · 창에 끌어다 놓기 · 탐색기 '보내기').
-> 내려받는 법과 사용법은 **[윈도우용 안내](desktop/README.md)** 를 보세요. 폰과 PC는 설정·이름 규칙·기록을 따로 가집니다.
+> 바로 받기: **[PhotoRenamer-windows-x64.zip](https://github.com/hhjjlee/nation_export_csv_data/releases/download/photo-renamer-windows-v1.0.0/PhotoRenamer-windows-x64.zip)** (약 97MB, 로그인 불필요).
+> 사용법과 알려진 제약은 **[윈도우용 안내](desktop/README.md)** 를 보세요. 폰과 PC는 설정·이름 규칙·기록을 따로 가집니다.
 
 **v1.1에서 더해진 것**
 
