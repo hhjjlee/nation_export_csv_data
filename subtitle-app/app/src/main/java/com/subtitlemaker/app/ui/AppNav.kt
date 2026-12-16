@@ -37,11 +37,19 @@ fun AppNav(openJob: Long?, onOpenJobHandled: () -> Unit) {
     }
     NavHost(navController = nav, startDestination = "home") {
         composable("home") {
-            HomeScreen(onOpenJob = { nav.navigate("job/$it") }, onOpenSettings = { nav.navigate("settings") })
+            HomeScreen(
+                onOpenJob = { nav.navigate("job/$it") },
+                onOpenSettings = { nav.navigate("settings") },
+                onOpenJobAt = { id, ms -> nav.navigate("job/$id?t=$ms") },
+            )
         }
-        composable("job/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+        composable(
+            "job/{id}?t={t}",
+            arguments = listOf(navArgument("id") { type = NavType.LongType }, navArgument("t") { type = NavType.LongType; defaultValue = -1L }),
+        ) { entry ->
             val id = entry.arguments?.getLong("id") ?: return@composable
-            JobRoute(id, onBack = { nav.popBackStack() }, onOpenSettings = { nav.navigate("settings") })
+            val t = entry.arguments?.getLong("t")?.takeIf { it >= 0 }
+            JobRoute(id, t, onBack = { nav.popBackStack() }, onOpenSettings = { nav.navigate("settings") })
         }
         composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, onOpenSubtitleStyle = { nav.navigate("settings/subtitle") }) }
         composable("settings/subtitle") { SubtitleStyleScreen(onBack = { nav.popBackStack() }) }
@@ -49,14 +57,14 @@ fun AppNav(openJob: Long?, onOpenJobHandled: () -> Unit) {
 }
 
 @Composable
-private fun JobRoute(id: Long, onBack: () -> Unit, onOpenSettings: () -> Unit) {
+private fun JobRoute(id: Long, startMs: Long?, onBack: () -> Unit, onOpenSettings: () -> Unit) {
     val context = LocalContext.current
     val vm: JobViewModel = viewModel(key = "job-$id") { JobViewModel(context.app, id) }
     val job by vm.job.collectAsStateWithLifecycle()
     val j = job
     when {
         j == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        j.stage == Stage.DONE -> EditorScreen(j.id, onBack)
+        j.stage == Stage.DONE -> EditorScreen(j.id, startMs, onBack)
         else -> ProgressScreen(vm, j, onBack, onOpenSettings)
     }
 }

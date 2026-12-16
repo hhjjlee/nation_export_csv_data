@@ -2,6 +2,9 @@ package com.subtitlemaker.app.ui.home
 
 import android.net.Uri
 import androidx.lifecycle.ViewModel
+import com.subtitlemaker.app.ui.HomeView
+import com.subtitlemaker.app.ui.JobFilter
+import com.subtitlemaker.app.ui.JobSort
 import androidx.lifecycle.viewModelScope
 import com.subtitlemaker.app.App
 import com.subtitlemaker.app.audio.AudioReports
@@ -92,6 +95,17 @@ class HomeViewModel(private val app: App) : ViewModel() {
     /** 밝은 화면이면 어둡게, 어두운 화면이면 밝게. [systemDark]는 폰이 지금 다크 모드인지. */
     fun toggleTheme(systemDark: Boolean) {
         viewModelScope.launch { app.settings.update { it.copy(theme = it.theme.toggled(systemDark)) } }
+    }
+
+    val filter = MutableStateFlow(JobFilter.ALL)
+    val thumbnails get() = app.thumbnails
+
+    fun setHomeView(v: HomeView) {
+        viewModelScope.launch { app.settings.update { it.copy(homeView = v) } }
+    }
+
+    fun setHomeSort(s: JobSort) {
+        viewModelScope.launch { app.settings.update { it.copy(homeSort = s) } }
     }
 
     /** 동영상을 가져온 곳을 기억해 다음에 목록 맨 앞에 둔다. */

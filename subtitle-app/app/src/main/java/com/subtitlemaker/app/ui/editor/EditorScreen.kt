@@ -93,7 +93,7 @@ private val SHIFTS = listOf(-500L to "−0.5초", -100L to "−0.1초", 100L to 
 
 /** 완성된 자막을 영상과 함께 보며 고치고, SRT나 자막 입힌 동영상으로 내보낸다. */
 @Composable
-fun EditorScreen(jobId: Long, onBack: () -> Unit) {
+fun EditorScreen(jobId: Long, startMs: Long?, onBack: () -> Unit) {
     val context = LocalContext.current
     val vm: EditorViewModel = viewModel(key = "editor-$jobId") { EditorViewModel(context.app, jobId) }
     val job by vm.job.collectAsStateWithLifecycle()
@@ -116,8 +116,14 @@ fun EditorScreen(jobId: Long, onBack: () -> Unit) {
     val player = remember { ExoPlayer.Builder(context).build() }
     DisposableEffect(player) { onDispose { player.release() } }
     val videoUri = remember(j.videoPath, j.sourceUri) { vm.videoUri(j) }
+    var startHandled by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(videoUri) {
         player.setMediaItem(MediaItem.fromUri(videoUri))
+        // 미리보기 장면에서 열었으면 그 자리부터(처음 한 번만).
+        if (startMs != null && !startHandled) {
+            player.seekTo(startMs)
+            startHandled = true
+        }
         player.prepare()
     }
     LifecycleStartEffect(player) { onStopOrDispose { player.pause() } }

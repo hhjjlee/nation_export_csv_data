@@ -5,14 +5,14 @@ package com.subtitlemaker.app.ui.home
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -21,11 +21,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import com.subtitlemaker.app.ui.HomeView
+import com.subtitlemaker.app.ui.JobFilter
+import com.subtitlemaker.app.ui.JobListing
+import com.subtitlemaker.app.ui.JobSort
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
@@ -38,16 +48,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -55,14 +61,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -73,10 +76,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.subtitlemaker.app.app
-import com.subtitlemaker.app.data.Job
-import com.subtitlemaker.app.data.Stage
 import com.subtitlemaker.app.export.BurnInQueue
-import com.subtitlemaker.app.export.BurnInState
 import com.subtitlemaker.app.model.SubtitleMode
 import com.subtitlemaker.app.pipeline.JobQueue
 import com.subtitlemaker.app.pipeline.displayName
@@ -89,8 +89,24 @@ import com.subtitlemaker.app.ui.SUBTITLE_MODES
 
 private enum class BatchExport { SRT, VIDEO }
 
+private val SORT_LABELS = listOf(
+    JobSort.NEWEST to "최신순",
+    JobSort.OLDEST to "오래된 순",
+    JobSort.NAME to "이름순",
+    JobSort.LENGTH to "긴 영상 먼저",
+    JobSort.STATUS to "상태별",
+)
+
+private val FILTER_LABELS = listOf(
+    JobFilter.ALL to "전체",
+    JobFilter.DONE to "완성",
+    JobFilter.RUNNING to "진행 중",
+    JobFilter.FAILED to "실패·멈춤",
+    JobFilter.BURNED to "자막 입힌 영상",
+)
+
 @Composable
-fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
+fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenJobAt: (Long, Long) -> Unit = { id, _ -> onOpenJob(id) }) {
     val context = LocalContext.current
     val vm: HomeViewModel = viewModel { HomeViewModel(context.app) }
     val jobs by vm.jobs.collectAsStateWithLifecycle()
@@ -104,6 +120,13 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.recheckFiles() }
     val selectedIds by vm.selected.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
+    val filter by vm.filter.collectAsStateWithLifecycle()
+    var sortMenu by remember { mutableStateOf(false) }
+    var previewId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val burnedIds = remember(outputs, files) {
+        outputs.filter { (id, o) -> o.burnedUri != null && files[id]?.burnedExists != false }.keys
+    }
+    val shown = remember(jobs, settings.homeSort, filter, burnedIds) { JobListing.arrange(jobs, settings.homeSort, filter, burnedIds, emptyMap()) }
 
     // 지운 작업은 고른 목록에서도 빠진다.
     val selected = remember(selectedIds, jobs) { jobs.filter { it.id in selectedIds } }
@@ -184,6 +207,28 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
                         IconButton(onClick = { vm.toggleTheme(systemDark) }) {
                             Icon(if (dark) AppIcons.Sun else AppIcons.Moon, contentDescription = if (dark) "라이트 모드로 바꾸기" else "다크 모드로 바꾸기")
                         }
+                        val view = settings.homeView
+                        IconButton(onClick = { vm.setHomeView(HomeView.entries[(view.ordinal + 1) % HomeView.entries.size]) }) {
+                            Icon(
+                                if (view == HomeView.GRID3) AppIcons.ViewList else AppIcons.GridView,
+                                contentDescription = when (view) {
+                                    HomeView.LIST -> "격자 2칸으로 보기"
+                                    HomeView.GRID2 -> "격자 3칸으로 보기"
+                                    HomeView.GRID3 -> "목록으로 보기"
+                                },
+                            )
+                        }
+                        Box {
+                            IconButton(onClick = { sortMenu = true }) { Icon(AppIcons.Sort, contentDescription = "정렬") }
+                            DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                                SORT_LABELS.forEach { (sort, label) ->
+                                    DropdownMenuItem(
+                                        text = { Text((if (settings.homeSort == sort) "✓ " else "") + label) },
+                                        onClick = { sortMenu = false; vm.setHomeSort(sort) },
+                                    )
+                                }
+                            }
+                        }
                         IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, contentDescription = "설정") }
                     },
                 )
@@ -216,13 +261,21 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        LazyColumn(
+        val columns = when (settings.homeView) {
+            HomeView.LIST -> 1
+            HomeView.GRID2 -> 2
+            HomeView.GRID3 -> 3
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(if (columns == 1) 12.dp else 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            val full: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope) -> GridItemSpan = { GridItemSpan(it.maxLineSpan) }
             missingKey?.let { key ->
-                item {
+                item(span = full) {
                     Card(
                         onClick = onOpenSettings,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
@@ -236,7 +289,7 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
                 }
             }
             if (jobs.isEmpty()) {
-                item {
+                item(span = full) {
                     Column(Modifier.fillMaxWidth().padding(vertical = 48.dp)) {
                         Text("아직 만든 자막이 없어요.", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(8.dp))
@@ -246,29 +299,69 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit) {
                         )
                     }
                 }
-            } else if (!selecting && jobs.size >= 2) {
-                item {
-                    Text(
-                        "작업을 길게 누르면 여러 개를 골라 한꺼번에 다시 시도·저장·삭제할 수 있어요.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            } else {
+                if (!selecting && jobs.size >= 2) {
+                    item(span = full) {
+                        Text(
+                            "작업을 길게 누르면 여러 개를 골라 한꺼번에 다시 시도·저장·삭제할 수 있어요. 썸네일을 누르면 장면을 크게 볼 수 있어요.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                item(span = full) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(FILTER_LABELS) { (f, label) ->
+                            FilterChip(selected = filter == f, onClick = { vm.filter.value = f }, label = { Text(label) })
+                        }
+                    }
+                }
+                if (shown.isEmpty()) {
+                    item(span = full) {
+                        Text("이 조건에 맞는 작업이 없어요.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 24.dp))
+                    }
                 }
             }
-            items(jobs, key = { it.id }) { job ->
+            gridItems(shown, key = { it.id }) { job ->
                 val burn = BurnInQueue.stateOf(job.id, burnIns, burnProgress)
                 val f = files[job.id]
-                JobRow(
+                val info = TileInfo(
                     job = job,
+                    output = outputs[job.id],
                     status = JobMarks.status(job, queuePos[job.id], counts[job.id]),
                     marks = JobMarks.marks(job, outputs[job.id], burn, f?.burnedExists, f?.audioShort == true, f?.fileIncomplete == true),
                     burn = burn,
                     selecting = selecting,
                     checked = job.id in selectedIds,
-                    onClick = { if (selecting) vm.toggle(job.id) else onOpenJob(job.id) },
-                    onLongClick = { vm.toggle(job.id) },
                 )
+                val onClick = { if (selecting) vm.toggle(job.id) else onOpenJob(job.id) }
+                val onLong = { vm.toggle(job.id) }
+                val onThumb = { previewId = job.id }
+                if (columns == 1) {
+                    JobListRow(info, vm.thumbnails, onClick, onLong, onThumb)
+                } else {
+                    JobGridTile(info, vm.thumbnails, compact = columns == 3, onClick = onClick, onLongClick = onLong, onThumb = onThumb)
+                }
             }
+        }
+    }
+
+    previewId?.let { id ->
+        val job = jobs.firstOrNull { it.id == id }
+        if (job == null) {
+            previewId = null
+        } else {
+            ThumbnailPreviewSheet(
+                job = job,
+                output = outputs[id],
+                burnedExists = id in burnedIds,
+                thumbnails = vm.thumbnails,
+                onOpen = { ms ->
+                    previewId = null
+                    if (ms != null) onOpenJobAt(id, ms) else onOpenJob(id)
+                },
+                onDismiss = { previewId = null },
+            )
         }
     }
 
@@ -343,78 +436,5 @@ private fun RowScope.BatchAction(icon: ImageVector, label: String, onClick: () -
     ) {
         Icon(icon, contentDescription = null)
         Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-/** 작업 목록의 작은 표시: 다 된 것(✓)은 채운 색, 주의(⚠)는 오류 색, 아직 안 한 것은 테두리만. */
-@Composable
-private fun MarkChip(mark: JobMark) {
-    val scheme = MaterialTheme.colorScheme
-    val (bg, fg) = when (mark.tone) {
-        MarkTone.DONE -> scheme.primaryContainer to scheme.onPrimaryContainer
-        MarkTone.WARN -> scheme.errorContainer to scheme.onErrorContainer
-        MarkTone.INFO -> Color.Transparent to scheme.onSurfaceVariant
-    }
-    val prefix = when (mark.tone) {
-        MarkTone.DONE -> "✓ "
-        MarkTone.WARN -> "⚠ "
-        MarkTone.INFO -> ""
-    }
-    Surface(
-        color = bg,
-        contentColor = fg,
-        shape = RoundedCornerShape(50),
-        border = if (mark.tone == MarkTone.INFO) BorderStroke(1.dp, scheme.outlineVariant) else null,
-    ) {
-        Text(prefix + mark.text, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
-    }
-}
-
-@Composable
-private fun JobRow(
-    job: Job,
-    status: String,
-    marks: List<JobMark>,
-    burn: BurnInState?,
-    selecting: Boolean,
-    checked: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-) {
-    val colors = if (checked) {
-        CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-    } else {
-        CardDefaults.cardColors()
-    }
-    Card(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick), colors = colors) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (selecting) {
-                Checkbox(checked = checked, onCheckedChange = { onClick() })
-                Spacer(Modifier.width(8.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(job.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(4.dp))
-                Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (marks.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        marks.forEach { MarkChip(it) }
-                    }
-                }
-                if (job.stage in setOf(Stage.COPYING, Stage.EXTRACTING, Stage.TRANSCRIBING, Stage.TRANSLATING)) {
-                    Spacer(Modifier.height(8.dp))
-                    LinearProgressIndicator(progress = { job.progress }, modifier = Modifier.fillMaxWidth())
-                }
-                burn?.let { b ->
-                    Spacer(Modifier.height(6.dp))
-                    Text(b.text(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                    if (b.running) {
-                        Spacer(Modifier.height(4.dp))
-                        LinearProgressIndicator(progress = { b.progress }, modifier = Modifier.fillMaxWidth())
-                    }
-                }
-            }
-        }
     }
 }

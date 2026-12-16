@@ -43,12 +43,13 @@ class Thumbnails(context: Context) {
     /** 다음 [cover]에서 다시 찾아보게 한다(자막 입힌 영상이 새로 생겼을 때 등). */
     fun retryMissing() = missing.clear()
 
-    suspend fun strip(uri: String, durationMs: Long, count: Int = 8): List<ImageBitmap> {
+    /** 장면 띠. 칸 수는 [ThumbnailPlan.stripTimesMs]와 같고, 못 읽은 칸은 null(자리를 지켜 시각과 어긋나지 않게). */
+    suspend fun strip(uri: String, durationMs: Long, count: Int = 8): List<ImageBitmap?> {
         val times = ThumbnailPlan.stripTimesMs(durationMs, count)
         if (times.isEmpty()) return emptyList()
         return withContext(Dispatchers.IO) {
             gate.withPermit {
-                withRetriever(uri) { r -> times.mapNotNull { t -> grab(r, t, 240)?.asImageBitmap() } }.orEmpty()
+                withRetriever(uri) { r -> times.map { t -> grab(r, t, 240)?.asImageBitmap() } } ?: times.map { null }
             }
         }
     }
