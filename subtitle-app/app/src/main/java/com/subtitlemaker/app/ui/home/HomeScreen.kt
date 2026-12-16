@@ -2,6 +2,8 @@
 
 package com.subtitlemaker.app.ui.home
 
+import com.subtitlemaker.app.R
+import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -216,7 +218,7 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenJobA
                 )
             } else {
                 TopAppBar(
-                    title = { Text("자막 번역기") },
+                    title = { Text(stringResource(R.string.app_name)) },
                     actions = {
                         val systemDark = isSystemInDarkTheme()
                         val dark = settings.theme.isDark(systemDark)

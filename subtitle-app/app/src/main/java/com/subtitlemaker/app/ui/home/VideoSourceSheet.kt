@@ -1,5 +1,7 @@
 package com.subtitlemaker.app.ui.home
 
+import com.subtitlemaker.app.R
+import androidx.compose.ui.res.stringResource
 import android.content.Context
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -242,10 +244,11 @@ fun OpenAppGuide(app: VideoSource.OpenApp, onOpen: () -> Unit, onDismiss: () -> 
         onDismissRequest = onDismiss,
         title = { Text("${app.label}에서 보내 주세요") },
         text = {
+            val name = stringResource(R.string.app_name)
             Text(
                 "1. ${app.label}에서 동영상을 길게 눌러 고르세요(여러 개도 돼요).\n" +
-                    "2. '공유'를 누르고 '자막 번역기'를 고르세요.\n\n" +
-                    "'다른 앱으로 열기'에서 '자막 번역기'를 골라도 돼요. 보내면 이 앱으로 돌아와 자막 만들기를 시작해요.",
+                    "2. '공유'를 누르고 '$name'를 고르세요.\n\n" +
+                    "'다른 앱으로 열기'에서 '$name'를 골라도 돼요. 보내면 이 앱으로 돌아와 자막 만들기를 시작해요.",
             )
         },
         confirmButton = { TextButton(onClick = onOpen) { Text("${app.label} 열기") } },
