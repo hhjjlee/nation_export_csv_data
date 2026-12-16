@@ -14,7 +14,7 @@
 | 지금 상태 | 안드로이드 **v1.1.0 완성, APK 전달함**(실제 폰에서는 한 번도 돌려 보지 못함). 윈도우 **1.0.0 완성, GitHub 윈도우 서버에서 실행 파일을 만들어 올려 둠**(사람이 실제 윈도우에서 눌러 보지는 못함) |
 | 코드 위치 | 저장소 `hhjjlee/nation_export_csv_data`(공개), 폴더 `photo-renamer/` |
 | 브랜치 | `claude/blissful-keller-kqiezz` — **기본 브랜치 `master`에는 이 앱이 없음**(PR 없음) |
-| 마지막 기능 커밋 | 안드로이드 `5b35ff6`, 윈도우 `4408362` |
+| 마지막 기능 커밋 | 안드로이드 `5b35ff6`, 윈도우 `5607317` |
 | 다음 일 | 정해진 것 없음. 소유자가 실제로 써 보고 주는 이야기를 기다림(8장, 9장) |
 
 새 대화에서 이어 가려면 먼저 이 브랜치를 가져와야 합니다.
@@ -93,7 +93,7 @@
 ```bash
 cd photo-renamer
 export ANDROID_HOME=/opt/android-sdk
-./gradlew --no-daemon :core:test :desktop:test :app:testDebugUnitTest   # 테스트 781개(공용 284 + 윈도우 197 + 안드로이드 300)
+./gradlew --no-daemon :core:test :desktop:test :app:testDebugUnitTest   # 테스트 790개(공용 285 + 윈도우 204 + 안드로이드 301)
 ./gradlew --no-daemon :app:assembleRelease        # 서명 속성이 있을 때만 서명됨
 ./gradlew --no-daemon -PdesktopOnly :core:test :desktop:test            # Android SDK 없이 윈도우 쪽만
 ./gradlew --no-daemon -PdesktopOnly :desktop:createDistributable        # 실행 폴더(윈도우에서 돌려야 .exe가 나옴)
@@ -216,7 +216,7 @@ allprojects {
 
 테스트 결과는 `app/build/test-results/testDebugUnitTest/TEST-*.xml`에 생깁니다.
 파일마다 `tests`, `failures`, `errors`, `skipped` 값을 더하면 전체 수가 나옵니다
-(2026-12-15 기준 582 / 0 / 0 / 0. 그 뒤 일부가 `core`로 옮겨져, 2026-12-16 기준 `core` 284 + `app` 300).
+(2026-12-15 기준 582 / 0 / 0 / 0. 그 뒤 일부가 `core`로 옮겨져, 2026-12-16 기준 `core` 285 + `app` 301).
 `core/build/test-results/test/`, `desktop/build/test-results/test/`도 같은 모양입니다.
 
 릴리스 APK를 내보내기 전에 본 것: 서명 검증(`apksigner verify`), v1.0.0과 같은 인증서인지,
