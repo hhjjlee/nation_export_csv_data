@@ -248,88 +248,93 @@ fun EditorScreen(jobId: Long, startMs: Long?, onBack: () -> Unit) {
                     onDismiss = { fullscreen = false },
                 )
             }
-            Text(
-                vm.costText(j, settings),
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-            )
-            burnState?.let { state ->
-                // 백그라운드에서 만드는 중: 화면을 막지 않고 위에 상태만 보여 준다.
-                Card(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(state.text(), style = MaterialTheme.typography.bodyMedium)
-                        if (state.running) {
-                            LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())
-                        } else {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
-                        Text(
-                            "다른 화면으로 가거나 앱을 나가도 계속 만들어요. 다 되면 알림으로 알려 드려요.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        TextButton(onClick = vm::cancelBurnIn) { Text("만들기 취소") }
-                    }
-                }
-            }
-            syncProgress?.let { progress ->
-                Card(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(progress.text, style = MaterialTheme.typography.bodyMedium)
-                        val fraction = progress.fraction
-                        if (fraction != null) {
-                            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                        } else {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
-                        Text(
-                            "이 화면을 열어 둔 채 기다려 주세요. 끝날 때까지 자막은 바뀌지 않아요.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        TextButton(onClick = vm::cancelAutoSync) { Text("그만두기") }
-                    }
-                }
-            }
-            audioNotice?.let { notice ->
-                val warn = notice.warning != null
-                Card(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (warn) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
-                    ),
-                ) {
-                    val onColor = if (warn) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(notice.warning ?: "소리 추출 정보", style = MaterialTheme.typography.bodySmall, color = onColor)
-                        if (notice.details.isNotEmpty()) {
-                            if (noticeOpen) {
-                                notice.details.forEach { d -> Text("• $d", style = MaterialTheme.typography.bodySmall, color = onColor) }
-                            }
-                            TextButton(onClick = { noticeOpen = !noticeOpen }) { Text(if (noticeOpen) "접기" else "원인 보기") }
-                        }
-                        // 파일이 덜 받아졌으면 다시 만들어도 같으므로 단추를 보여 주지 않는다.
-                        if (warn && !notice.incompleteFile) TextButton(onClick = { player.pause(); confirmRestart = true }) { Text("자막 처음부터 다시 만들기") }
-                    }
-                }
-            }
-            Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SUBTITLE_MODES.forEach { (m, label) ->
-                    FilterChip(selected = mode == m, onClick = { vm.mode.value = m }, label = { Text(label) })
-                }
-            }
-            Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("싱크 전체 이동", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-                if (canUndoSync) TextButton(onClick = vm::undoSync, enabled = syncProgress == null) { Text("되돌리기") }
-                TextButton(onClick = { confirmAutoSync = true }, enabled = syncProgress == null && sorted.isNotEmpty()) { Text("자동으로 맞추기") }
-            }
-            Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SHIFTS.forEach { (delta, label) ->
-                    OutlinedButton(onClick = { vm.shift(delta) }, enabled = syncProgress == null, modifier = Modifier.weight(1f)) { Text(label, maxLines = 1) }
-                }
-            }
-            HorizontalDivider(Modifier.padding(top = 8.dp))
+            // 영상만 위에 고정하고, 안내 카드·자막 모드·싱크 단추는 자막 목록과 함께 올라가게 해 목록 자리를 넓힌다.
             LazyColumn(Modifier.fillMaxSize()) {
+                item(key = "header") {
+                    Column {
+                    Text(
+                        vm.costText(j, settings),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                    burnState?.let { state ->
+                        // 백그라운드에서 만드는 중: 화면을 막지 않고 위에 상태만 보여 준다.
+                        Card(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(state.text(), style = MaterialTheme.typography.bodyMedium)
+                                if (state.running) {
+                                    LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
+                                Text(
+                                    "다른 화면으로 가거나 앱을 나가도 계속 만들어요. 다 되면 알림으로 알려 드려요.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(onClick = vm::cancelBurnIn) { Text("만들기 취소") }
+                            }
+                        }
+                    }
+                    syncProgress?.let { progress ->
+                        Card(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(progress.text, style = MaterialTheme.typography.bodyMedium)
+                                val fraction = progress.fraction
+                                if (fraction != null) {
+                                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
+                                Text(
+                                    "이 화면을 열어 둔 채 기다려 주세요. 끝날 때까지 자막은 바뀌지 않아요.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(onClick = vm::cancelAutoSync) { Text("그만두기") }
+                            }
+                        }
+                    }
+                    audioNotice?.let { notice ->
+                        val warn = notice.warning != null
+                        Card(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (warn) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                            ),
+                        ) {
+                            val onColor = if (warn) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(notice.warning ?: "소리 추출 정보", style = MaterialTheme.typography.bodySmall, color = onColor)
+                                if (notice.details.isNotEmpty()) {
+                                    if (noticeOpen) {
+                                        notice.details.forEach { d -> Text("• $d", style = MaterialTheme.typography.bodySmall, color = onColor) }
+                                    }
+                                    TextButton(onClick = { noticeOpen = !noticeOpen }) { Text(if (noticeOpen) "접기" else "원인 보기") }
+                                }
+                                // 파일이 덜 받아졌으면 다시 만들어도 같으므로 단추를 보여 주지 않는다.
+                                if (warn && !notice.incompleteFile) TextButton(onClick = { player.pause(); confirmRestart = true }) { Text("자막 처음부터 다시 만들기") }
+                            }
+                        }
+                    }
+                    Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SUBTITLE_MODES.forEach { (m, label) ->
+                            FilterChip(selected = mode == m, onClick = { vm.mode.value = m }, label = { Text(label) })
+                        }
+                    }
+                    Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("싱크 전체 이동", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                        if (canUndoSync) TextButton(onClick = vm::undoSync, enabled = syncProgress == null) { Text("되돌리기") }
+                        TextButton(onClick = { confirmAutoSync = true }, enabled = syncProgress == null && sorted.isNotEmpty()) { Text("자동으로 맞추기") }
+                    }
+                    Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SHIFTS.forEach { (delta, label) ->
+                            OutlinedButton(onClick = { vm.shift(delta) }, enabled = syncProgress == null, modifier = Modifier.weight(1f)) { Text(label, maxLines = 1) }
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(top = 8.dp))
+                    }
+                }
                 items(sorted, key = { it.index }) { seg ->
                     SegmentRow(
                         seg = seg,
