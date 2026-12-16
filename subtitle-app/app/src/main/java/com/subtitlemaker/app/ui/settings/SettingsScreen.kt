@@ -2,6 +2,7 @@
 
 package com.subtitlemaker.app.ui.settings
 
+import com.subtitlemaker.app.pipeline.JobQueue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -152,6 +153,17 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSubtitleStyle: () -> Unit = {}) {
                 validate = { it.isBlank() || LanguageCodes.normalize(it) != null },
                 errorText = "알 수 없는 언어 코드예요.",
             ) { v -> vm.update { it.copy(sourceLanguage = LanguageCodes.normalize(v)) } }
+
+            Section("동시에 만들 자막 수")
+            Text(
+                if (s.transcriber == TranscriberId.LOCAL) "폰 안에서 받아쓰기는 휴대폰에 부담이 커서 늘 하나씩 만들어요."
+                else "여러 동영상을 맡기면 이만큼 함께 만들어요. 무료 키는 요청 수 제한이 있어 많이 돌리면 오히려 느려질 수 있어요.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Choice(
+                (1..JobQueue.MAX_PARALLEL).map { it to if (it == 1) "1개 (하나씩 차례로)" else "${it}개" },
+                s.parallelJobs.coerceIn(1, JobQueue.MAX_PARALLEL),
+            ) { v -> vm.update { it.copy(parallelJobs = v) } }
 
             Section("기본 자막 모드")
             Choice(

@@ -81,13 +81,13 @@ class HomeViewModel(private val app: App) : ViewModel() {
     val selected = MutableStateFlow<Set<Long>>(emptySet())
     val message = MutableStateFlow<String?>(null)
 
-    /** 고른 동영상들로 작업을 만든다. 하나면 바로 열고, 여러 개면 맡긴 순서대로 하나씩 처리한다고 알린다. */
+    /** 고른 동영상들로 작업을 만든다. 하나면 바로 열고, 여러 개면 맡긴 순서대로 (설정한 수만큼 함께) 처리한다고 알린다. */
     fun startAll(uris: List<Uri>, onSingle: (Long) -> Unit) {
         viewModelScope.launch {
             val ids = JobStarter.startAll(app, uris.distinct().map { it to null })
             when {
                 ids.size == 1 -> onSingle(ids.first())
-                ids.size > 1 -> message.value = "동영상 ${ids.size}개를 맡겼어요. 하나씩 차례로 자막을 만들어요."
+                ids.size > 1 -> message.value = "동영상 ${ids.size}개를 맡겼어요. 설정한 수만큼 함께 자막을 만들어요."
             }
         }
     }
@@ -163,7 +163,7 @@ class HomeViewModel(private val app: App) : ViewModel() {
             message.value = if (targets.isEmpty()) {
                 "다시 시도할 작업이 없어요. 실패했거나 취소한 작업만 다시 시도할 수 있어요."
             } else {
-                "${targets.size}개를 다시 맡겼어요. 하나씩 차례로 처리해요." + BatchSelection.skippedNote(all.size, targets.size, "실패·취소가 아닌")
+                "${targets.size}개를 다시 맡겼어요. 설정한 수만큼 함께 처리해요." + BatchSelection.skippedNote(all.size, targets.size, "실패·취소가 아닌")
             }
         }
     }

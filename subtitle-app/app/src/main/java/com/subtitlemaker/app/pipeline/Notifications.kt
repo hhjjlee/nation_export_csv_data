@@ -57,11 +57,12 @@ object Notifications {
 
     private fun waitingSuffix(waiting: Int) = if (waiting > 0) " · 대기 ${waiting}개" else ""
 
-    private fun progressNotification(context: Context, job: Job, waiting: Int): Notification {
+    /** [others]: [job]과 함께 지금 만들고 있는 다른 작업 수. */
+    private fun progressNotification(context: Context, job: Job, waiting: Int, others: Int = 0): Notification {
         val percent = (job.progress * 100).toInt().coerceIn(0, 100)
         return NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle(job.displayName)
+            .setContentTitle(if (others > 0) "${job.displayName} 외 ${others}개 함께 만드는 중" else job.displayName)
             .setContentText(job.stage.labelKo() + (if (percent > 0) " · $percent%" else "") + waitingSuffix(waiting))
             .setProgress(100, percent, percent == 0)
             .setOngoing(true)
@@ -70,8 +71,8 @@ object Notifications {
             .build()
     }
 
-    fun foregroundInfo(context: Context, job: Job, waiting: Int): ForegroundInfo {
-        val n = progressNotification(context, job, waiting)
+    fun foregroundInfo(context: Context, job: Job, waiting: Int, others: Int = 0): ForegroundInfo {
+        val n = progressNotification(context, job, waiting, others)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ForegroundInfo(QUEUE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
@@ -79,9 +80,9 @@ object Notifications {
         }
     }
 
-    fun updateProgress(context: Context, job: Job, waiting: Int) {
+    fun updateProgress(context: Context, job: Job, waiting: Int, others: Int = 0) {
         if (job.stage in setOf(Stage.DONE, Stage.FAILED, Stage.CANCELLED) || !canNotify(context)) return
-        context.getSystemService(NotificationManager::class.java).notify(QUEUE_ID, progressNotification(context, job, waiting))
+        context.getSystemService(NotificationManager::class.java).notify(QUEUE_ID, progressNotification(context, job, waiting, others))
     }
 
     /** 1.0.7 이하가 작업마다 띄우던 진행 알림(10000번대)이 업데이트 중에 멈춰 남아 있으면 지운다. */

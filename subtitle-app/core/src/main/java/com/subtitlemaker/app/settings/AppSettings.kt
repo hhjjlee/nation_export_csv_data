@@ -36,6 +36,8 @@ data class AppSettings(
     val addedApps: List<String> = emptyList(),
     val homeView: HomeView = HomeView.LIST,
     val homeSort: JobSort = JobSort.NEWEST,
+    /** 동시에 만들 자막 수(1~4). 폰 안에서 받아쓰기일 때는 늘 하나씩. */
+    val parallelJobs: Int = 2,
 )
 
 enum class ApiKeyType { GEMINI, CLAUDE, GROQ }

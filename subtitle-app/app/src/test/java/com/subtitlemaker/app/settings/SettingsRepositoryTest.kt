@@ -110,4 +110,10 @@ class SettingsRepositoryTest {
         assertEquals(com.subtitlemaker.app.ui.HomeView.GRID3, s.homeView)
         assertEquals(com.subtitlemaker.app.ui.JobSort.NAME, s.homeSort)
     }
+
+    @Test fun parallelJobs_defaultsToTwo_andPersists() = runTest {
+        assertEquals(2, repo.settings.first().parallelJobs)
+        repo.update { it.copy(parallelJobs = 3) }
+        assertEquals(3, repo.settings.first().parallelJobs)
+    }
 }

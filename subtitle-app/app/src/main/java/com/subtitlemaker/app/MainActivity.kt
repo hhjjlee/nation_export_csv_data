@@ -103,7 +103,7 @@ class MainActivity : ComponentActivity() {
                         openJob.value = ids.first()
                         if (note.isNotEmpty()) Toast.makeText(this@MainActivity, "동영상 1개를 맡겼어요.$note", Toast.LENGTH_LONG).show()
                     } else {
-                        Toast.makeText(this@MainActivity, "동영상 ${ids.size}개를 맡겼어요. 하나씩 차례로 자막을 만들어요.$note", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this@MainActivity, "동영상 ${ids.size}개를 맡겼어요. 설정한 수만큼 함께 자막을 만들어요.$note", Toast.LENGTH_LONG).show()
                     }
                 }
             }

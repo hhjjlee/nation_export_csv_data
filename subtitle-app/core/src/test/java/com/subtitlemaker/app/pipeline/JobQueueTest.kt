@@ -2,6 +2,7 @@ package com.subtitlemaker.app.pipeline
 
 import com.subtitlemaker.app.data.Job
 import com.subtitlemaker.app.data.Stage
+import com.subtitlemaker.app.transcribe.TranscriberId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -45,5 +46,31 @@ class JobQueueTest {
         assertEquals("곧 시작해요", JobQueue.waitingText(0))
         assertEquals("곧 시작해요", JobQueue.waitingText(null))
         assertEquals("앞의 작업 2개를 마친 뒤 시작해요", JobQueue.waitingText(2))
+    }
+
+    @Test fun limit_followsSetting_butLocalEngineRunsOneAtATime() {
+        assertEquals(2, JobQueue.limit(2, TranscriberId.GEMINI))
+        assertEquals(4, JobQueue.limit(9, TranscriberId.GROQ))
+        assertEquals(1, JobQueue.limit(0, TranscriberId.GEMINI))
+        assertEquals(1, JobQueue.limit(3, TranscriberId.LOCAL))
+    }
+
+    @Test fun startable_fillsFreeSlotsInQueueOrder() {
+        val jobs = listOf(job(1, Stage.QUEUED), job(2, Stage.QUEUED), job(3, Stage.QUEUED), job(4, Stage.TRANSCRIBING))
+        // 4는 이미 돌고 있다: 남은 칸 2개에 맡긴 순서대로 1, 2.
+        assertEquals(listOf(1L, 2L), JobQueue.startable(jobs, running = setOf(4L), limit = 3).map { it.id })
+        assertEquals(emptyList<Long>(), JobQueue.startable(jobs, running = setOf(4L, 1L), limit = 2).map { it.id })
+        // 건너뛸 작업(이번 차례에 다시 집지 않을 것)은 빼고 고른다.
+        assertEquals(listOf(2L), JobQueue.startable(jobs, running = setOf(4L), limit = 2, skip = setOf(1L)).map { it.id })
+    }
+
+    @Test fun ahead_withParallelSlots_countsJobsThatMustFinishFirst() {
+        val jobs = listOf(job(1, Stage.TRANSCRIBING), job(2, Stage.QUEUED), job(3, Stage.QUEUED), job(4, Stage.QUEUED))
+        val pos = JobQueue.positions(jobs, limit = 2)
+        assertEquals(0, pos[1L])
+        assertEquals(0, pos[2L]) // 칸이 남아 곧 시작
+        assertEquals(1, pos[3L])
+        assertEquals(2, pos[4L])
+        assertEquals(1, JobQueue.ahead(jobs, 3, limit = 2))
     }
 }

@@ -10,6 +10,7 @@ import com.subtitlemaker.app.data.Job
 import com.subtitlemaker.app.data.Stage
 import com.subtitlemaker.app.export.AutoBurnIn
 import com.subtitlemaker.app.export.BurnInScheduler
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,9 +19,10 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * 맡긴 자막 작업을 [JobQueue] 순서대로 하나씩 처리한다(포그라운드 dataSync). 처리할 작업이 없으면 끝난다.
+ * 맡긴 자막 작업을 [JobQueue] 순서대로, 설정한 수만큼 함께 처리한다(포그라운드 dataSync). 처리할 작업이 없으면 끝난다.
  * 그와 함께, 다른 앱에서 공유받아 임시 권한만 있는 동영상은 차례를 기다리는 동안 바로 복사해 둔다(앞 작업이 오래 걸리는 사이
  * 권한이 끊기지 않게). 작업이 취소(CANCELLED)되거나 지워지면 그 작업만 멈추고 다음으로 넘어간다.
  */
@@ -49,27 +51,40 @@ class JobQueueWorker(context: Context, params: WorkerParameters) : CoroutineWork
         return Result.success()
     }
 
-    private suspend fun runLoop(app: App, runner: PipelineRunner) {
+    /**
+     * 설정한 수만큼 작업을 함께 처리한다. 하나가 끝나거나(완료·실패·취소) 새 작업이 들어오면 빈 칸을 채운다.
+     * 폰 안에서 받아쓰기는 늘 하나씩([JobQueue.limit]).
+     */
+    private suspend fun runLoop(app: App, runner: PipelineRunner) = coroutineScope {
         // 처리한 뒤에도 끝나지 않은 작업(예: 저장 실패)은 이번 차례에서 다시 집지 않는다(무한 반복 방지).
         val skip = mutableSetOf<Long>()
+        val running = mutableSetOf<Long>()
+        val finished = Channel<Long>(Channel.UNLIMITED)
         while (true) {
-            val order = JobQueue.order(app.store.observeAll().first()).filterNot { it.id in skip }
-            if (order.isEmpty()) return
-            val next = order.firstOrNull { claim(it.id) }
-            if (next == null) {
-                // 남은 작업을 모두 미리 복사하는 중이다: 복사가 끝나길 기다렸다가 다시 고른다.
-                show(order.first().id)
-                busy.first { held -> order.any { it.id !in held } }
-                continue
+            val settings = app.settings.settings.first()
+            val limit = JobQueue.limit(settings.parallelJobs, settings.transcriber)
+            val jobs = app.store.observeAll().first()
+            for (next in JobQueue.startable(jobs, running, limit, skip)) {
+                // 미리 복사 중인 작업은 복사가 끝나면 다음 차례에 집는다.
+                if (!claim(next.id)) continue
+                running += next.id
+                launch {
+                    try {
+                        guard(app, next.id) { runner.run(next.id) }
+                    } finally {
+                        release(next.id)
+                        finished.send(next.id)
+                    }
+                }
             }
-            try {
-                show(next.id)
-                guard(app, next.id) { runner.run(next.id) }
-            } finally {
-                release(next.id)
-            }
-            val after = app.store.get(next.id)
-            if (after != null && after.stage in JobQueue.ACTIVE) skip += next.id
+            val left = JobQueue.order(jobs).filterNot { it.id in skip || it.id in running }
+            if (running.isEmpty() && left.isEmpty()) return@coroutineScope
+            show(running.minByOrNull { id -> JobQueue.order(jobs).indexOfFirst { it.id == id }.let { if (it < 0) Int.MAX_VALUE else it } } ?: left.first().id, running)
+            // 하나가 끝나길 기다린다. 새로 맡긴 작업·복사가 끝난 작업·설정 변경도 잡도록 잠깐씩 다시 살핀다.
+            val done = withTimeoutOrNull(2000) { finished.receive() } ?: continue
+            running -= done
+            val after = app.store.get(done)
+            if (after != null && after.stage in JobQueue.ACTIVE) skip += done
             after?.let {
                 Notifications.showResult(applicationContext, it)
                 queueBurnIn(app, it)
@@ -122,23 +137,30 @@ class JobQueueWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     private fun release(id: Long) = busy.update { it - id }
 
-    private suspend fun show(jobId: Long) {
+    /** 지금 함께 처리 중인 작업. 진행 알림에 "외 N개"로 보여 준다. */
+    private val together = MutableStateFlow<Set<Long>>(emptySet())
+
+    private suspend fun show(jobId: Long, running: Set<Long> = setOf(jobId)) {
+        if (shown.value == jobId && together.value == running) return
         shown.value = jobId
+        together.value = running.toSet()
         val app = applicationContext.app
         val job = app.store.get(jobId) ?: return
-        val waiting = JobQueue.order(app.store.observeAll().first()).count { it.id != jobId }
+        val waiting = JobQueue.order(app.store.observeAll().first()).count { it.id != jobId && it.id !in running }
         // 앱이 백그라운드일 때는 포그라운드 시작이 막힐 수 있다. 그래도 작업은 계속한다.
         try {
-            setForeground(Notifications.foregroundInfo(applicationContext, job, waiting))
+            setForeground(Notifications.foregroundInfo(applicationContext, job, waiting, (running - jobId).size))
         } catch (_: IllegalStateException) {
         }
     }
 
     /** 진행 알림(대기열에 하나)을 1초에 한 번까지만 고친다. */
     private suspend fun notifyLoop(app: App) {
-        combine(app.store.observeAll(), shown) { jobs, id -> jobs to id }.conflate().collect { (jobs, id) ->
+        combine(app.store.observeAll(), shown, together) { jobs, id, all -> Triple(jobs, id, all) }.conflate().collect { (jobs, id, all) ->
             val job = jobs.firstOrNull { it.id == id }
-            if (job != null) Notifications.updateProgress(applicationContext, job, JobQueue.order(jobs).count { it.id != job.id })
+            if (job != null) {
+                Notifications.updateProgress(applicationContext, job, JobQueue.order(jobs).count { it.id != job.id && it.id !in all }, (all - job.id).size)
+            }
             delay(1000)
         }
     }

@@ -135,7 +135,8 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenJobA
     // 지운 작업은 고른 목록에서도 빠진다.
     val selected = remember(selectedIds, jobs) { jobs.filter { it.id in selectedIds } }
     val selecting = selected.isNotEmpty()
-    val queuePos = remember(jobs) { JobQueue.order(jobs).withIndex().associate { (i, j) -> j.id to i } }
+    val queueLimit = JobQueue.limit(settings.parallelJobs, settings.transcriber)
+    val queuePos = remember(jobs, queueLimit) { JobQueue.positions(jobs, queueLimit) }
     var exportKind by remember { mutableStateOf<BatchExport?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmOriginals by remember { mutableStateOf(false) }

@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.subtitlemaker.app.model.SubtitleMode
 import com.subtitlemaker.app.model.SubtitleStyle
@@ -60,6 +61,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
             addedApps = lines(this[ADDED_APPS]),
             homeView = enumOr(this[HOME_VIEW], d.homeView),
             homeSort = enumOr(this[HOME_SORT], d.homeSort),
+            parallelJobs = this[PARALLEL_JOBS] ?: d.parallelJobs,
         )
     }
 
@@ -83,6 +85,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         p[ADDED_APPS] = addedApps.joinToString("\n")
         p[HOME_VIEW] = homeView.name
         p[HOME_SORT] = homeSort.name
+        p[PARALLEL_JOBS] = parallelJobs
     }
 
     private fun lines(text: String?): List<String> = text?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
@@ -110,5 +113,6 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         val ADDED_APPS = stringPreferencesKey("added_apps")
         val HOME_VIEW = stringPreferencesKey("home_view")
         val HOME_SORT = stringPreferencesKey("home_sort")
+        val PARALLEL_JOBS = intPreferencesKey("parallel_jobs")
     }
 }
