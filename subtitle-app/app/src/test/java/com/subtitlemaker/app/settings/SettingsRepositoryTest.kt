@@ -92,4 +92,22 @@ class SettingsRepositoryTest {
         val s = repo.settings.first()
         assertEquals(Triple(true, ThemeMode.DARK, "ja"), Triple(s.autoBurnIn, s.theme, s.sourceLanguage))
     }
+
+    @Test fun newFields_persist() = runTest {
+        val style = com.subtitlemaker.app.model.SubtitleStyle(sizePercent = 160, verticalPercent = 50, font = com.subtitlemaker.app.model.SubtitleFont.SERIF)
+        repo.update {
+            it.copy(
+                subtitleStyle = style, deleteOriginalAfterBurn = true, pinnedSources = listOf("picker:a", "app:b"),
+                addedApps = listOf("com.x", "com.y"), homeView = com.subtitlemaker.app.ui.HomeView.GRID3,
+                homeSort = com.subtitlemaker.app.ui.JobSort.NAME,
+            )
+        }
+        val s = repo.settings.first()
+        assertEquals(style, s.subtitleStyle)
+        assertEquals(true, s.deleteOriginalAfterBurn)
+        assertEquals(listOf("picker:a", "app:b"), s.pinnedSources)
+        assertEquals(listOf("com.x", "com.y"), s.addedApps)
+        assertEquals(com.subtitlemaker.app.ui.HomeView.GRID3, s.homeView)
+        assertEquals(com.subtitlemaker.app.ui.JobSort.NAME, s.homeSort)
+    }
 }

@@ -2,9 +2,12 @@ package com.subtitlemaker.app.settings
 
 import com.subtitlemaker.app.gemini.GeminiModelChooser
 import com.subtitlemaker.app.model.SubtitleMode
+import com.subtitlemaker.app.model.SubtitleStyle
 import com.subtitlemaker.app.transcribe.TranscriberId
 import com.subtitlemaker.app.transcribe.WhisperModel
 import com.subtitlemaker.app.translate.TranslatorId
+import com.subtitlemaker.app.ui.HomeView
+import com.subtitlemaker.app.ui.JobSort
 
 data class AppSettings(
     val transcriber: TranscriberId = TranscriberId.GEMINI,
@@ -23,6 +26,16 @@ data class AppSettings(
     /** 자막이 완성되면 자막 입힌 동영상도 자동으로 만든다([defaultMode]로). */
     val autoBurnIn: Boolean = false,
     val theme: ThemeMode = ThemeMode.SYSTEM,
+    /** 자막 크기·위치·글꼴(미리보기와 자막 입힌 동영상 모두). */
+    val subtitleStyle: SubtitleStyle = SubtitleStyle(),
+    /** 자막 입힌 동영상이 만들어지면 원본 동영상을 지운다(안드로이드 확인 창을 거친다). */
+    val deleteOriginalAfterBurn: Boolean = false,
+    /** "동영상 가져오기"에서 고정한 곳([com.subtitlemaker.app.share.VideoSource.key]), 고정한 순서대로. */
+    val pinnedSources: List<String> = emptyList(),
+    /** "동영상 가져오기"에 직접 추가한 앱의 패키지 이름. */
+    val addedApps: List<String> = emptyList(),
+    val homeView: HomeView = HomeView.LIST,
+    val homeSort: JobSort = JobSort.NEWEST,
 )
 
 enum class ApiKeyType { GEMINI, CLAUDE, GROQ }

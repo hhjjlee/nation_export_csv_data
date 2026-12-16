@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.subtitlemaker.app.model.SubtitleMode
+import com.subtitlemaker.app.model.SubtitleStyle
 import com.subtitlemaker.app.transcribe.TranscriberId
 import com.subtitlemaker.app.transcribe.WhisperModel
 import com.subtitlemaker.app.translate.TranslatorId
@@ -53,6 +54,12 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
             videoSource = this[VIDEO_SOURCE]?.takeIf { it.isNotBlank() },
             autoBurnIn = this[AUTO_BURN_IN] ?: d.autoBurnIn,
             theme = enumOr(this[THEME], d.theme),
+            subtitleStyle = SubtitleStyle.decode(this[SUBTITLE_STYLE]),
+            deleteOriginalAfterBurn = this[DELETE_ORIGINAL] ?: d.deleteOriginalAfterBurn,
+            pinnedSources = lines(this[PINNED_SOURCES]),
+            addedApps = lines(this[ADDED_APPS]),
+            homeView = enumOr(this[HOME_VIEW], d.homeView),
+            homeSort = enumOr(this[HOME_SORT], d.homeSort),
         )
     }
 
@@ -70,7 +77,15 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         videoSource.let { if (it.isNullOrBlank()) p.remove(VIDEO_SOURCE) else p[VIDEO_SOURCE] = it }
         p[AUTO_BURN_IN] = autoBurnIn
         p[THEME] = theme.name
+        p[SUBTITLE_STYLE] = subtitleStyle.encode()
+        p[DELETE_ORIGINAL] = deleteOriginalAfterBurn
+        p[PINNED_SOURCES] = pinnedSources.joinToString("\n")
+        p[ADDED_APPS] = addedApps.joinToString("\n")
+        p[HOME_VIEW] = homeView.name
+        p[HOME_SORT] = homeSort.name
     }
+
+    private fun lines(text: String?): List<String> = text?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
 
     private inline fun <reified T : Enum<T>> enumOr(name: String?, fallback: T): T =
         enumValues<T>().firstOrNull { it.name == name } ?: fallback
@@ -89,5 +104,11 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         val VIDEO_SOURCE = stringPreferencesKey("video_source")
         val AUTO_BURN_IN = booleanPreferencesKey("auto_burn_in")
         val THEME = stringPreferencesKey("theme")
+        val SUBTITLE_STYLE = stringPreferencesKey("subtitle_style")
+        val DELETE_ORIGINAL = booleanPreferencesKey("delete_original_after_burn")
+        val PINNED_SOURCES = stringPreferencesKey("pinned_sources")
+        val ADDED_APPS = stringPreferencesKey("added_apps")
+        val HOME_VIEW = stringPreferencesKey("home_view")
+        val HOME_SORT = stringPreferencesKey("home_sort")
     }
 }
