@@ -103,4 +103,19 @@ class RetryTest {
         }
         assertEquals(1, calls)
     }
+
+    @Test fun network_waitsLongerAndCapsAtAMinute() = runTest {
+        var n = 0
+        val waits = mutableListOf<Long>()
+        val e = runCatching { withRetry(sleep = { waits += it }) { n++; throw ApiError.Network(IOException("x")) } }.exceptionOrNull()
+        assertTrue(e is ApiError.Network)
+        assertEquals(8, n)
+        assertEquals(listOf(2_000L, 4_000L, 8_000L, 16_000L, 32_000L, 60_000L, 60_000L), waits)
+    }
+
+    @Test fun server_keepsShortBudget() = runTest {
+        var n = 0
+        runCatching { withRetry(sleep = {}) { n++; throw ApiError.Server(503) } }
+        assertEquals(4, n)
+    }
 }

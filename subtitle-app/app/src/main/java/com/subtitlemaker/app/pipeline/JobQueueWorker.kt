@@ -30,6 +30,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 권한이 끊기지 않게). 작업이 취소(CANCELLED)되거나 지워지면 그 작업만 멈추고 다음으로 넘어간다.
  */
 class JobQueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    private companion object {
+        /** 작업마다 인터넷 끊김으로 저절로 다시 맡긴 횟수(앱이 떠 있는 동안). */
+        val resumes = java.util.concurrent.ConcurrentHashMap<Long, Int>()
+    }
+
     /** 지금 손대고 있는 작업(차례인 작업, 미리 복사 중인 작업). 같은 작업을 두 곳에서 동시에 잡지 않게 한다. */
     private val busy = MutableStateFlow<Set<Long>>(emptySet())
 
@@ -89,11 +94,35 @@ class JobQueueWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val after = app.store.get(done)
             if (after != null && after.stage in JobQueue.ACTIVE) skip += done
             after?.let {
+                if (resumeLater(app, it)) {
+                    // 이번 처리기에서는 다시 집지 않는다: 연결을 기다리는 다음 처리기가 맡는다.
+                    skip += done
+                    return@let
+                }
                 Notifications.showResult(applicationContext, it)
                 autoSaveSrt(app, it)
                 queueBurnIn(app, it)
             }
         }
+    }
+
+    /**
+     * 인터넷이 끊겨 실패했으면 실패로 끝내지 않고 다시 대기열에 넣는다. 다음 처리기는 연결이 돌아와야 시작하고([JobScheduler.kick]),
+     * 끝난 부분부터 이어서 한다. 같은 작업은 [AutoResume.MAX_TRIES]번까지만(그 뒤에는 평소처럼 실패를 알린다).
+     */
+    private suspend fun resumeLater(app: App, job: Job): Boolean {
+        if (job.stage == Stage.DONE) resumes.remove(job.id)
+        val tries = resumes[job.id] ?: 0
+        if (!AutoResume.shouldResume(job.stage, job.errorKind, tries)) {
+            if (job.stage == Stage.FAILED) resumes.remove(job.id)
+            return false
+        }
+        resumes[job.id] = tries + 1
+        app.store.update(job.id) { j ->
+            if (j.stage == Stage.FAILED) j.copy(stage = Stage.QUEUED, errorKind = null, errorMessage = null) else j
+        }
+        JobScheduler.kick(applicationContext)
+        return true
     }
 
     /** 설정에서 폴더를 골라 두었으면, 방금 완성된 자막을 그 폴더에 SRT로 저장한다(기본 자막 종류로). 실패해도 작업은 그대로. */
