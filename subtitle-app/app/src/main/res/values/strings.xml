@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">자막 번역기</string>
+    <!-- app_name은 app/build.gradle.kts에서 버전을 붙여 만든다(resValue). -->
 </resources>

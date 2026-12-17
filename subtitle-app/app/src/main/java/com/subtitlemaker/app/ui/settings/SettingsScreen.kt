@@ -2,6 +2,7 @@
 
 package com.subtitlemaker.app.ui.settings
 
+import com.subtitlemaker.app.pipeline.JobQueue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +34,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -53,13 +56,14 @@ import com.subtitlemaker.app.model.SubtitleMode
 import com.subtitlemaker.app.pipeline.displayName
 import com.subtitlemaker.app.settings.ApiKeyType
 import com.subtitlemaker.app.settings.CLAUDE_MODELS
+import com.subtitlemaker.app.settings.ThemeMode
 import com.subtitlemaker.app.transcribe.LanguageCodes
 import com.subtitlemaker.app.transcribe.TranscriberId
 import com.subtitlemaker.app.transcribe.WhisperModel
 import com.subtitlemaker.app.translate.TranslatorId
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onOpenSubtitleStyle: () -> Unit = {}, onOpenRules: () -> Unit = {}) {
     val context = LocalContext.current
     val vm: SettingsViewModel = viewModel { SettingsViewModel(context.app) }
     val s by vm.settings.collectAsStateWithLifecycle()
@@ -150,11 +154,52 @@ fun SettingsScreen(onBack: () -> Unit) {
                 errorText = "알 수 없는 언어 코드예요.",
             ) { v -> vm.update { it.copy(sourceLanguage = LanguageCodes.normalize(v)) } }
 
+            Section("동시에 만들 자막 수")
+            Text(
+                if (s.transcriber == TranscriberId.LOCAL) "폰 안에서 받아쓰기는 휴대폰에 부담이 커서 늘 하나씩 만들어요."
+                else "여러 동영상을 맡기면 이만큼 함께 만들어요. 무료 키는 요청 수 제한이 있어 많이 돌리면 오히려 느려질 수 있어요.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Choice(
+                (1..JobQueue.MAX_PARALLEL).map { it to if (it == 1) "1개 (하나씩 차례로)" else "${it}개" },
+                s.parallelJobs.coerceIn(1, JobQueue.MAX_PARALLEL),
+            ) { v -> vm.update { it.copy(parallelJobs = v) } }
+
             Section("기본 자막 모드")
             Choice(
                 listOf(SubtitleMode.KOREAN to "한국어", SubtitleMode.DUAL to "이중 (원문 + 한국어)", SubtitleMode.SOURCE to "원문"),
                 s.defaultMode,
             ) { v -> vm.update { it.copy(defaultMode = v) } }
+
+            Section("자막 모양")
+            Text(
+                "크기 ${s.subtitleStyle.sizePercent}% · 위치 ${positionLabel(s.subtitleStyle.verticalPercent)} · ${fontLabel(s.subtitleStyle)}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            OutlinedButton(onClick = onOpenSubtitleStyle) { Text("자막 크기·위치·글꼴 바꾸기") }
+
+            Section("규칙")
+            Text(rulesSummary(s), style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = onOpenRules) { Text("번역·찾아 바꾸기·파일 이름·자동 저장 규칙") }
+
+            Section("자막 입힌 동영상")
+            SwitchSetting(
+                title = "자막이 완성되면 자동으로 만들기",
+                description = "위의 기본 자막 모드로 만들어 갤러리의 Movies/SubtitleApp 폴더에 저장해요. 긴 영상은 오래 걸리고 저장 공간도 많이 써요. " +
+                    "켠 뒤에 완성되는 자막부터 만들어요.",
+                checked = s.autoBurnIn,
+            ) { v -> vm.update { it.copy(autoBurnIn = v) } }
+            SwitchSetting(
+                title = "자막 입힌 동영상이 만들어지면 원본 지우기",
+                description = "안드로이드가 삭제 확인 창을 한 번 띄워요(앱을 열 때). 앱 안 사본이 있으면 편집은 계속할 수 있어요.",
+                checked = s.deleteOriginalAfterBurn,
+            ) { v -> vm.update { it.copy(deleteOriginalAfterBurn = v) } }
+
+            Section("화면 모드")
+            Choice(
+                listOf(ThemeMode.SYSTEM to "폰 설정 따르기", ThemeMode.LIGHT to "라이트 모드 (밝게)", ThemeMode.DARK to "다크 모드 (어둡게)"),
+                s.theme,
+            ) { v -> vm.update { it.copy(theme = v) } }
 
             Section("고급 (Groq 호환 서버)")
             TextSetting("서버 주소", s.groqBaseUrl, validate = { it.startsWith("https://") }, errorText = "https://로 시작해야 해요.") { v ->
@@ -177,6 +222,17 @@ fun SettingsScreen(onBack: () -> Unit) {
     }
 }
 
+/** 지금 켜 둔 규칙을 한 줄로. */
+private fun rulesSummary(s: com.subtitlemaker.app.settings.AppSettings): String {
+    val on = buildList {
+        if (!s.translationRules.isEmpty) add("번역")
+        if (com.subtitlemaker.app.rules.RuleLines.parse(s.replaceRules, allowEmptyTarget = true).isNotEmpty()) add("찾아 바꾸기")
+        if (s.fileNames.clean() != com.subtitlemaker.app.rules.FileNameRule()) add("파일 이름")
+        if (s.autoSrtFolder != null) add("SRT 자동 저장")
+    }
+    return if (on.isEmpty()) "아직 정한 규칙이 없어요." else "켜 둔 규칙: " + on.joinToString(" · ")
+}
+
 @Composable
 private fun Section(title: String) {
     HorizontalDivider(Modifier.padding(top = 8.dp))
@@ -196,6 +252,20 @@ private fun <T> Choice(options: List<Pair<T, String>>, selected: T, onSelect: (T
                 Text(label, Modifier.padding(start = 8.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun SwitchSetting(title: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = checked, onValueChange = onChange, role = Role.Switch).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title)
+            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
