@@ -25,6 +25,7 @@ import com.subtitlemaker.app.settings.AppSettings
 import com.subtitlemaker.app.share.JobStarter
 import com.subtitlemaker.app.transcribe.TranscriberId
 import com.subtitlemaker.app.translate.TranslatorId
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -257,10 +258,11 @@ class HomeViewModel(private val app: App) : ViewModel() {
         clearSelection()
         viewModelScope.launch {
             val exporter = SrtExporter(app)
+            val rule = app.settings.settings.first().fileNames
             val failed = mutableListOf<String>()
             for (j in targets) {
                 try {
-                    exporter.writeInto(tree, SrtFileName.of(j.displayName, mode), app.store.segments(j.id), mode)
+                    exporter.writeInto(tree, SrtFileName.of(j.displayName, mode, rule), app.store.segments(j.id), mode)
                     app.outputs.srtSaved(j.id)
                 } catch (e: CancellationException) {
                     throw e

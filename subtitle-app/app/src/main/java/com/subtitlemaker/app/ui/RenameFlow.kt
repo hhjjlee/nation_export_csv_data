@@ -21,6 +21,7 @@ import com.subtitlemaker.app.export.OriginalKind
 import com.subtitlemaker.app.export.OriginalRenamer
 import com.subtitlemaker.app.export.SrtFileName
 import com.subtitlemaker.app.pipeline.JobQueue
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -60,7 +61,7 @@ class RenameFlow(private val app: App, private val scope: CoroutineScope, privat
                 val burned = out?.burnedUri
                 val burnedAt = out?.burnedAt
                 if (burned != null && burnedAt != null) {
-                    val newUri = renamer.renameOwn(burned, SrtFileName.video(name))
+                    val newUri = renamer.renameOwn(burned, SrtFileName.video(name, app.settings.settings.first().fileNames))
                     if (newUri != null) app.outputs.burned(job.id, newUri, at = burnedAt) else burnedFailed++
                 }
                 if (!originals) continue

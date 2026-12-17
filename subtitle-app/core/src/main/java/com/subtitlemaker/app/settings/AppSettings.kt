@@ -3,6 +3,8 @@ package com.subtitlemaker.app.settings
 import com.subtitlemaker.app.gemini.GeminiModelChooser
 import com.subtitlemaker.app.model.SubtitleMode
 import com.subtitlemaker.app.model.SubtitleStyle
+import com.subtitlemaker.app.rules.FileNameRule
+import com.subtitlemaker.app.rules.TranslationRules
 import com.subtitlemaker.app.transcribe.TranscriberId
 import com.subtitlemaker.app.transcribe.WhisperModel
 import com.subtitlemaker.app.translate.TranslatorId
@@ -42,6 +44,14 @@ data class AppSettings(
     val homeTipSeen: Boolean = false,
     /** 캡처·GIF·편집한 동영상에 자막을 넣을지(마지막으로 고른 값). */
     val toolSubtitles: Boolean = true,
+    /** 번역 규칙(말투·용어집·부탁). 새로 번역하는 자막부터 적용. */
+    val translationRules: TranslationRules = TranslationRules(),
+    /** 찾아 바꾸기 규칙(한 줄에 "찾을 말 = 바꿀 말"). 단추를 눌러 적용한다. */
+    val replaceRules: String = "",
+    /** 만드는 파일 이름의 앞 글자·날짜. */
+    val fileNames: FileNameRule = FileNameRule(),
+    /** 자막이 완성되면 SRT를 저장할 폴더(SAF 트리 URI). null이면 자동 저장 안 함. */
+    val autoSrtFolder: String? = null,
 )
 
 enum class ApiKeyType { GEMINI, CLAUDE, GROQ }

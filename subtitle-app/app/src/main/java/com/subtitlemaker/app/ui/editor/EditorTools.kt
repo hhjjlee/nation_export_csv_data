@@ -104,7 +104,8 @@ class EditorTools(
 
     /** 자막을 그리고(고른 경우) 갤러리에 PNG로 저장한다. 돌려주는 값: 플레이어 위에 띄울 결과. */
     private suspend fun save(frame: Bitmap, videoName: String, positionMs: Long, withSubtitle: Boolean, mode: SubtitleMode): String {
-        val style = app.settings.settings.first().subtitleStyle
+        val settings = app.settings.settings.first()
+        val style = settings.subtitleStyle
         val line = if (withSubtitle) SubtitleLookup.at(segments().sortedBy { it.startMs }, positionMs)?.displayText(mode)?.trim().orEmpty() else ""
         return withContext(Dispatchers.Default) {
             var bitmap = frame
@@ -118,7 +119,7 @@ class EditorTools(
                     SubtitlePainter.draw(bitmap, line, style, SubtitleTypefaces.of(app, style))
                 }
                 val picture = bitmap
-                GalleryImages(app).save(SrtFileName.capture(videoName, positionMs), "image/png") { out ->
+                GalleryImages(app).save(SrtFileName.capture(videoName, positionMs, settings.fileNames), "image/png") { out ->
                     // PNG는 화질을 잃지 않는다(100은 쓰이지 않는 값).
                     if (!picture.compress(Bitmap.CompressFormat.PNG, 100, out)) throw IOException("그림 파일로 바꾸지 못했어요.")
                 }
@@ -148,12 +149,13 @@ class EditorTools(
             gifProgress.value = 0f
             try {
                 if (remember) app.settings.update { it.copy(toolSubtitles = options.subtitles) }
-                val style = app.settings.settings.first().subtitleStyle
+                val settings = app.settings.settings.first()
+                val style = settings.subtitleStyle
                 val sorted = segments().sortedBy { it.startMs }
                 val result = GifMaker(app).make(
                     video = video,
                     options = options,
-                    name = SrtFileName.gif(videoName, options.startMs),
+                    name = SrtFileName.gif(videoName, options.startMs, settings.fileNames),
                     style = style,
                     typeface = if (options.subtitles) SubtitleTypefaces.of(app, style) else null,
                     subtitle = { ms -> SubtitleLookup.at(sorted, ms)?.displayText(mode)?.trim()?.takeIf { it.isNotEmpty() } },

@@ -18,6 +18,7 @@ import com.subtitlemaker.app.model.TokenUsage
 import com.subtitlemaker.app.net.ApiError
 import com.subtitlemaker.app.net.httpError
 import com.subtitlemaker.app.net.withRetry
+import com.subtitlemaker.app.rules.TranslationRules
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.JsonArray
@@ -34,7 +35,10 @@ class ClaudeTranslator(
     private val apiKey: String,
     private val model: String,
     private val baseUrl: String? = null,
+    rules: TranslationRules = TranslationRules(),
 ) : Translator {
+    private val system = TranslationPrompt.system(rules)
+
     private val client: AnthropicClient by lazy {
         AnthropicOkHttpClient.builder()
             .apiKey(apiKey)
@@ -63,7 +67,7 @@ class ClaudeTranslator(
             .systemOfBetaTextBlockParams(
                 listOf(
                     BetaTextBlockParam.builder()
-                        .text(TranslationPrompt.SYSTEM)
+                        .text(system)
                         .cacheControl(BetaCacheControlEphemeral.builder().build())
                         .build(),
                 ),

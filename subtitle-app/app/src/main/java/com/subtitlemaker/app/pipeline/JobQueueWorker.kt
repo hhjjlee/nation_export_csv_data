@@ -10,6 +10,9 @@ import com.subtitlemaker.app.data.Job
 import com.subtitlemaker.app.data.Stage
 import com.subtitlemaker.app.export.AutoBurnIn
 import com.subtitlemaker.app.export.BurnInScheduler
+import com.subtitlemaker.app.export.SrtExporter
+import com.subtitlemaker.app.export.SrtFileName
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -87,8 +90,26 @@ class JobQueueWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (after != null && after.stage in JobQueue.ACTIVE) skip += done
             after?.let {
                 Notifications.showResult(applicationContext, it)
+                autoSaveSrt(app, it)
                 queueBurnIn(app, it)
             }
+        }
+    }
+
+    /** 설정에서 폴더를 골라 두었으면, 방금 완성된 자막을 그 폴더에 SRT로 저장한다(기본 자막 종류로). 실패해도 작업은 그대로. */
+    private suspend fun autoSaveSrt(app: App, job: Job) {
+        val settings = app.settings.settings.first()
+        val folder = settings.autoSrtFolder ?: return
+        val segments = app.store.segments(job.id)
+        if (!AutoBurnIn.shouldQueue(true, job.stage, segments.size)) return
+        try {
+            val name = SrtFileName.of(job.displayName, settings.defaultMode, settings.fileNames)
+            SrtExporter(applicationContext).writeInto(Uri.parse(folder), name, segments, settings.defaultMode)
+            app.outputs.srtSaved(job.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // 폴더 권한이 사라졌거나 폴더가 지워졌다: 설정 화면에서 다시 고르면 된다.
         }
     }
 

@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.subtitlemaker.app.model.SubtitleMode
 import com.subtitlemaker.app.model.SubtitleStyle
+import com.subtitlemaker.app.rules.FileNameRule
+import com.subtitlemaker.app.rules.TranslationRules
 import com.subtitlemaker.app.transcribe.TranscriberId
 import com.subtitlemaker.app.transcribe.WhisperModel
 import com.subtitlemaker.app.translate.TranslatorId
@@ -64,6 +66,21 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
             parallelJobs = this[PARALLEL_JOBS] ?: d.parallelJobs,
             homeTipSeen = this[HOME_TIP_SEEN] ?: d.homeTipSeen,
             toolSubtitles = this[TOOL_SUBTITLES] ?: d.toolSubtitles,
+            translationRules = TranslationRules(
+                tone = enumOr(this[RULE_TONE], d.translationRules.tone),
+                glossary = this[RULE_GLOSSARY] ?: "",
+                note = this[RULE_NOTE] ?: "",
+            ),
+            replaceRules = this[RULE_REPLACE] ?: "",
+            fileNames = FileNameRule(
+                srt = this[NAME_SRT] ?: d.fileNames.srt,
+                sub = this[NAME_SUB] ?: d.fileNames.sub,
+                capture = this[NAME_CAPTURE] ?: d.fileNames.capture,
+                gif = this[NAME_GIF] ?: d.fileNames.gif,
+                edit = this[NAME_EDIT] ?: d.fileNames.edit,
+                addDate = this[NAME_DATE] ?: d.fileNames.addDate,
+            ),
+            autoSrtFolder = this[AUTO_SRT_FOLDER]?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -90,6 +107,17 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         p[PARALLEL_JOBS] = parallelJobs
         p[HOME_TIP_SEEN] = homeTipSeen
         p[TOOL_SUBTITLES] = toolSubtitles
+        p[RULE_TONE] = translationRules.tone.name
+        p[RULE_GLOSSARY] = translationRules.glossary
+        p[RULE_NOTE] = translationRules.note
+        p[RULE_REPLACE] = replaceRules
+        p[NAME_SRT] = fileNames.srt
+        p[NAME_SUB] = fileNames.sub
+        p[NAME_CAPTURE] = fileNames.capture
+        p[NAME_GIF] = fileNames.gif
+        p[NAME_EDIT] = fileNames.edit
+        p[NAME_DATE] = fileNames.addDate
+        autoSrtFolder.let { if (it.isNullOrBlank()) p.remove(AUTO_SRT_FOLDER) else p[AUTO_SRT_FOLDER] = it }
     }
 
     private fun lines(text: String?): List<String> = text?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
@@ -120,5 +148,16 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         val PARALLEL_JOBS = intPreferencesKey("parallel_jobs")
         val HOME_TIP_SEEN = booleanPreferencesKey("home_tip_seen")
         val TOOL_SUBTITLES = booleanPreferencesKey("tool_subtitles")
+        val RULE_TONE = stringPreferencesKey("rule_tone")
+        val RULE_GLOSSARY = stringPreferencesKey("rule_glossary")
+        val RULE_NOTE = stringPreferencesKey("rule_note")
+        val RULE_REPLACE = stringPreferencesKey("rule_replace")
+        val NAME_SRT = stringPreferencesKey("name_srt")
+        val NAME_SUB = stringPreferencesKey("name_sub")
+        val NAME_CAPTURE = stringPreferencesKey("name_capture")
+        val NAME_GIF = stringPreferencesKey("name_gif")
+        val NAME_EDIT = stringPreferencesKey("name_edit")
+        val NAME_DATE = booleanPreferencesKey("name_date")
+        val AUTO_SRT_FOLDER = stringPreferencesKey("auto_srt_folder")
     }
 }

@@ -113,6 +113,53 @@ class SettingsViewModel(private val app: App) : ViewModel() {
         }
     }
 
+    /** 찾아 바꾸기 규칙을 완성된 모든 자막에 적용한다. */
+    fun applyReplaceRulesToAll() {
+        viewModelScope.launch {
+            val rules = settings.value.replaceRules
+            val done = app.store.observeAll().first().filter { it.stage == Stage.DONE }
+            var jobs = 0
+            var lines = 0
+            try {
+                withContext(Dispatchers.IO) {
+                    for (j in done) {
+                        val r = com.subtitlemaker.app.rules.ReplaceRules.apply(app.store.segments(j.id), rules)
+                        if (r.changedLines == 0) continue
+                        app.store.replaceSegments(j.id, r.segments)
+                        jobs++
+                        lines += r.changedLines
+                    }
+                }
+                message.value = if (lines == 0) "규칙에 맞는 말이 없어 고친 자막이 없어요." else "자막 ${jobs}개에서 ${lines}줄을 고쳤어요."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message.value = "자막을 고치지 못했어요: ${e.message}"
+            }
+        }
+    }
+
+    /** SRT 자동 저장 폴더를 정한다(null이면 끈다). 예전 폴더의 권한은 돌려준다. */
+    fun setAutoSrtFolder(tree: Uri?) {
+        val old = settings.value.autoSrtFolder
+        val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        if (tree != null) {
+            try {
+                app.contentResolver.takePersistableUriPermission(tree, flags)
+            } catch (_: SecurityException) {
+                message.value = "그 폴더는 계속 쓸 수 있는 권한을 받지 못했어요. 다른 폴더를 골라 주세요."
+                return
+            }
+        }
+        if (old != null && old != tree?.toString()) {
+            try {
+                app.contentResolver.releasePersistableUriPermission(Uri.parse(old), flags)
+            } catch (_: SecurityException) {
+            }
+        }
+        update { it.copy(autoSrtFolder = tree?.toString()) }
+    }
+
     /** 끝난(완료·실패·취소) 작업의 동영상 사본과 PCM을 지운다. 다시 시도하면 원본에서 다시 복사한다. */
     fun cleanCopies() {
         viewModelScope.launch {

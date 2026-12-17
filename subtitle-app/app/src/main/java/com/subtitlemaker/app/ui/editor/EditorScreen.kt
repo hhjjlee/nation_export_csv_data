@@ -283,7 +283,11 @@ fun EditorScreen(jobId: Long, startMs: Long?, onBack: () -> Unit) {
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(text = { Text("SRT 저장") }, onClick = {
                             menuOpen = false
-                            saveSrt.launch(SrtFileName.of(j.displayName, mode))
+                            saveSrt.launch(SrtFileName.of(j.displayName, mode, settings.fileNames))
+                        })
+                        DropdownMenuItem(text = { Text("찾아 바꾸기 규칙 적용") }, onClick = {
+                            menuOpen = false
+                            vm.applyReplaceRules()
                         })
                         DropdownMenuItem(text = { Text("자막 입힌 동영상 만들기") }, onClick = {
                             menuOpen = false

@@ -171,10 +171,10 @@ class AndroidPipelineEnv(
     }
 
     override suspend fun translator(s: AppSettings): Translator = when (s.translator) {
-        TranslatorId.GEMINI -> GeminiTranslator(GeminiClient(key(ApiKeyType.GEMINI)), s.geminiTranslateModel) { m ->
+        TranslatorId.GEMINI -> GeminiTranslator(GeminiClient(key(ApiKeyType.GEMINI)), s.geminiTranslateModel, s.translationRules) { m ->
             settingsRepo.update { it.copy(geminiTranslateModel = m) }
         }
-        TranslatorId.CLAUDE -> ClaudeTranslator(key(ApiKeyType.CLAUDE), s.claudeModel)
+        TranslatorId.CLAUDE -> ClaudeTranslator(key(ApiKeyType.CLAUDE), s.claudeModel, rules = s.translationRules)
     }
 
     private suspend fun key(t: ApiKeyType): String = settingsRepo.apiKey(t) ?: throw MissingKeyException(t)

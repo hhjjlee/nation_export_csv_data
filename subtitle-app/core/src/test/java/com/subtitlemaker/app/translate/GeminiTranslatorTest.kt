@@ -54,4 +54,12 @@ class GeminiTranslatorTest {
         assertTrue(body.contains("responseJsonSchema"))
         assertTrue(body.contains("\\\"lines\\\""))
     }
+
+    @Test fun translate_sendsUserRulesInSystemPrompt() = runTest {
+        server.enqueueGeminiText("""{"items":[{"id":1,"ko":"토니"}]}""")
+        val rules = com.subtitlemaker.app.rules.TranslationRules(glossary = "Tony = 토니")
+        val t = GeminiTranslator(GeminiClient("KEY", baseUrl = server.url("/")), "gemini-flash-latest", rules = rules)
+        t.translate(listOf(TranslationLine(1, "Tony")), emptyList())
+        assertTrue(server.takeRequest().body!!.utf8().contains("Tony → 토니"))
+    }
 }

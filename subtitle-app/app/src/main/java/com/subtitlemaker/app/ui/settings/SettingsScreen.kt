@@ -63,7 +63,7 @@ import com.subtitlemaker.app.transcribe.WhisperModel
 import com.subtitlemaker.app.translate.TranslatorId
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onOpenSubtitleStyle: () -> Unit = {}) {
+fun SettingsScreen(onBack: () -> Unit, onOpenSubtitleStyle: () -> Unit = {}, onOpenRules: () -> Unit = {}) {
     val context = LocalContext.current
     val vm: SettingsViewModel = viewModel { SettingsViewModel(context.app) }
     val s by vm.settings.collectAsStateWithLifecycle()
@@ -178,6 +178,10 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSubtitleStyle: () -> Unit = {}) {
             )
             OutlinedButton(onClick = onOpenSubtitleStyle) { Text("자막 크기·위치·글꼴 바꾸기") }
 
+            Section("규칙")
+            Text(rulesSummary(s), style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = onOpenRules) { Text("번역·찾아 바꾸기·파일 이름·자동 저장 규칙") }
+
             Section("자막 입힌 동영상")
             SwitchSetting(
                 title = "자막이 완성되면 자동으로 만들기",
@@ -216,6 +220,17 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSubtitleStyle: () -> Unit = {}) {
             Box(Modifier.padding(bottom = 32.dp))
         }
     }
+}
+
+/** 지금 켜 둔 규칙을 한 줄로. */
+private fun rulesSummary(s: com.subtitlemaker.app.settings.AppSettings): String {
+    val on = buildList {
+        if (!s.translationRules.isEmpty) add("번역")
+        if (com.subtitlemaker.app.rules.RuleLines.parse(s.replaceRules, allowEmptyTarget = true).isNotEmpty()) add("찾아 바꾸기")
+        if (s.fileNames.clean() != com.subtitlemaker.app.rules.FileNameRule()) add("파일 이름")
+        if (s.autoSrtFolder != null) add("SRT 자동 저장")
+    }
+    return if (on.isEmpty()) "아직 정한 규칙이 없어요." else "켜 둔 규칙: " + on.joinToString(" · ")
 }
 
 @Composable

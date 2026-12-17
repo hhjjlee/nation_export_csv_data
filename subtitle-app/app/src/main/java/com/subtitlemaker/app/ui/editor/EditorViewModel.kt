@@ -131,6 +131,20 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
 
     fun shift(deltaMs: Long) = change { retimer.shiftAll(deltaMs) }
 
+    /** 설정의 찾아 바꾸기 규칙을 이 자막에 적용한다. */
+    fun applyReplaceRules() {
+        val rules = settings.value.replaceRules
+        if (com.subtitlemaker.app.rules.RuleLines.parse(rules, allowEmptyTarget = true).isEmpty()) {
+            message.value = "찾아 바꾸기 규칙이 없어요. 설정 → 규칙에서 먼저 적어 주세요."
+            return
+        }
+        var count = 0
+        change(done = { if (count > 0) "찾아 바꾸기 규칙으로 ${count}줄을 고쳤어요." else "규칙에 맞는 말이 없어 고친 줄이 없어요." }) {
+            retimer.edit { list -> com.subtitlemaker.app.rules.ReplaceRules.apply(list, rules).also { count = it.changedLines }.segments }
+            count > 0
+        }
+    }
+
     fun update(index: Int, startMs: Long, endMs: Long, source: String, korean: String?) = change {
         retimer.edit { SegmentEdits.update(it, index, startMs, endMs, source, korean) }
         true

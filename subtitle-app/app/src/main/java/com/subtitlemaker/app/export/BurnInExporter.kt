@@ -39,11 +39,13 @@ import com.subtitlemaker.app.edit.VideoEdit
 import com.subtitlemaker.app.model.Segment
 import com.subtitlemaker.app.model.SubtitleMode
 import com.subtitlemaker.app.model.SubtitleStyle
+import com.subtitlemaker.app.app
 import com.subtitlemaker.app.ui.SubtitleTypefaces
 import java.io.File
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -80,7 +82,8 @@ class BurnInExporter(private val context: Context) {
                     throw IOException(BurnFailure.explain(again.codeName, again.detail, retried = true, edit = editing), again)
                 }
             }
-            val name = if (editing) SrtFileName.edited(displayName) else SrtFileName.video(displayName)
+            val rule = context.app.settings.settings.first().fileNames
+            val name = if (editing) SrtFileName.edited(displayName, rule) else SrtFileName.video(displayName, rule)
             return withContext(Dispatchers.IO) { publish(out, name) }
         } finally {
             out.delete()

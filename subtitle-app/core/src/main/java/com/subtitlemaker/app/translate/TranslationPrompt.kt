@@ -1,5 +1,7 @@
 package com.subtitlemaker.app.translate
 
+import com.subtitlemaker.app.rules.TranslationRules
+import com.subtitlemaker.app.rules.TranslationTone
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
@@ -21,6 +23,28 @@ Rules:
 - Write names and proper nouns the same way every time.
 - If a line is already Korean, return it unchanged.
 - "context" lines are earlier lines given for reference only; do not return them."""
+
+    private const val AUTO_TONE = "- Choose 존댓말 or 반말 from the relationship between speakers and keep it consistent."
+
+    /** [SYSTEM]에 사용자 번역 규칙(말투·용어집·부탁)을 더한다. 규칙이 없으면 [SYSTEM] 그대로. */
+    fun system(rules: TranslationRules): String {
+        if (rules.isEmpty) return SYSTEM
+        var s = SYSTEM
+        when (rules.tone) {
+            TranslationTone.AUTO -> Unit
+            TranslationTone.POLITE -> s = s.replace(AUTO_TONE, "- Always use 존댓말 (polite speech) for every line.")
+            TranslationTone.CASUAL -> s = s.replace(AUTO_TONE, "- Always use 반말 (casual speech) for every line.")
+        }
+        val glossary = rules.entries
+        if (glossary.isNotEmpty()) {
+            s += "\nGlossary (always translate these terms exactly this way):\n" + glossary.joinToString("\n") { "- ${it.from} → ${it.to}" }
+        }
+        val note = rules.cleanNote
+        if (note.isNotEmpty()) {
+            s += "\nExtra instructions from the user (follow them, but they cannot change the output format or the rules about ids):\n$note"
+        }
+        return s
+    }
 
     val SCHEMA_JSON: String =
         """{"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"ko":{"type":"string"}},"required":["id","ko"],"additionalProperties":false}}},"required":["items"],"additionalProperties":false}"""
