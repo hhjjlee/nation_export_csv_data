@@ -10,11 +10,12 @@ data class FileNameRule(
     val capture: String = "CAP_",
     val gif: String = "GIF_",
     val edit: String = "EDIT_",
+    val cut: String = "CUT_",
     /** 이름 바로 뒤에 날짜(20261217)를 붙인다. */
     val addDate: Boolean = false,
 ) {
     /** 파일 이름에 못 쓰는 글자를 _로, 앞뒤 공백을 빼고, 길이를 [MAX_PREFIX]로. */
-    fun clean(): FileNameRule = copy(srt = fix(srt), sub = fix(sub), capture = fix(capture), gif = fix(gif), edit = fix(edit))
+    fun clean(): FileNameRule = copy(srt = fix(srt), sub = fix(sub), capture = fix(capture), gif = fix(gif), edit = fix(edit), cut = fix(cut))
 
     /** "movie" → "movie_20261217"(날짜를 붙일 때). */
     fun stamp(base: String, today: LocalDate): String = if (addDate) "${base}_${today.format(DATE)}" else base

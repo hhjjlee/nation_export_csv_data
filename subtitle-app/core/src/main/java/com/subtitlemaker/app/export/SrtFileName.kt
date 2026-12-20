@@ -37,6 +37,10 @@ object SrtFileName {
     fun edited(videoName: String, rule: FileNameRule = DEFAULT, today: LocalDate = LocalDate.now()): String =
         rule.clean().let { "${it.edit}${it.stamp(base(videoName), today)}.mp4" }
 
+    /** 동영상 편집기로 만든 것: "movie.avi" → "CUT_movie.mp4", 조각마다 따로면 [part]를 붙여 "CUT_movie_02.mp4". */
+    fun cut(videoName: String, part: Int? = null, rule: FileNameRule = DEFAULT, today: LocalDate = LocalDate.now()): String =
+        rule.clean().let { r -> r.cut + r.stamp(base(videoName), today) + (part?.let { "_%02d".format(it) } ?: "") + ".mp4" }
+
     /** 파일 이름에 쓸 수 있는 시각: 시-분-초.밀리초(:는 못 쓴다). */
     private val DEFAULT = FileNameRule()
 

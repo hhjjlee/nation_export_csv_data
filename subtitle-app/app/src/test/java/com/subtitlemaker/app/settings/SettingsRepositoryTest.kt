@@ -136,7 +136,7 @@ class SettingsRepositoryTest {
         assertEquals(com.subtitlemaker.app.rules.FileNameRule(), d.fileNames)
         assertNull(d.autoSrtFolder)
         val tr = com.subtitlemaker.app.rules.TranslationRules(com.subtitlemaker.app.rules.TranslationTone.POLITE, "Tony = 토니\nNYC = 뉴욕", "욕설 순화")
-        val fn = com.subtitlemaker.app.rules.FileNameRule(srt = "S_", sub = "", capture = "C_", gif = "G_", edit = "E_", addDate = true)
+        val fn = com.subtitlemaker.app.rules.FileNameRule(srt = "S_", sub = "", capture = "C_", gif = "G_", edit = "E_", cut = "K_", addDate = true)
         repo.update { it.copy(translationRules = tr, replaceRules = "헐 = 어머", fileNames = fn, autoSrtFolder = "content://tree/x") }
         val s = repo.settings.first()
         assertEquals(tr, s.translationRules)

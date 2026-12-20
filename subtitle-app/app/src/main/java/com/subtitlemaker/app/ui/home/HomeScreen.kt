@@ -137,7 +137,7 @@ private val CLEANUP_LABELS = listOf(
 )
 
 @Composable
-fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenJobAt: (Long, Long) -> Unit = { id, _ -> onOpenJob(id) }) {
+fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenCutter: () -> Unit = {}, onOpenJobAt: (Long, Long) -> Unit = { id, _ -> onOpenJob(id) }) {
     val context = LocalContext.current
     val vm: HomeViewModel = viewModel { HomeViewModel(context.app) }
     val jobs by vm.jobs.collectAsStateWithLifecycle()
@@ -278,6 +278,7 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenJobA
                         IconButton(onClick = { vm.toggleTheme(systemDark) }) {
                             Icon(if (dark) AppIcons.Sun else AppIcons.Moon, contentDescription = if (dark) "라이트 모드로 바꾸기" else "다크 모드로 바꾸기")
                         }
+                        IconButton(onClick = onOpenCutter) { Icon(com.subtitlemaker.app.ui.AppIcons.Cut, contentDescription = "동영상 편집") }
                         IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, contentDescription = "설정") }
                         Box {
                             IconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "더 보기") }

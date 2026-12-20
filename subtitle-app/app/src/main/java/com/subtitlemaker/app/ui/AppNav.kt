@@ -41,6 +41,7 @@ fun AppNav(openJob: Long?, onOpenJobHandled: () -> Unit) {
             HomeScreen(
                 onOpenJob = { nav.navigate("job/$it") },
                 onOpenSettings = { nav.navigate("settings") },
+                onOpenCutter = { nav.navigate("cut") },
                 onOpenJobAt = { id, ms -> nav.navigate("job/$id?t=$ms") },
             )
         }
@@ -53,6 +54,7 @@ fun AppNav(openJob: Long?, onOpenJobHandled: () -> Unit) {
             JobRoute(id, t, onBack = { nav.popBackStack() }, onOpenSettings = { nav.navigate("settings") })
         }
         composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, onOpenSubtitleStyle = { nav.navigate("settings/subtitle") }, onOpenRules = { nav.navigate("settings/rules") }) }
+        composable("cut") { com.subtitlemaker.app.ui.cut.CutEditorScreen(onBack = { nav.popBackStack() }) }
         composable("settings/rules") { RulesScreen(onBack = { nav.popBackStack() }) }
         composable("settings/subtitle") { SubtitleStyleScreen(onBack = { nav.popBackStack() }) }
     }

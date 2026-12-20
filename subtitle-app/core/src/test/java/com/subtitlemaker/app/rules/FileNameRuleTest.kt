@@ -47,4 +47,10 @@ class FileNameRuleTest {
 
     @Test fun example_showsWhatANameLooksLike() =
         assertEquals("SUB_동영상_20261217.mp4", FileNameRule(addDate = true).example(day))
+
+    @Test fun cutNames() {
+        assertEquals("CUT_movie.mp4", SrtFileName.cut("movie.mp4", null, FileNameRule(), day))
+        assertEquals("CUT_movie_02.mp4", SrtFileName.cut("movie.mp4", 2, FileNameRule(), day))
+        assertEquals("C-movie_20261217_10.mp4", SrtFileName.cut("movie.avi", 10, FileNameRule(cut = "C-", addDate = true), day))
+    }
 }

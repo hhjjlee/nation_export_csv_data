@@ -195,7 +195,8 @@ class BurnInExporter(private val context: Context) {
         override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
     }
 
-    private fun publish(file: File, name: String): Uri {
+    /** 다 만든 [file]을 갤러리의 Movies/SubtitleApp 폴더에 [name]으로 넣는다. */
+    fun publish(file: File, name: String): Uri {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
             val values = ContentValues().apply {

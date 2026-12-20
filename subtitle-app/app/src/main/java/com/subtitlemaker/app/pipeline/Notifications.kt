@@ -39,6 +39,7 @@ object Notifications {
     const val EXTRA_JOB_ID = "job_id"
     private const val QUEUE_ID = 9_001
     private const val BURN_IN_ID = 9_002
+    private const val CUT_ID = 9_003
 
     fun ensureChannel(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -185,6 +186,62 @@ object Notifications {
             .setContentIntent(open)
             .build()
         context.getSystemService(NotificationManager::class.java).notify(if (edit) editResultId(job.id) else burnInResultId(job.id), n)
+    }
+
+    /** 동영상 편집기에서 맡긴 것을 만드는 중(취소 단추). */
+    fun cutForegroundInfo(context: Context, title: String, progress: Float, cancel: PendingIntent): ForegroundInfo {
+        val n = cutNotification(context, title, progress, cancel)
+        return when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM -> ForegroundInfo(CUT_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> ForegroundInfo(CUT_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            else -> ForegroundInfo(CUT_ID, n)
+        }
+    }
+
+    fun updateCut(context: Context, title: String, progress: Float, cancel: PendingIntent) {
+        if (!canNotify(context)) return
+        context.getSystemService(NotificationManager::class.java).notify(CUT_ID, cutNotification(context, title, progress, cancel))
+    }
+
+    fun clearCut(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(CUT_ID)
+
+    private fun cutNotification(context: Context, title: String, progress: Float, cancel: PendingIntent): Notification {
+        val percent = (progress * 100).toInt().coerceIn(0, 100)
+        return NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentTitle(title)
+            .setContentText("편집한 동영상 만드는 중" + if (percent > 0) " · $percent%" else "")
+            .setProgress(100, percent, percent == 0)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .addAction(0, "취소", cancel)
+            .build()
+    }
+
+    /** 편집기 결과. 하나만 저장했으면 눌러서 바로 본다. [code]: 알림마다 다른 번호. */
+    fun showCutResult(context: Context, code: Int, title: String, saved: List<Uri>, error: String?) {
+        if (!canNotify(context)) return
+        val first = saved.singleOrNull()?.takeIf { it.scheme == "content" }
+        val open = first?.let {
+            val view = Intent(Intent.ACTION_VIEW).setDataAndType(it, "video/mp4")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            PendingIntent.getActivity(context, 70_000 + code, view, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        }
+        val text = when {
+            error == null && saved.size == 1 -> "편집한 동영상을 갤러리의 Movies/SubtitleApp 폴더에 저장했어요."
+            error == null -> "동영상 ${saved.size}개를 갤러리의 Movies/SubtitleApp 폴더에 저장했어요."
+            saved.isNotEmpty() -> "${saved.size}개는 저장했지만 나머지를 만들지 못했어요: $error"
+            else -> "편집한 동영상을 만들지 못했어요: $error"
+        }
+        val n = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(if (error == null) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle())
+            .setAutoCancel(true)
+            .apply { open?.let(::setContentIntent) }
+            .build()
+        context.getSystemService(NotificationManager::class.java).notify(70_000 + code, n)
     }
 
     private fun canNotify(context: Context): Boolean =

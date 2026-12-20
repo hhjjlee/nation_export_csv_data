@@ -16,6 +16,13 @@ class FrameReader private constructor(private val retriever: MediaMetadataRetrie
     val width: Int
     val height: Int
 
+    /** 길이(밀리초). 모르면 0. */
+    val durationMs: Long get() = try {
+        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.trim()?.toLongOrNull() ?: 0L
+    } catch (_: Exception) {
+        0L
+    }
+
     init {
         val w = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
         val h = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)

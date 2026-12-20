@@ -78,6 +78,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
                 capture = this[NAME_CAPTURE] ?: d.fileNames.capture,
                 gif = this[NAME_GIF] ?: d.fileNames.gif,
                 edit = this[NAME_EDIT] ?: d.fileNames.edit,
+                cut = this[NAME_CUT] ?: d.fileNames.cut,
                 addDate = this[NAME_DATE] ?: d.fileNames.addDate,
             ),
             autoSrtFolder = this[AUTO_SRT_FOLDER]?.takeIf { it.isNotBlank() },
@@ -116,6 +117,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         p[NAME_CAPTURE] = fileNames.capture
         p[NAME_GIF] = fileNames.gif
         p[NAME_EDIT] = fileNames.edit
+        p[NAME_CUT] = fileNames.cut
         p[NAME_DATE] = fileNames.addDate
         autoSrtFolder.let { if (it.isNullOrBlank()) p.remove(AUTO_SRT_FOLDER) else p[AUTO_SRT_FOLDER] = it }
     }
@@ -157,6 +159,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, private val 
         val NAME_CAPTURE = stringPreferencesKey("name_capture")
         val NAME_GIF = stringPreferencesKey("name_gif")
         val NAME_EDIT = stringPreferencesKey("name_edit")
+        val NAME_CUT = stringPreferencesKey("name_cut")
         val NAME_DATE = booleanPreferencesKey("name_date")
         val AUTO_SRT_FOLDER = stringPreferencesKey("auto_srt_folder")
     }

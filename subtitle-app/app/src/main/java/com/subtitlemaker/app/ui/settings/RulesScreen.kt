@@ -217,6 +217,7 @@ private fun FileNameEditor(rule: FileNameRule, onSave: (FileNameRule) -> Unit) {
         Triple("캡처 (기본: CAP_)", draft.capture) { v -> draft.copy(capture = v) },
         Triple("GIF (기본: GIF_)", draft.gif) { v -> draft.copy(gif = v) },
         Triple("편집한 동영상 (기본: EDIT_)", draft.edit) { v -> draft.copy(edit = v) },
+        Triple("동영상 편집기로 만든 것 (기본: CUT_)", draft.cut) { v -> draft.copy(cut = v) },
     )
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         fields.forEach { (label, value, set) ->
