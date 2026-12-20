@@ -19,12 +19,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
@@ -33,6 +35,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -61,6 +70,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,12 +86,21 @@ import com.subtitlemaker.app.app
 import com.subtitlemaker.app.cut.CutClip
 import com.subtitlemaker.app.cut.CutSave
 import com.subtitlemaker.app.cut.CutScheduler
+import com.subtitlemaker.app.cut.CutSort
 import com.subtitlemaker.app.cut.CutSource
+import com.subtitlemaker.app.cut.CutSubtitle
+import com.subtitlemaker.app.cut.CutSubtitles
 import com.subtitlemaker.app.cut.CutTimeline
+import com.subtitlemaker.app.export.SrtExporter
 import com.subtitlemaker.app.export.SrtFileName
+import com.subtitlemaker.app.model.Segment
+import com.subtitlemaker.app.model.SubtitleLookup
+import com.subtitlemaker.app.model.SubtitleMode
+import com.subtitlemaker.app.ui.player.SubtitleText
 import com.subtitlemaker.app.ui.AppIcons
 import com.subtitlemaker.app.ui.ToolText
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** 첫 화면의 "동영상 편집": 여러 동영상을 골라 자르고(구간 지우기·나누기), 순서를 바꾸고, 이어서 저장한다. */
 @Composable
@@ -98,9 +118,33 @@ fun CutEditorScreen(projectId: Long?, onBack: () -> Unit) {
     val message by vm.message.collectAsStateWithLifecycle()
     val making by CutScheduler.progress.collectAsStateWithLifecycle()
     val pending by CutScheduler.pending.collectAsStateWithLifecycle()
+    val subtitles by vm.subtitles.collectAsStateWithLifecycle()
+    val subtitleJobs by vm.subtitleJobs.collectAsStateWithLifecycle()
+    val subtitleStatus by vm.subtitleStatus.collectAsStateWithLifecycle()
+    val settings by context.app.settings.settings.collectAsStateWithLifecycle(initialValue = null)
     val snackbar = remember { SnackbarHostState() }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var askSave by remember { mutableStateOf(false) }
+    var sortMenu by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf(0) }
+    var askAuto by remember { mutableStateOf(false) }
+    /** 고치는 중인 자막: 결과 위 시각과 글. 새 줄이면 [EditLine.sub]가 null. */
+    var editing by remember { mutableStateOf<EditLine?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> vm.add(uris) }
+    val placed = remember(clips, subtitles) { CutSubtitles.placed(clips, subtitles) }
+    val shown = remember(placed) { placed.map { Segment(it.line.index, it.line.startMs, it.line.endMs, it.line.text) } }
+    val saveSrt = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/x-subrip")) { uri ->
+        if (uri != null) {
+            scope.launch {
+                vm.message.value = try {
+                    SrtExporter(context).write(uri, vm.timelineSegments(), SubtitleMode.SOURCE)
+                    "SRT로 저장했어요(자막 ${shown.size}줄, 이어 붙인 결과 동영상 시각)."
+                } catch (e: Exception) {
+                    "SRT를 저장하지 못했어요: ${e.message}"
+                }
+            }
+        }
+    }
 
     val player = remember { ExoPlayer.Builder(context).build() }
     DisposableEffect(player) { onDispose { player.release() } }
@@ -191,8 +235,21 @@ fun CutEditorScreen(projectId: Long?, onBack: () -> Unit) {
             return@Scaffold
         }
         Column(Modifier.fillMaxSize().padding(padding)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black), contentAlignment = Alignment.Center) {
+            var box by remember { mutableStateOf(IntSize.Zero) }
+            Box(
+                Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black).onSizeChanged { box = it },
+                contentAlignment = Alignment.Center,
+            ) {
                 AndroidView(factory = { ctx -> PlayerView(ctx).apply { useController = false; this.player = player } }, modifier = Modifier.fillMaxSize())
+                settings?.let { st ->
+                    SubtitleText(
+                        SubtitleLookup.at(shown, position)?.source?.trim().orEmpty(),
+                        st.subtitleStyle,
+                        box.width,
+                        box.height,
+                        Modifier.fillMaxSize(),
+                    )
+                }
                 if (loading) CircularProgressIndicator()
             }
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -234,6 +291,16 @@ fun CutEditorScreen(projectId: Long?, onBack: () -> Unit) {
                             }
                             OutlinedButton(onClick = { vm.markStartAt(position) }) { Text("구간 시작") }
                             OutlinedButton(onClick = { vm.markEndAt(position) }) { Text("구간 끝") }
+                            Box {
+                                OutlinedButton(onClick = { sortMenu = true }, enabled = clips.size > 1) {
+                                    Text("정렬")
+                                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
+                                SortMenu(sortMenu, onDismiss = { sortMenu = false }) { by, desc ->
+                                    sortMenu = false
+                                    if (by == null) vm.reverseOrder() else vm.sort(by, desc)
+                                }
+                            }
                         }
                         if (markStart != null || markEnd != null) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -252,6 +319,44 @@ fun CutEditorScreen(projectId: Long?, onBack: () -> Unit) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+                item {
+                    PrimaryTabRow(selectedTabIndex = tab) {
+                        Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("조각 ${clips.size}") })
+                        Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("자막 ${shown.size}") })
+                    }
+                }
+                if (tab == 1) {
+                    item {
+                        SubtitleTools(
+                            status = subtitleStatus,
+                            waiting = subtitleJobs.isNotEmpty(),
+                            hasLines = shown.isNotEmpty(),
+                            onAuto = { if (subtitles.isEmpty()) vm.autoSubtitles() else askAuto = true },
+                            onStopWaiting = vm::stopWaitingSubtitles,
+                            onAdd = { player.pause(); editing = EditLine(null, position, (position + 2_000).coerceAtMost(total), "") },
+                            onSrt = {
+                                val first = sources.getOrNull(clips.firstOrNull()?.source ?: -1)?.name ?: "동영상"
+                                val rule = settings?.fileNames
+                                val video = if (rule != null) SrtFileName.cut(first, null, rule) else SrtFileName.cut(first)
+                                saveSrt.launch(video.substringBeforeLast('.') + ".srt")
+                            },
+                            onClear = vm::clearSubtitles,
+                        )
+                    }
+                    itemsIndexed(placed, key = { i, p -> "s$i:${p.line.startMs}:${p.sub.source}:${p.sub.startMs}" }) { _, p ->
+                        val now = position >= p.line.startMs && position < p.line.endMs
+                        SubtitleRow(
+                            start = p.line.startMs,
+                            end = p.line.endMs,
+                            text = p.line.text,
+                            current = now,
+                            onOpen = { seek(p.line.startMs) },
+                            onEdit = { player.pause(); editing = EditLine(p.sub, p.line.startMs, p.line.endMs, p.sub.text) },
+                        )
+                    }
+                    item { Box(Modifier.padding(bottom = 16.dp)) }
+                    return@LazyColumn
                 }
                 itemsIndexed(clips, key = { i, c -> "$i:${c.source}:${c.startMs}:${c.endMs}" }) { i, clip ->
                     val current = CutTimeline.locate(clips, position)?.index == i
@@ -273,22 +378,61 @@ fun CutEditorScreen(projectId: Long?, onBack: () -> Unit) {
         }
     }
 
+    if (askAuto) {
+        AlertDialog(
+            onDismissRequest = { askAuto = false },
+            title = { Text("자동 자막을 만들까요?") },
+            text = {
+                Text(
+                    "쓰고 있는 동영상마다 받아쓰기(번역은 설정대로)를 해서 자막을 넣어요. 이미 있는 그 동영상의 자막은 새로 만든 것으로 바뀌어요(되돌리기 가능). " +
+                        "같은 동영상으로 다 만든 작업이 첫 화면에 있으면 그것을 바로 가져와요.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { askAuto = false; vm.autoSubtitles() }) { Text("만들기") } },
+            dismissButton = { TextButton(onClick = { askAuto = false }) { Text("취소") } },
+        )
+    }
+
+    editing?.let { e ->
+        SubtitleEditDialog(
+            line = e,
+            total = total,
+            position = position,
+            onDismiss = { editing = null },
+            onDelete = e.sub?.let { sub -> { vm.removeSubtitle(sub); editing = null } },
+            onSave = { start, end, text ->
+                val ok = if (e.sub == null) vm.addSubtitle(start, end, text) else vm.updateSubtitle(e.sub, start, end, text)
+                if (ok) editing = null
+            },
+        )
+    }
+
     if (askSave) {
         val first = sources.getOrNull(clips.firstOrNull()?.source ?: -1)?.name ?: "동영상"
-        val rule = context.app.settings.settings.collectAsStateWithLifecycle(initialValue = null).value?.fileNames
+        val rule = settings?.fileNames
+        var burn by remember { mutableStateOf(true) }
         AlertDialog(
             onDismissRequest = { askSave = false },
             title = { Text("어떻게 저장할까요?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (shown.isNotEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("자막 입히기", style = MaterialTheme.typography.titleSmall)
+                                Text("자막 ${shown.size}줄을 화면에 그려 넣어요(설정의 자막 모양대로).", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Switch(checked = burn, onCheckedChange = { burn = it })
+                        }
+                    }
                     SaveChoice("하나로 이어서 저장", "조각 ${clips.size}개를 차례로 이어 ${ToolText.length(total)}짜리 한 편으로 · ${if (rule != null) SrtFileName.cut(first, null, rule) else "CUT_…"}") {
                         askSave = false
-                        vm.save(CutSave.JOIN)
+                        vm.save(CutSave.JOIN, burn && shown.isNotEmpty())
                     }
                     if (clips.size > 1) {
                         SaveChoice("조각마다 따로 저장", "${clips.size}개 파일 · ${if (rule != null) SrtFileName.cut(first, 1, rule) else "CUT_…_01"} …") {
                             askSave = false
-                            vm.save(CutSave.EACH)
+                            vm.save(CutSave.EACH, burn && shown.isNotEmpty())
                         }
                     }
                     Text(
@@ -302,6 +446,8 @@ fun CutEditorScreen(projectId: Long?, onBack: () -> Unit) {
         )
     }
 }
+
+private data class EditLine(val sub: CutSubtitle?, val startMs: Long, val endMs: Long, val text: String)
 
 private fun mediaItem(sources: List<CutSource>, c: CutClip): MediaItem = MediaItem.Builder()
     .setUri(Uri.parse(sources[c.source].uri))
@@ -372,5 +518,137 @@ private fun ClipCard(
             IconButton(onClick = onDown, enabled = index < count - 1) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "뒤로") }
             IconButton(onClick = onRemove) { Icon(Icons.Filled.Delete, contentDescription = "조각 빼기") }
         }
+    }
+}
+
+/** 정렬 메뉴. 고른 것을 (기준, 거꾸로)로 알려 준다. 기준이 null이면 "지금 순서 거꾸로". */
+@Composable
+private fun SortMenu(open: Boolean, onDismiss: () -> Unit, onPick: (CutSort?, Boolean) -> Unit) {
+    DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
+        val items = listOf(
+            Triple(CutSort.NAME, false, "파일 이름 (1→9, 가→하)"),
+            Triple(CutSort.NAME, true, "파일 이름 거꾸로 (9→1)"),
+            Triple(CutSort.TAKEN, false, "찍은·만든 날짜 (오래된 것부터)"),
+            Triple(CutSort.TAKEN, true, "찍은·만든 날짜 (최근 것부터)"),
+            Triple(CutSort.MODIFIED, false, "수정한 날짜 (오래된 것부터)"),
+            Triple(CutSort.MODIFIED, true, "수정한 날짜 (최근 것부터)"),
+            Triple(CutSort.SIZE, false, "크기 (작은 것부터)"),
+            Triple(CutSort.SIZE, true, "크기 (큰 것부터)"),
+            Triple(CutSort.LENGTH, false, "길이 (짧은 조각부터)"),
+            Triple(CutSort.LENGTH, true, "길이 (긴 조각부터)"),
+            Triple(CutSort.PICKED, false, "고른 순서"),
+            Triple(CutSort.PICKED, true, "고른 순서 거꾸로"),
+        )
+        items.forEachIndexed { i, (by, desc, label) ->
+            if (i > 0 && !desc) HorizontalDivider()
+            DropdownMenuItem(text = { Text(label) }, onClick = { onPick(by, desc) })
+        }
+        HorizontalDivider()
+        DropdownMenuItem(text = { Text("지금 순서 거꾸로") }, onClick = { onPick(null, false) })
+        Text(
+            "같은 동영상에서 나눈 조각은 시간 순서대로 붙어 있어요(길이 정렬만 조각마다). 되돌리기로 되돌릴 수 있어요.",
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 260.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun SubtitleTools(
+    status: String?,
+    waiting: Boolean,
+    hasLines: Boolean,
+    onAuto: () -> Unit,
+    onStopWaiting: () -> Unit,
+    onAdd: () -> Unit,
+    onSrt: () -> Unit,
+    onClear: () -> Unit,
+) {
+    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(onClick = onAuto, enabled = !waiting) { Text("자동 자막 만들기") }
+            OutlinedButton(onClick = onAdd) { Text("＋ 여기에 자막") }
+            OutlinedButton(onClick = onSrt, enabled = hasLines) { Text("SRT로 저장") }
+            if (hasLines) TextButton(onClick = onClear) { Text("모두 지우기") }
+        }
+        if (waiting) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text("  " + (status ?: "자막 만드는 중…"), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = onStopWaiting) { Text("그만 기다리기") }
+            }
+        }
+        Text(
+            if (hasLines) "줄을 누르면 그 자리로 가요 · 연필로 글·시간 고치기 · 자막은 대사와 함께 다녀서 조각을 자르거나 옮겨도 맞아요"
+            else "자동 자막: 동영상마다 받아쓰기(번역은 설정대로) · ＋: 지금 위치에 2초짜리 줄 넣기",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun SubtitleRow(start: Long, end: Long, text: String, current: Boolean, onOpen: () -> Unit, onEdit: () -> Unit) {
+    Card(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).clickable(onClick = onOpen),
+        colors = if (current) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer) else CardDefaults.cardColors(),
+    ) {
+        Row(Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("${ToolText.clock(start)} → ${ToolText.clock(end)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(text, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, contentDescription = "자막 고치기") }
+        }
+    }
+}
+
+/** 자막 한 줄 고치기·넣기: 글, 시작·끝(지금 위치로 / ±0.1초). */
+@Composable
+private fun SubtitleEditDialog(
+    line: EditLine,
+    total: Long,
+    position: Long,
+    onDismiss: () -> Unit,
+    onDelete: (() -> Unit)?,
+    onSave: (Long, Long, String) -> Unit,
+) {
+    var text by remember(line) { mutableStateOf(line.text) }
+    var start by remember(line) { mutableLongStateOf(line.startMs) }
+    var end by remember(line) { mutableLongStateOf(line.endMs) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (line.sub == null) "자막 넣기" else "자막 고치기") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("자막") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                TimeRow("시작", start, onSet = { start = it.coerceIn(0, total) }, now = position)
+                TimeRow("끝", end, onSet = { end = it.coerceIn(0, total) }, now = position)
+                if (end <= start) Text("끝이 시작보다 뒤여야 해요.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "한 줄은 한 조각 안에 들어가요(조각 경계를 넘으면 그 조각 끝에서 잘려요). 글을 비우고 저장하면 지워져요.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(start, end, text) }, enabled = end > start && (line.sub != null || text.isNotBlank())) { Text("저장") } },
+        dismissButton = {
+            Row {
+                onDelete?.let { TextButton(onClick = it) { Text("지우기", color = MaterialTheme.colorScheme.error) } }
+                TextButton(onClick = onDismiss) { Text("취소") }
+            }
+        },
+    )
+}
+
+@Composable
+private fun TimeRow(label: String, ms: Long, onSet: (Long) -> Unit, now: Long) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("$label ${ToolText.clock(ms)}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        TextButton(onClick = { onSet(ms - 100) }) { Text("−0.1") }
+        TextButton(onClick = { onSet(ms + 100) }) { Text("+0.1") }
+        TextButton(onClick = { onSet(now) }) { Text("지금") }
     }
 }

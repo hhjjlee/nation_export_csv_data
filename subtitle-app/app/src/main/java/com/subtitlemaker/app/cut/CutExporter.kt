@@ -8,6 +8,8 @@ import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.Effect
+import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
@@ -22,6 +24,11 @@ import com.subtitlemaker.app.app
 import com.subtitlemaker.app.export.BurnFailure
 import com.subtitlemaker.app.export.BurnInExporter
 import com.subtitlemaker.app.export.SrtFileName
+import com.subtitlemaker.app.export.SubtitleTextOverlay
+import com.subtitlemaker.app.model.Segment
+import com.subtitlemaker.app.model.SubtitleMode
+import com.subtitlemaker.app.model.SubtitleStyle
+import com.subtitlemaker.app.ui.SubtitleTypefaces
 import java.io.File
 import java.io.IOException
 import kotlin.coroutines.resume
@@ -41,7 +48,9 @@ class CutExporter(private val context: Context) {
     class PartialFailure(val saved: List<Uri>, cause: Throwable) : IOException(cause.message, cause)
 
     suspend fun export(job: CutJob, onProgress: (Float) -> Unit): List<Uri> {
-        val rule = context.app.settings.settings.first().fileNames
+        val settings = context.app.settings.settings.first()
+        val rule = settings.fileNames
+        val style = settings.subtitleStyle
         val groups: List<List<CutClip>> = if (job.save == CutSave.JOIN) listOf(job.clips) else job.clips.map { listOf(it) }
         val total = groups.sumOf { g -> g.sumOf { it.lengthMs } }.coerceAtLeast(1)
         var doneMs = 0L
@@ -51,7 +60,9 @@ class CutExporter(private val context: Context) {
             val base = doneMs
             val name = if (job.save == CutSave.JOIN) SrtFileName.cut(job.name, null, rule) else SrtFileName.cut(job.name, i + 1, rule)
             try {
-                saved += one(job.sources, group, name) { p -> onProgress(((base + share * p) / total).toFloat()) }
+                // 자막은 그 결과 동영상 위의 시각으로(조각마다 따로면 조각 처음이 0초).
+                val subs = if (job.subtitles.isEmpty()) emptyList() else CutSubtitles.segments(group, job.subtitles)
+                saved += one(job.sources, group, name, Burn(subs, style)) { p -> onProgress(((base + share * p) / total).toFloat()) }
             } catch (e: Exception) {
                 if (saved.isEmpty() || e is kotlinx.coroutines.CancellationException) throw e
                 throw PartialFailure(saved.toList(), e)
@@ -62,17 +73,20 @@ class CutExporter(private val context: Context) {
         return saved
     }
 
-    private suspend fun one(sources: List<CutSource>, clips: List<CutClip>, name: String, onProgress: (Float) -> Unit): Uri {
+    /** 입힐 자막. [segments]가 비면 자막 없이. */
+    private class Burn(val segments: List<Segment>, val style: SubtitleStyle)
+
+    private suspend fun one(sources: List<CutSource>, clips: List<CutClip>, name: String, burn: Burn, onProgress: (Float) -> Unit): Uri {
         val out = File(context.cacheDir, "cut-${System.nanoTime()}.mp4")
         try {
             try {
-                withContext(Dispatchers.Main) { transform(sources, clips, out, safe = false, onProgress) }
+                withContext(Dispatchers.Main) { transform(sources, clips, burn, out, safe = false, onProgress) }
             } catch (e: Failure) {
                 if (!BurnFailure.retrySafe(e.codeName)) throw IOException(BurnFailure.explain(e.codeName, e.detail, edit = true), e)
                 out.delete()
                 onProgress(0f)
                 try {
-                    withContext(Dispatchers.Main) { transform(sources, clips, out, safe = true, onProgress) }
+                    withContext(Dispatchers.Main) { transform(sources, clips, burn, out, safe = true, onProgress) }
                 } catch (again: Failure) {
                     throw IOException(BurnFailure.explain(again.codeName, again.detail, retried = true, edit = true), again)
                 }
@@ -85,17 +99,23 @@ class CutExporter(private val context: Context) {
 
     private class Failure(val codeName: String, val detail: String?, cause: ExportException) : IOException(detail, cause)
 
-    private suspend fun transform(sources: List<CutSource>, clips: List<CutClip>, out: File, safe: Boolean, onProgress: (Float) -> Unit) =
+    private suspend fun transform(sources: List<CutSource>, clips: List<CutClip>, burn: Burn, out: File, safe: Boolean, onProgress: (Float) -> Unit) =
         suspendCancellableCoroutine { cont ->
             val (w, h) = CutOutput.size(sources, clips, safe)
+            val typeface = if (burn.segments.isEmpty()) null else SubtitleTypefaces.of(context, burn.style)
             val items = clips.map { c ->
                 val media = MediaItem.Builder()
                     .setUri(Uri.parse(sources[c.source].uri))
                     .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(c.startMs).setEndPositionMs(c.endMs).build())
                     .build()
-                EditedMediaItem.Builder(media)
-                    .setEffects(Effects(emptyList(), listOf(Presentation.createForWidthAndHeight(w, h, Presentation.LAYOUT_SCALE_TO_FIT))))
-                    .build()
+                // 이어 붙인 동영상의 장면은 결과 동영상 위의 시각으로 들어오므로(앞 조각 길이만큼 밀려서),
+                // 자막도 결과 시각 그대로 찾는다. 크기를 맞춘 뒤 그 위에 그려 글자 크기가 조각마다 같다.
+                val effects = listOfNotNull<Effect>(
+                    Presentation.createForWidthAndHeight(w, h, Presentation.LAYOUT_SCALE_TO_FIT),
+                    if (burn.segments.isEmpty()) null
+                    else OverlayEffect(listOf(SubtitleTextOverlay(burn.segments, SubtitleMode.SOURCE, burn.style, typeface))),
+                )
+                EditedMediaItem.Builder(media).setEffects(Effects(emptyList(), effects)).build()
             }
             val sequence = EditedMediaItemSequence.Builder(items).experimentalSetForceAudioTrack(true).build()
             val composition = Composition.Builder(sequence).build()

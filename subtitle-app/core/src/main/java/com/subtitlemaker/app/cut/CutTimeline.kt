@@ -3,9 +3,21 @@ package com.subtitlemaker.app.cut
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-/** 편집기에 넣은 동영상 하나. [width]·[height]는 화면에 보이는 방향 그대로(회전 반영). */
+/**
+ * 편집기에 넣은 동영상 하나. [width]·[height]는 화면에 보이는 방향 그대로(회전 반영).
+ * [sizeBytes]·[modifiedAt]·[takenAt](찍은 때)은 정렬에 쓴다. 모르면 0.
+ */
 @Serializable
-data class CutSource(val uri: String, val name: String, val durationMs: Long, val width: Int, val height: Int)
+data class CutSource(
+    val uri: String,
+    val name: String,
+    val durationMs: Long,
+    val width: Int,
+    val height: Int,
+    val sizeBytes: Long = 0,
+    val modifiedAt: Long = 0,
+    val takenAt: Long = 0,
+)
 
 /** 결과에 들어갈 조각: [source]번 동영상의 [startMs]~[endMs]. */
 @Serializable
@@ -18,7 +30,14 @@ enum class CutSave { JOIN, EACH }
 
 /** 백그라운드에서 만들 편집 한 건. [name]: 파일 이름의 바탕(첫 동영상 이름). */
 @Serializable
-data class CutJob(val sources: List<CutSource>, val clips: List<CutClip>, val save: CutSave, val name: String) {
+data class CutJob(
+    val sources: List<CutSource>,
+    val clips: List<CutClip>,
+    val save: CutSave,
+    val name: String,
+    /** 결과에 입힐 자막(원본 동영상 시각). 비어 있으면 자막 없이. */
+    val subtitles: List<CutSubtitle> = emptyList(),
+) {
     fun encode(): String = JSON.encodeToString(serializer(), this)
 
     companion object {

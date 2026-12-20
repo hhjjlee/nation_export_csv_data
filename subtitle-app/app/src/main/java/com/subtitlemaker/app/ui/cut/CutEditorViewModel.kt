@@ -14,10 +14,21 @@ import com.subtitlemaker.app.cut.CutJob
 import com.subtitlemaker.app.cut.CutProject
 import com.subtitlemaker.app.cut.CutSave
 import com.subtitlemaker.app.cut.CutScheduler
+import com.subtitlemaker.app.cut.CutSort
+import com.subtitlemaker.app.cut.CutSorter
 import com.subtitlemaker.app.cut.CutSource
+import com.subtitlemaker.app.cut.CutSubtitle
+import com.subtitlemaker.app.cut.CutSubtitles
 import com.subtitlemaker.app.cut.CutTimeline
+import com.subtitlemaker.app.cut.SourceInfo
+import com.subtitlemaker.app.data.Job
+import com.subtitlemaker.app.data.Stage
+import com.subtitlemaker.app.model.displayText
+import com.subtitlemaker.app.share.JobStarter
+import com.subtitlemaker.app.ui.messageKo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -29,6 +40,15 @@ class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
     val sources = MutableStateFlow<List<CutSource>>(emptyList())
     val clips = MutableStateFlow<List<CutClip>>(emptyList())
 
+    /** 자막(원본 동영상 시각). 화면에는 [CutSubtitles.placed]로 결과 위에 놓아 보여 준다. */
+    val subtitles = MutableStateFlow<List<CutSubtitle>>(emptyList())
+
+    /** 자동 자막을 만드는 중인 받아쓰기 작업: 동영상 번호 → 작업 번호. */
+    val subtitleJobs = MutableStateFlow<Map<Int, Long>>(emptyMap())
+
+    /** 자동 자막 진행 글("자막 만드는 중 · 동영상 2개 · 받아쓰기 40%"). 없으면 null. */
+    val subtitleStatus = MutableStateFlow<String?>(null)
+
     /** 지울 구간의 시작·끝으로 표시한 시각(결과 동영상 위). */
     val markStart = MutableStateFlow<Long?>(null)
     val markEnd = MutableStateFlow<Long?>(null)
@@ -37,7 +57,9 @@ class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
     val canUndo = MutableStateFlow(false)
     val message = MutableStateFlow<String?>(null)
 
-    private val history = ArrayDeque<List<CutClip>>()
+    /** 되돌리기: 조각과 자막을 함께 기억한다. */
+    private data class Snap(val clips: List<CutClip>, val subs: List<CutSubtitle>)
+    private val history = ArrayDeque<Snap>()
     private val thumbs = LruCache<String, Bitmap>(60)
 
     private var id: Long? = projectId
@@ -51,6 +73,7 @@ class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
 
     @Volatile private var lastPositionMs = 0L
     private var saveJob: kotlinx.coroutines.Job? = null
+    private var watchJob: kotlinx.coroutines.Job? = null
 
     init {
         if (projectId != null) {
@@ -66,6 +89,9 @@ class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
                     clips.value = p.clips
                     markStart.value = p.markStartMs
                     markEnd.value = p.markEndMs
+                    subtitles.value = p.subtitles
+                    subtitleJobs.value = p.subtitleJobs
+                    if (p.subtitleJobs.isNotEmpty()) watchSubtitleJobs()
                     lastPositionMs = p.positionMs
                     startPositionMs.value = p.positionMs
                     missing.value = withContext(Dispatchers.IO) {
@@ -95,6 +121,7 @@ class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
                     }
                     val reader = FrameReader.open(app, uri)
                     val source = reader?.use { r -> CutSource(uri.toString(), nameOf(uri), r.durationMs, r.width, r.height) }
+                        ?.let { SourceInfo.fill(app, it) }
                     if (source == null || source.durationMs <= 0) failed++ else added += source
                 }
             }
@@ -143,7 +170,11 @@ class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
     fun saveNow() {
         saveJob?.cancel()
         val p = snapshot() ?: return
-        runCatching { app.cutProjects.save(p) }
+        try {
+            app.cutProjects.save(p)
+        } catch (_: java.io.IOException) {
+            // 나가는 중이라 알릴 곳이 없다. 400ms 전의 자동 저장본이 남아 있다.
+        }
     }
 
     /** 표시한 구간을 지운다. */
@@ -161,17 +192,188 @@ class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
 
     fun undo() {
         val last = history.removeLastOrNull() ?: return
-        clips.value = last
+        clips.value = last.clips
+        subtitles.value = last.subs
         canUndo.value = history.isNotEmpty()
         saveSoon()
     }
 
+    /**
+     * 조각을 [by] 기준으로 늘어놓는다(되돌리기 가능). 같은 동영상의 조각끼리는 시간 순서 그대로 붙어 있다.
+     * 날짜·크기를 아직 모르는 동영상(1.0.24 이전에 넣은 것)은 먼저 읽는다.
+     */
+    fun sort(by: CutSort, descending: Boolean) {
+        viewModelScope.launch {
+            if (by == CutSort.NAME || by == CutSort.LENGTH || by == CutSort.PICKED) {
+                applySort(by, descending)
+                return@launch
+            }
+            val need = clips.value.map { it.source }.distinct().filter { i -> sources.value.getOrNull(i)?.let { !SourceInfo.known(it) } == true }
+            if (need.isNotEmpty()) {
+                loading.value = true
+                val filled = withContext(Dispatchers.IO) { sources.value.mapIndexed { i, s -> if (i in need) SourceInfo.fill(app, s) else s } }
+                sources.value = filled
+                loading.value = false
+            }
+            val used = clips.value.map { it.source }.distinct().mapNotNull { sources.value.getOrNull(it) }
+            val unknown = used.count { s ->
+                when (by) {
+                    CutSort.TAKEN -> s.takenAt <= 0 && s.modifiedAt <= 0
+                    CutSort.MODIFIED -> s.modifiedAt <= 0
+                    else -> s.sizeBytes <= 0
+                }
+            }
+            applySort(by, descending)
+            if (unknown > 0) message.value = "동영상 ${unknown}개는 ${by.label}를 알 수 없어 ${if (descending) "맨 뒤" else "맨 앞"}에 두었어요."
+            else if (by == CutSort.TAKEN && used.any { it.takenAt <= 0 }) message.value = "찍은 날짜가 없는 동영상은 수정한 날짜로 정렬했어요."
+        }
+    }
+
+    private fun applySort(by: CutSort, descending: Boolean) {
+        val before = clips.value
+        change { CutSorter.sort(it, sources.value, by, descending) }
+        if (clips.value == before) message.value = "이미 그 순서예요."
+    }
+
+    fun reverseOrder() = change { CutSorter.reverse(it) }
+
+    // ---------- 자막 ----------
+
+    /** 결과 위 [startMs]~[endMs]에 자막 한 줄을 넣는다. 그 시작이 든 조각 안으로 자른다. */
+    fun addSubtitle(startMs: Long, endMs: Long, text: String): Boolean {
+        val sub = CutSubtitles.toSource(clips.value, startMs, endMs, text.trim()) ?: run {
+            message.value = "자막이 너무 짧아요(0.2초 이상, 조각 끝에 너무 붙지 않게)."
+            return false
+        }
+        if (sub.text.isEmpty()) return false
+        changeSubs { it + sub }
+        return true
+    }
+
+    /** [old] 줄을 결과 위 [startMs]~[endMs], [text]로 바꾼다. 글을 비우면 지운다. */
+    fun updateSubtitle(old: CutSubtitle, startMs: Long, endMs: Long, text: String): Boolean {
+        if (text.isBlank()) {
+            removeSubtitle(old)
+            return true
+        }
+        val sub = CutSubtitles.toSource(clips.value, startMs, endMs, text.trim()) ?: run {
+            message.value = "자막이 너무 짧아요(0.2초 이상, 조각 끝에 너무 붙지 않게)."
+            return false
+        }
+        changeSubs { list -> list.map { if (it == old) sub else it } }
+        return true
+    }
+
+    fun removeSubtitle(old: CutSubtitle) = changeSubs { list -> list.filterNot { it == old } }
+
+    /** 자막을 모두 지운다(되돌리기 가능). */
+    fun clearSubtitles() = changeSubs { emptyList() }
+
+    /**
+     * 쓰는 동영상마다 자동으로 자막을 만든다(받아쓰기·번역은 설정대로, 첫 화면의 작업 목록에도 보인다).
+     * 같은 동영상으로 이미 다 만든 작업이 있으면 그 자막을 바로 가져온다.
+     */
+    fun autoSubtitles() {
+        viewModelScope.launch {
+            val used = clips.value.map { it.source }.distinct().filter { it !in subtitleJobs.value }
+            if (used.isEmpty()) {
+                message.value = if (subtitleJobs.value.isNotEmpty()) "이미 자막을 만드는 중이에요." else "조각이 없어요."
+                return@launch
+            }
+            val jobs = app.store.observeAll().first()
+            val start = mutableListOf<Int>()
+            var imported = 0
+            for (i in used) {
+                val src = sources.value.getOrNull(i) ?: continue
+                val done = jobs.filter { it.sourceUri == src.uri && it.stage == Stage.DONE }.maxByOrNull { it.createdAt }
+                if (done != null && importJob(i, done.id)) imported++ else start += i
+            }
+            if (start.isNotEmpty()) {
+                val ids = JobStarter.startAll(app, start.map { i -> Uri.parse(sources.value[i].uri) to sources.value[i].name })
+                subtitleJobs.value = subtitleJobs.value + start.zip(ids)
+                saveSoon()
+                watchSubtitleJobs()
+            }
+            message.value = when {
+                start.isEmpty() -> "이미 만들어 둔 자막을 가져왔어요(동영상 ${imported}개)."
+                imported > 0 -> "동영상 ${imported}개는 만들어 둔 자막을 가져왔고, ${start.size}개는 지금 만들어요."
+                else -> "자막을 만들기 시작했어요(동영상 ${start.size}개). 화면을 나가도 계속하고, 다시 열면 이어서 가져와요."
+            }
+        }
+    }
+
+    /** 만드는 중인 자막을 그만 기다린다(작업은 첫 화면 목록에 남는다). */
+    fun stopWaitingSubtitles() {
+        watchJob?.cancel()
+        subtitleJobs.value = emptyMap()
+        subtitleStatus.value = null
+        saveSoon()
+    }
+
+    private fun watchSubtitleJobs() {
+        if (watchJob?.isActive == true) return
+        watchJob = viewModelScope.launch {
+            app.store.observeAll().collect { all ->
+                val waiting = subtitleJobs.value
+                if (waiting.isEmpty()) {
+                    subtitleStatus.value = null
+                    watchJob?.cancel()
+                    return@collect
+                }
+                val byId = all.associateBy { it.id }
+                val running = mutableListOf<Job>()
+                for ((source, jobId) in waiting) {
+                    val job = byId[jobId]
+                    when (job?.stage) {
+                        Stage.DONE -> {
+                            subtitleJobs.value = subtitleJobs.value - source
+                            if (importJob(source, jobId)) message.value = "${sources.value.getOrNull(source)?.name ?: "동영상"} 자막을 넣었어요."
+                        }
+                        Stage.FAILED, Stage.CANCELLED, null -> {
+                            subtitleJobs.value = subtitleJobs.value - source
+                            message.value = "${sources.value.getOrNull(source)?.name ?: "동영상"} 자막을 만들지 못했어요: " +
+                                (job?.errorKind?.messageKo() ?: if (job == null) "작업이 지워졌어요." else "멈췄어요.")
+                        }
+                        else -> running += job
+                    }
+                }
+                subtitleStatus.value = if (running.isEmpty()) null else {
+                    val p = running.map { it.progress.coerceIn(0f, 1f) }.average()
+                    "자막 만드는 중 · 동영상 ${running.size}개 · ${(p * 100).toInt()}% (${stageText(running.first().stage)})"
+                }
+                saveSoon()
+            }
+        }
+    }
+
+    private fun stageText(stage: Stage) = when (stage) {
+        Stage.QUEUED -> "기다리는 중"
+        Stage.COPYING -> "동영상 읽는 중"
+        Stage.EXTRACTING -> "소리 꺼내는 중"
+        Stage.TRANSCRIBING -> "받아쓰는 중"
+        Stage.TRANSLATING -> "번역하는 중"
+        else -> ""
+    }
+
+    /** 다 만든 작업 [jobId]의 자막을 [source]번 동영상 자막으로 넣는다(그 동영상의 예전 자막은 바뀐다). */
+    private suspend fun importJob(source: Int, jobId: Long): Boolean {
+        val segments = withContext(Dispatchers.IO) { app.store.segments(jobId) }
+        if (segments.isEmpty()) return false
+        val mode = app.settings.settings.first().defaultMode
+        changeSubs { CutSubtitles.replaceSource(it, source, segments) { s -> s.displayText(mode) } }
+        return true
+    }
+
+    /** SRT·자막 입히기용: 결과 동영상 위의 자막. */
+    fun timelineSegments() = CutSubtitles.segments(clips.value, subtitles.value)
+
     /** 맡긴다. 만드는 일은 백그라운드에서(알림으로 진행·결과). */
-    fun save(mode: CutSave) {
+    fun save(mode: CutSave, burnSubtitles: Boolean) {
         val list = clips.value
         if (list.isEmpty()) return
         val first = sources.value.getOrNull(list.first().source) ?: return
-        CutScheduler.enqueue(app, CutJob(sources.value, list, mode, first.name))
+        val subs = if (burnSubtitles) subtitles.value else emptyList()
+        CutScheduler.enqueue(app, CutJob(sources.value, list, mode, first.name, subs))
         message.value = if (mode == CutSave.JOIN) "만들기 시작했어요. 다 되면 알림으로 알려 드려요(화면을 나가도 계속)."
         else "조각 ${list.size}개를 따로 만들기 시작했어요. 다 되면 알림으로 알려 드려요."
     }
@@ -190,11 +392,25 @@ class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
         val before = clips.value
         val after = f(before)
         if (after == before) return
-        history.addLast(before)
-        while (history.size > 50) history.removeFirst()
+        remember()
         clips.value = after
         canUndo.value = true
         saveSoon()
+    }
+
+    private fun changeSubs(f: (List<CutSubtitle>) -> List<CutSubtitle>) {
+        val before = subtitles.value
+        val after = f(before)
+        if (after == before) return
+        remember()
+        subtitles.value = after
+        canUndo.value = true
+        saveSoon()
+    }
+
+    private fun remember() {
+        history.addLast(Snap(clips.value, subtitles.value))
+        while (history.size > 50) history.removeFirst()
     }
 
     /** 지금 편집을 저장할 모양. 아직 아무것도 넣지 않았으면 null. */
@@ -210,6 +426,8 @@ class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
             positionMs = lastPositionMs,
             markStartMs = markStart.value,
             markEndMs = markEnd.value,
+            subtitles = subtitles.value,
+            subtitleJobs = subtitleJobs.value,
             updatedAt = System.currentTimeMillis(),
         )
     }

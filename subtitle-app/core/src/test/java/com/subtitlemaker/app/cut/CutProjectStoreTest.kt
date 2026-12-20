@@ -21,6 +21,26 @@ class CutProjectStoreTest {
         assertEquals(p, CutProjectStore(tmp.root).load(7))
     }
 
+    @Test fun subtitlesAndJobs_areKept() {
+        val store = CutProjectStore(tmp.root)
+        val p = project(8, 100).copy(
+            sources = listOf(a.copy(sizeBytes = 99, modifiedAt = 5, takenAt = 6)),
+            subtitles = listOf(CutSubtitle(0, 100, 900, "안녕")),
+            subtitleJobs = mapOf(0 to 42L),
+        )
+        store.save(p)
+        assertEquals(p, store.load(8))
+    }
+
+    @Test fun oldFileWithoutNewFields_stillLoads() {
+        java.io.File(tmp.root, "cut-9.json").writeText(
+            """{"id":9,"title":"t","sources":[{"uri":"u","name":"n","durationMs":1000,"width":2,"height":2}],"clips":[{"source":0,"startMs":0,"endMs":1000}]}""",
+        )
+        val p = CutProjectStore(tmp.root).load(9)!!
+        assertEquals(emptyList<CutSubtitle>(), p.subtitles)
+        assertEquals(0L, p.sources[0].sizeBytes)
+    }
+
     @Test fun list_newestFirst() {
         val store = CutProjectStore(tmp.root)
         store.save(project(1, 100, "하나"))

@@ -16,6 +16,10 @@ data class CutProject(
     val markStartMs: Long? = null,
     val markEndMs: Long? = null,
     val updatedAt: Long = 0,
+    /** 자막(원본 동영상 시각). */
+    val subtitles: List<CutSubtitle> = emptyList(),
+    /** 자동 자막을 만드는 중인 받아쓰기 작업: 동영상 번호 → 작업 번호. */
+    val subtitleJobs: Map<Int, Long> = emptyMap(),
 ) {
     val totalMs: Long get() = CutTimeline.total(clips)
 
