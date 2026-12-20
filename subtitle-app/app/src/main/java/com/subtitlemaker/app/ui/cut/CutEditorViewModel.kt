@@ -11,6 +11,7 @@ import com.subtitlemaker.app.App
 import com.subtitlemaker.app.capture.FrameReader
 import com.subtitlemaker.app.cut.CutClip
 import com.subtitlemaker.app.cut.CutJob
+import com.subtitlemaker.app.cut.CutProject
 import com.subtitlemaker.app.cut.CutSave
 import com.subtitlemaker.app.cut.CutScheduler
 import com.subtitlemaker.app.cut.CutSource
@@ -20,8 +21,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 동영상 편집기(컷편집·나누기·순서 바꾸기·이어붙이기). 편집 내용은 이 화면에 있는 동안만 남는다. */
-class CutEditorViewModel(private val app: App) : ViewModel() {
+/**
+ * 동영상 편집기(컷편집·나누기·순서 바꾸기·이어붙이기). 바꿀 때마다 저절로 저장해서([CutProjectStore]) 나중에 이어서 고칠 수 있다.
+ * [projectId]가 null이면 새 편집(처음 동영상을 넣을 때 저장을 시작한다).
+ */
+class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
     val sources = MutableStateFlow<List<CutSource>>(emptyList())
     val clips = MutableStateFlow<List<CutClip>>(emptyList())
 
@@ -35,6 +39,45 @@ class CutEditorViewModel(private val app: App) : ViewModel() {
 
     private val history = ArrayDeque<List<CutClip>>()
     private val thumbs = LruCache<String, Bitmap>(60)
+
+    private var id: Long? = projectId
+    val title = MutableStateFlow("동영상 편집")
+
+    /** 불러온 편집에서 보던 위치. 화면이 처음 한 번 그 자리로 간다. */
+    val startPositionMs = MutableStateFlow<Long?>(null)
+
+    /** 불러왔는데 지금은 읽을 수 없는 동영상(지웠거나 옮김) 이름. */
+    val missing = MutableStateFlow<List<String>>(emptyList())
+
+    @Volatile private var lastPositionMs = 0L
+    private var saveJob: kotlinx.coroutines.Job? = null
+
+    init {
+        if (projectId != null) {
+            viewModelScope.launch {
+                loading.value = true
+                val p = withContext(Dispatchers.IO) { app.cutProjects.load(projectId) }
+                if (p == null) {
+                    id = null
+                    message.value = "저장한 편집을 찾지 못했어요. 새로 시작해요."
+                } else {
+                    title.value = p.title
+                    sources.value = p.sources
+                    clips.value = p.clips
+                    markStart.value = p.markStartMs
+                    markEnd.value = p.markEndMs
+                    lastPositionMs = p.positionMs
+                    startPositionMs.value = p.positionMs
+                    missing.value = withContext(Dispatchers.IO) {
+                        p.clips.map { it.source }.distinct().mapNotNull { i -> p.sources.getOrNull(i) }
+                            .filter { s -> FrameReader.open(app, Uri.parse(s.uri))?.use { true } != true }
+                            .map { it.name }
+                    }
+                }
+                loading.value = false
+            }
+        }
+    }
 
     /** 고른 동영상들을 뒤에 붙인다(고른 순서대로). 읽을 수 없는 것은 건너뛰고 알려 준다. */
     fun add(uris: List<Uri>) {
@@ -77,15 +120,30 @@ class CutEditorViewModel(private val app: App) : ViewModel() {
 
     fun markStartAt(ms: Long) {
         markStart.value = ms
+        saveSoon()
     }
 
     fun markEndAt(ms: Long) {
         markEnd.value = ms
+        saveSoon()
     }
 
     fun clearMarks() {
         markStart.value = null
         markEnd.value = null
+        saveSoon()
+    }
+
+    /** 화면이 보던 위치를 알려 준다(다음에 열 때 그 자리로). */
+    fun rememberPosition(ms: Long) {
+        lastPositionMs = ms
+    }
+
+    /** 화면을 나갈 때: 보던 위치까지 바로 저장한다(작은 파일이라 바로 쓴다: 목록 화면이 곧바로 새 내용을 읽도록). */
+    fun saveNow() {
+        saveJob?.cancel()
+        val p = snapshot() ?: return
+        runCatching { app.cutProjects.save(p) }
     }
 
     /** 표시한 구간을 지운다. */
@@ -105,6 +163,7 @@ class CutEditorViewModel(private val app: App) : ViewModel() {
         val last = history.removeLastOrNull() ?: return
         clips.value = last
         canUndo.value = history.isNotEmpty()
+        saveSoon()
     }
 
     /** 맡긴다. 만드는 일은 백그라운드에서(알림으로 진행·결과). */
@@ -135,6 +194,38 @@ class CutEditorViewModel(private val app: App) : ViewModel() {
         while (history.size > 50) history.removeFirst()
         clips.value = after
         canUndo.value = true
+        saveSoon()
+    }
+
+    /** 지금 편집을 저장할 모양. 아직 아무것도 넣지 않았으면 null. */
+    private fun snapshot(): CutProject? {
+        if (sources.value.isEmpty()) return null
+        val pid = id ?: System.currentTimeMillis().also { id = it }
+        if (title.value == "동영상 편집") title.value = CutProject.titleFrom(sources.value)
+        return CutProject(
+            id = pid,
+            title = title.value,
+            sources = sources.value,
+            clips = clips.value,
+            positionMs = lastPositionMs,
+            markStartMs = markStart.value,
+            markEndMs = markEnd.value,
+            updatedAt = System.currentTimeMillis(),
+        )
+    }
+
+    /** 잇달아 바꿀 때 한 번만 쓰도록 잠깐 기다렸다가 저장한다. */
+    private fun saveSoon() {
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(400)
+            val p = snapshot() ?: return@launch
+            try {
+                withContext(Dispatchers.IO) { app.cutProjects.save(p) }
+            } catch (e: java.io.IOException) {
+                message.value = "편집 내용을 저장하지 못했어요: ${e.message}"
+            }
+        }
     }
 
     private fun nameOf(uri: Uri): String = runCatching {

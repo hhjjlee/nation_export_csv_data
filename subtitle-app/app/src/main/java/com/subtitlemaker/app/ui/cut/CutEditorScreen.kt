@@ -84,9 +84,11 @@ import kotlinx.coroutines.delay
 
 /** 첫 화면의 "동영상 편집": 여러 동영상을 골라 자르고(구간 지우기·나누기), 순서를 바꾸고, 이어서 저장한다. */
 @Composable
-fun CutEditorScreen(onBack: () -> Unit) {
+fun CutEditorScreen(projectId: Long?, onBack: () -> Unit) {
     val context = LocalContext.current
-    val vm: CutEditorViewModel = viewModel { CutEditorViewModel(context.app) }
+    val vm: CutEditorViewModel = viewModel(key = "cut-$projectId") { CutEditorViewModel(context.app, projectId) }
+    val title by vm.title.collectAsStateWithLifecycle()
+    val missing by vm.missing.collectAsStateWithLifecycle()
     val sources by vm.sources.collectAsStateWithLifecycle()
     val clips by vm.clips.collectAsStateWithLifecycle()
     val markStart by vm.markStart.collectAsStateWithLifecycle()
@@ -108,7 +110,10 @@ fun CutEditorScreen(onBack: () -> Unit) {
 
     // 조각이 바뀌면 재생 목록을 다시 만들고, 보던 자리(결과 동영상 위의 시각)로 돌아간다.
     LaunchedEffect(clips, sources) {
-        val keep = position.coerceAtMost(total)
+        // 불러온 편집이면 처음 한 번은 지난번에 보던 자리로.
+        val resume = if (clips.isNotEmpty()) vm.startPositionMs.value?.also { vm.startPositionMs.value = null } else null
+        val keep = (resume ?: position).coerceAtMost(total)
+        position = keep
         player.setMediaItems(clips.map { mediaItem(sources, it) })
         player.prepare()
         CutTimeline.locate(clips, keep)?.let { player.seekTo(it.index, it.offsetMs) }
@@ -118,7 +123,10 @@ fun CutEditorScreen(onBack: () -> Unit) {
         while (true) {
             val list = latestClips
             val idx = player.currentMediaItemIndex
-            if (idx in list.indices) position = CutTimeline.startOf(list, idx) + player.currentPosition
+            if (idx in list.indices && player.playbackState != androidx.media3.common.Player.STATE_IDLE) {
+                position = CutTimeline.startOf(list, idx) + player.currentPosition
+                vm.rememberPosition(position)
+            }
             playing = player.isPlaying
             delay(100)
         }
@@ -126,6 +134,23 @@ fun CutEditorScreen(onBack: () -> Unit) {
     fun seek(ms: Long) {
         CutTimeline.locate(clips, ms)?.let { player.seekTo(it.index, it.offsetMs) }
         position = ms.coerceIn(0, total)
+        vm.rememberPosition(position)
+    }
+
+    // 앱을 내리거나 화면을 나가면 보던 위치까지 바로 저장한다.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                player.pause()
+                vm.saveNow()
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            vm.saveNow()
+        }
     }
 
     LaunchedEffect(message) {
@@ -138,7 +163,7 @@ fun CutEditorScreen(onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("동영상 편집") },
+                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") } },
                 actions = {
                     TextButton(onClick = vm::undo, enabled = canUndo) { Text("되돌리기") }
@@ -171,6 +196,21 @@ fun CutEditorScreen(onBack: () -> Unit) {
                 if (loading) CircularProgressIndicator()
             }
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (missing.isNotEmpty()) {
+                    item {
+                        Card(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                        ) {
+                            Text(
+                                "찾을 수 없는 동영상이 있어요: ${missing.joinToString(", ")}. 지웠거나 옮겼으면 그 조각은 재생·저장되지 않아요. 휴지통으로 빼고 ＋로 다시 넣어 주세요.",
+                                Modifier.padding(12.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                    }
+                }
                 item {
                     Column(Modifier.padding(horizontal = 16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -278,7 +318,7 @@ private fun Empty(modifier: Modifier, loading: Boolean, onPick: () -> Unit) {
         Icon(AppIcons.Cut, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
         Text("동영상을 골라 자르고 이어 붙여요", style = MaterialTheme.typography.titleMedium)
         Text(
-            "여러 개를 고르면 고른 순서대로 이어져요. 필요 없는 부분을 지우고, 나누고, 순서를 바꾼 뒤 한 편으로 또는 조각마다 저장해요. 원본은 그대로 둬요.",
+            "여러 개를 고르면 고른 순서대로 이어져요. 필요 없는 부분을 지우고, 나누고, 순서를 바꾼 뒤 한 편으로 또는 조각마다 저장해요. 원본은 그대로 둬요. 편집 내용은 저절로 저장돼서 나중에 이어서 고칠 수 있어요.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

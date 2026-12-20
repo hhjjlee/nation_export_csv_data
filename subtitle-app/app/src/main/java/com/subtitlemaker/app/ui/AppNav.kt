@@ -41,7 +41,7 @@ fun AppNav(openJob: Long?, onOpenJobHandled: () -> Unit) {
             HomeScreen(
                 onOpenJob = { nav.navigate("job/$it") },
                 onOpenSettings = { nav.navigate("settings") },
-                onOpenCutter = { nav.navigate("cut") },
+                onOpenCutter = { nav.navigate("cuts") },
                 onOpenJobAt = { id, ms -> nav.navigate("job/$id?t=$ms") },
             )
         }
@@ -54,7 +54,17 @@ fun AppNav(openJob: Long?, onOpenJobHandled: () -> Unit) {
             JobRoute(id, t, onBack = { nav.popBackStack() }, onOpenSettings = { nav.navigate("settings") })
         }
         composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, onOpenSubtitleStyle = { nav.navigate("settings/subtitle") }, onOpenRules = { nav.navigate("settings/rules") }) }
-        composable("cut") { com.subtitlemaker.app.ui.cut.CutEditorScreen(onBack = { nav.popBackStack() }) }
+        composable("cuts") {
+            com.subtitlemaker.app.ui.cut.CutProjectsScreen(
+                onOpen = { nav.navigate("cut/$it") },
+                onNew = { nav.navigate("cut/-1") },
+                onBack = { nav.popBackStack() },
+            )
+        }
+        composable("cut/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+            val id = entry.arguments?.getLong("id")?.takeIf { it >= 0 }
+            com.subtitlemaker.app.ui.cut.CutEditorScreen(id, onBack = { nav.popBackStack() })
+        }
         composable("settings/rules") { RulesScreen(onBack = { nav.popBackStack() }) }
         composable("settings/subtitle") { SubtitleStyleScreen(onBack = { nav.popBackStack() }) }
     }

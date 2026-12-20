@@ -26,6 +26,7 @@ class App : Application() {
     val outputs: JobOutputs by lazy { JobOutputs(File(filesDir, "job-outputs.txt")) }
     val sync: SyncFiles by lazy { SyncFiles(File(filesDir, "sync")) }
     val pendingDeletes: com.subtitlemaker.app.export.PendingDeletes by lazy { com.subtitlemaker.app.export.PendingDeletes(File(filesDir, "pending-deletes.txt")) }
+    val cutProjects: com.subtitlemaker.app.cut.CutProjectStore by lazy { com.subtitlemaker.app.cut.CutProjectStore(File(filesDir, "cut-projects")) }
     val thumbnails: com.subtitlemaker.app.ui.thumb.Thumbnails by lazy { com.subtitlemaker.app.ui.thumb.Thumbnails(this) }
 
     override fun onCreate() {
