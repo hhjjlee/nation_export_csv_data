@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(subtitle_whisper LANGUAGES C CXX)
+project(subtitle_native LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,3 +25,19 @@ add_library(subtitle_whisper SHARED whisper_jni.cpp)
 target_link_libraries(subtitle_whisper PRIVATE whisper log android)
 target_compile_options(subtitle_whisper PRIVATE -fvisibility=hidden)
 target_link_options(subtitle_whisper PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
+
+# 소리 꺼내기 마지막 방법: 작은 FFmpeg(소리만, LGPL)로 WMA 같은 형식을 푼다.
+# FFmpeg 정적 라이브러리는 Gradle의 buildFfmpeg 작업이 ffaudio/build-ffmpeg.sh로 만들어 FFAUDIO_DIR에 둔다.
+if(NOT FFAUDIO_DIR)
+    message(FATAL_ERROR "FFAUDIO_DIR is not set (run the buildFfmpeg Gradle task)")
+endif()
+set(FF ${FFAUDIO_DIR}/${ANDROID_ABI})
+foreach(lib avformat avcodec swresample avutil)
+    add_library(ff_${lib} STATIC IMPORTED)
+    set_target_properties(ff_${lib} PROPERTIES IMPORTED_LOCATION ${FF}/lib/lib${lib}.a)
+endforeach()
+add_library(subtitle_ffaudio SHARED ffaudio/ffaudio.c ffaudio/ffaudio_jni.c)
+target_include_directories(subtitle_ffaudio PRIVATE ${FF}/include)
+target_link_libraries(subtitle_ffaudio PRIVATE ff_avformat ff_avcodec ff_swresample ff_avutil m)
+target_compile_options(subtitle_ffaudio PRIVATE -fvisibility=default)
+target_link_options(subtitle_ffaudio PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,-Bsymbolic)

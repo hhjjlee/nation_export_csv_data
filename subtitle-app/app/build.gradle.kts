@@ -7,6 +7,9 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// 소리 꺼내기용 작은 FFmpeg(소리만). 저장소 밖(.ffmpeg-android, git에 넣지 않음)에 한 번 만들어 두고 다시 쓴다.
+val ffmpegDir = rootProject.layout.projectDirectory.dir(".ffmpeg-android")
+
 android {
     namespace = "com.subtitlemaker.app"
     compileSdk {
@@ -19,8 +22,8 @@ android {
         applicationId = "com.subtitlemaker.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 26
-        versionName = "1.0.25"
+        versionCode = 27
+        versionName = "1.0.26"
         // 앱 이름(홈 화면·앱 안 제목): "동영상자막생성기-v" + 버전. 버전을 올리면 이름도 함께 바뀐다.
         resValue("string", "app_name", "동영상자막생성기-v$versionName")
         ndk {
@@ -34,6 +37,15 @@ android {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
             version = "4.1.2"
+        }
+    }
+
+    defaultConfig {
+        externalNativeBuild {
+            cmake {
+                // 소리 꺼내기용 FFmpeg(buildFfmpeg 작업이 만든다).
+                arguments += "-DFFAUDIO_DIR=${ffmpegDir.asFile.absolutePath}"
+            }
         }
     }
 
@@ -116,3 +128,19 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
 }
+
+// FFmpeg 소스를 내려받아(SHA-256 확인) arm64 정적 라이브러리로 만든다. 이미 있으면 바로 끝난다.
+val buildFfmpeg by tasks.registering(Exec::class) {
+    val script = file("src/main/cpp/ffaudio/build-ffmpeg.sh")
+    val sdkDir = androidComponents.sdkComponents.sdkDirectory
+    val ndkVersion = android.ndkVersion
+    val out = ffmpegDir.dir("arm64-v8a").asFile
+    inputs.file(script)
+    outputs.dir(out)
+    executable = "bash"
+    doFirst {
+        args(script.absolutePath, sdkDir.get().asFile.resolve("ndk/$ndkVersion").absolutePath, out.absolutePath)
+    }
+}
+tasks.matching { it.name.startsWith("configureCMake") || it.name.startsWith("buildCMake") || it.name.startsWith("generateJsonModel") }
+    .configureEach { dependsOn(buildFfmpeg) }

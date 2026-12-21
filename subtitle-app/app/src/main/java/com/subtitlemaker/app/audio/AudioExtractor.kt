@@ -37,7 +37,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 2) MPEG-TS·MPEG-PS면(목차가 없거나, 앞에 다른 데이터가 붙었거나, H.264+AAC PS처럼 분석기가 모르는 조합이라 못 읽어도)
  *    소리 패킷을 직접 골라 꺼내 디코드하고, AVI면(뒤가 잘렸거나 중간이 0으로 채워져 기본 분석기가 앞 몇 초만 내놓아도)
  *    소리 청크를 처음부터 끝까지 직접 꺼내 디코드하고,
- * 3) 그래도 소리를 못 얻으면 Media3(ExoPlayer와 같은 분석기)로 다시 디코드한다.
+ * 3) 그래도 소리를 못 얻으면 Media3(ExoPlayer와 같은 분석기)로 다시 디코드하고,
+ * 4) 마지막으로 앱에 넣은 FFmpeg(소리만)로 푼다(WMV의 WMA처럼 휴대폰에 디코더가 없는 형식).
  * 모두 실패하면 찾은 트랙과 방법별 실패 이유를 담아 [NoAudioTrackException]을 던진다.
  */
 class AudioExtractor(private val context: Context) {
@@ -83,12 +84,17 @@ class AudioExtractor(private val context: Context) {
             stream?.let { kind ->
                 AudioAttempt("$kind 직접 분리") { write, progress -> decodeSalvagedAudio(video, kind, salvageNotes, write, progress) }
             },
-        ) + AudioAttempt("Media3") { write, progress -> Media3AudioDecoder(context).decode(video, write, progress) }
+        ) + AudioAttempt("Media3") { write, progress -> Media3AudioDecoder(context).decode(video, write, progress) } +
+            // 마지막 방법: 앱에 넣은 FFmpeg(소리만). WMV/ASF의 WMA처럼 휴대폰에 디코더가 없는 형식도 푼다.
+            AudioAttempt("FFmpeg") { write, progress -> FfmpegAudio.decode(video, write, progress) }
         // 손상된(또는 재편집된) 일부 MP4는 기본 분석기가 오디오 트랙 길이를 못 읽거나 짧게 읽는다.
         // 플레이어(ExoPlayer)가 실제로 읽는 재생 길이를 함께 후보로 줘서, 그런 파일에서도 "끝까지 꺼냈는지"를 제대로 판단한다.
         val playerDurationUs = probeContainerDurationUs(video)
         if (playerDurationUs != null) notes += "영상 길이(플레이어 기준): ${seconds(playerDurationUs)}"
-        val expected = AudioAttempts.expectedSamples(tracks.durationsUs + listOfNotNull(playerDurationUs, spanUs))
+        // 플레이어도 못 여는 형식(WMV 등)이면 FFmpeg가 읽은 컨테이너 길이로 "끝까지 꺼냈는지" 판단한다.
+        val ffmpegDurationUs = if (playerDurationUs == null && spanUs == null) FfmpegAudio.durationUs(video) else null
+        if (ffmpegDurationUs != null) notes += "영상 길이(FFmpeg 기준): ${seconds(ffmpegDurationUs)}"
+        val expected = AudioAttempts.expectedSamples(tracks.durationsUs + listOfNotNull(playerDurationUs, spanUs, ffmpegDurationUs))
             ?: AudioAttempts.samplesForFileSize(video.length()).takeIf { it >= AudioAttempts.MIN_SAMPLES }?.also {
                 notes += "영상 길이를 알 수 없어 파일 크기로 최소 ${seconds(it * 1_000_000 / TARGET_RATE)}로 잡았어요"
             }
