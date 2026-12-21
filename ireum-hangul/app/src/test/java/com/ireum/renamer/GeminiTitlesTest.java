@@ -1,0 +1,113 @@
+package com.ireum.renamer;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import org.json.JSONObject;
+import org.junit.Test;
+
+public class GeminiTitlesTest {
+    @Test public void requestBody_carriesThePhotoAndAskForJson() throws Exception {
+        JSONObject body = new JSONObject(GeminiTitles.requestBody("QUJD", "image/jpeg"));
+        JSONObject part = body.getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0);
+        assertEquals("QUJD", part.getJSONObject("inlineData").getString("data"));
+        assertEquals("image/jpeg", part.getJSONObject("inlineData").getString("mimeType"));
+        JSONObject config = body.getJSONObject("generationConfig");
+        assertEquals("application/json", config.getString("responseMimeType"));
+        // 오래전부터 지원되는 responseSchema(대문자 형식)를 쓴다.
+        assertEquals("OBJECT", config.getJSONObject("responseSchema").getString("type"));
+        assertEquals("STRING", config.getJSONObject("responseSchema").getJSONObject("properties")
+                .getJSONObject("title").getString("type"));
+        assertTrue(body.getJSONObject("systemInstruction").toString().contains("한국어"));
+    }
+
+    @Test public void parseTitle_readsTheAnswerAndIgnoresThoughts() throws Exception {
+        String raw = "{\"candidates\":[{\"content\":{\"parts\":["
+                + "{\"thought\":true,\"text\":\"생각 중\"},"
+                + "{\"text\":\"{\\\"title\\\":\\\"해변 노을\\\"}\"}]},\"finishReason\":\"STOP\"}]}";
+        assertEquals("해변 노을", GeminiTitles.parseTitle(raw));
+    }
+
+    @Test public void parseTitle_cleansTheTitleForAFileName() throws Exception {
+        assertEquals("가족 모임", GeminiTitles.parseTitle(answer("  가족/모임. ")));
+        assertEquals("강아지 산책", GeminiTitles.parseTitle(answer("\"강아지: 산책\"")));
+        assertTrue(GeminiTitles.parseTitle(answer("가".repeat(100))).length() <= GeminiTitles.MAX_TITLE);
+    }
+
+    @Test public void parseTitle_rejectsBlockedOrEmptyAnswers() {
+        for (String raw : new String[] {
+                "{\"promptFeedback\":{\"blockReason\":\"SAFETY\"}}",
+                "{\"candidates\":[{\"finishReason\":\"SAFETY\"}]}",
+                "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"{\\\"title\\\":\\\"  \\\"}\"}]}}]}",
+                "not json"}) {
+            try {
+                GeminiTitles.parseTitle(raw);
+                fail("받아들이면 안 되는 응답: " + raw);
+            } catch (GeminiTitles.Failure expected) {
+                assertFalse(expected.getMessage().isEmpty());
+            } catch (Exception other) {
+                fail("GeminiTitles.Failure여야 해요: " + other);
+            }
+        }
+    }
+
+    @Test public void keyAndQuotaErrors_stopTheWholeBatch() {
+        String badKey = "{\"error\":{\"code\":400,\"message\":\"API key not valid. Please pass a valid API key.\","
+                + "\"status\":\"INVALID_ARGUMENT\",\"details\":[{\"reason\":\"API_KEY_INVALID\"}]}}";
+        GeminiTitles.Failure key = GeminiTitles.failure(400, badKey);
+        assertTrue(key.stopsBatch);
+        assertTrue(key.getMessage().contains("키"));
+        assertTrue(GeminiTitles.failure(401, "").stopsBatch);
+        assertTrue(GeminiTitles.failure(403, "").stopsBatch);
+        GeminiTitles.Failure quota = GeminiTitles.failure(429, "");
+        assertTrue(quota.stopsBatch);
+        assertTrue(quota.retryLater);
+        assertTrue(quota.getMessage().contains("한도"));
+        assertTrue(GeminiTitles.failure(404, "").stopsBatch);
+    }
+
+    @Test public void onePhotoErrors_doNotStopTheBatch() {
+        String badImage = "{\"error\":{\"code\":400,\"message\":\"Unable to process input image.\","
+                + "\"status\":\"INVALID_ARGUMENT\"}}";
+        GeminiTitles.Failure image = GeminiTitles.failure(400, badImage);
+        assertFalse(image.stopsBatch);
+        assertFalse(image.getMessage().contains("키"));
+        GeminiTitles.Failure server = GeminiTitles.failure(503, "");
+        assertFalse(server.stopsBatch);
+        assertTrue(server.getMessage().contains("잠시"));
+        assertNull(GeminiTitles.failure(200, ""));
+    }
+
+    @Test public void errorMessages_neverRepeatWhatTheServerSaid() {
+        String echo = "{\"error\":{\"message\":\"key AIzaSECRETSECRETSECRET is wrong\"}}";
+        for (int status : new int[] {400, 401, 403, 404, 429, 500}) {
+            assertFalse(GeminiTitles.failure(status, echo).getMessage().contains("AIza"));
+        }
+    }
+
+    @Test public void apiKey_mustBeAHeaderSafeToken() {
+        assertTrue(GeminiTitles.validKey("AIzaSyA-1234567890abcdefghijklmnopqrstu"));
+        assertFalse(GeminiTitles.validKey(""));
+        assertFalse(GeminiTitles.validKey("short"));
+        assertFalse(GeminiTitles.validKey("AIza with space 1234567890abcdefghijklmnopq"));
+        assertFalse(GeminiTitles.validKey("AIza1234567890abcdefghijklmnopqrstu\nx"));
+    }
+
+    @Test public void photoExtensions_areRecognizedCaseInsensitively() {
+        assertTrue(GeminiTitles.isPhoto("IMG_1.JPG"));
+        assertTrue(GeminiTitles.isPhoto("a.heic"));
+        assertTrue(GeminiTitles.isPhoto("a.webp"));
+        assertFalse(GeminiTitles.isPhoto("report.pdf"));
+        assertFalse(GeminiTitles.isPhoto("noextension"));
+    }
+
+    private static String answer(String title) throws Exception {
+        String inner = new JSONObject().put("title", title).toString();
+        return new JSONObject().put("candidates", new org.json.JSONArray().put(new JSONObject()
+                .put("content", new JSONObject().put("parts", new org.json.JSONArray()
+                        .put(new JSONObject().put("text", inner)))))).toString();
+    }
+}

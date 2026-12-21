@@ -33,9 +33,27 @@ public class TitleMemoryTest {
         assertNull(memory.recall("Invoice_20240102", "en"));
     }
 
-    @Test public void cameraCodes_generalizeToo() {
+    @Test public void cameraAndScreenshotNames_areRememberedForThatFileOnly() {
+        // 기기가 붙인 이름은 내용을 말해 주지 않는다. 한 장을 고쳤다고 모든 카메라 사진에 같은 이름을 붙이면 안 된다.
         memory.remember("DSC00123", "", "우리 강아지_00123");
-        assertEquals("우리 강아지_00999", memory.recall("DSC00999", ""));
+        assertEquals("우리 강아지_00123", memory.recall("DSC00123", ""));
+        assertNull(memory.recall("DSC00999", ""));
+        memory.remember("Screenshot_20240101-120000", "en", "은행 이체 확인_20240101-120000");
+        assertNull(memory.recall("Screenshot_20240102-090000", "en"));
+        memory.remember("スクリーンショット 2024-01-01", "ja", "지도 2024-01-01");
+        assertNull(memory.recall("スクリーンショット 2024-01-02", "ja"));
+    }
+
+    @Test public void storedKeys_useOnlyCharactersTheSettingsFileCanHold() {
+        memory.remember("Receipt_20240101", "en", "영수증_20240101");
+        memory.remember("Family Dinner", "en", "가족 저녁 식사");
+        memory.add("Grandma House", "외갓집");
+        assertEquals(3, data.size());
+        for (String key : data.keySet()) {
+            for (char c : key.toCharArray()) {
+                assertTrue("제어 문자가 들어간 키", c == '\n' || c >= 0x20);
+            }
+        }
     }
 
     @Test public void changedNumbers_areRememberedForThatNameOnly() {

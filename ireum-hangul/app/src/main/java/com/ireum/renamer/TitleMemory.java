@@ -9,7 +9,7 @@ import java.util.Map;
 /**
  * 사용자가 고친 이름을 기억해 두었다가 같은 제목에 다시 쓴다.
  *
- * 번호·날짜가 붙은 이름은 제목만 기억한다. "Receipt_20240101 → 영수증_20240101"을 한 번 고치면
+ * 번호·날짜가 붙은 이름은 제목만 기억한다(카메라·화면 캡처처럼 기기가 붙인 이름은 빼고). "Receipt_20240101 → 영수증_20240101"을 한 번 고치면
  * "Receipt_20240102"에도 "영수증_20240102"가 나온다. 번호를 바꿨거나 앞뒤가 없는 이름은 예전처럼 전체 이름 그대로 기억한다.
  * 언어가 빈 값("")인 항목은 모든 언어에 쓰이며, 사용자가 직접 넣는 "내 사전"이 여기에 저장된다.
  */
@@ -38,7 +38,9 @@ final class TitleMemory {
         }
     }
 
-    private static final char TITLE_MARK = '\u0001';
+    // 제목 단위 항목은 "언어\n\n제목", 전체 이름 항목은 "언어\n이름"이다. 줄바꿈은 이 앱이 처음부터 키에 써 온 문자라
+    // 설정 파일(XML)에 안전하게 저장된다. 다른 제어 문자는 설정 파일을 깨뜨릴 수 있어 쓰지 않는다.
+    private static final char TITLE_MARK = '\n';
     private final Store store;
 
     TitleMemory(Store store) {
@@ -72,7 +74,9 @@ final class TitleMemory {
         if (hasCounters && correctedStem.startsWith(prefix) && correctedStem.endsWith(suffix)
                 && correctedStem.length() > prefix.length() + suffix.length()) {
             String title = correctedStem.substring(prefix.length(), correctedStem.length() - suffix.length()).trim();
-            if (!title.isEmpty() && !titleText(originalStem).isEmpty()) {
+            // 기기가 붙인 이름(IMG, Screenshot …)은 내용을 말해 주지 않으므로 그 파일 이름에만 기억한다.
+            if (!title.isEmpty() && !titleText(originalStem).isEmpty()
+                    && !TitleDictionary.isGenerated(FilenameRules.title(originalStem))) {
                 store.put(titleKey(language, originalStem), title);
                 return;
             }

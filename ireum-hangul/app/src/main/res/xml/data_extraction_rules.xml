@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 안드로이드 12부터는 allowBackup=false여도 기기 간 옮기기로 앱 데이터가 복사된다.
+     API 키(ai.xml)와 이름 바꾼 기록은 다른 기기로 넘어가지 않게 한다. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="ai.xml" />
+        <exclude domain="sharedpref" path="rename_history.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="ai.xml" />
+        <exclude domain="sharedpref" path="rename_history.xml" />
+    </device-transfer>
+</data-extraction-rules>

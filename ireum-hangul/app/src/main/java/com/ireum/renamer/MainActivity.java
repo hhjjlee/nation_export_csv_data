@@ -48,7 +48,7 @@ public final class MainActivity extends Activity {
     private WorkAdapter adapter;
     private TextView count, message, empty;
     private LinearLayout sources, tools, controls, hero;
-    private Button settings, language, batch, all, share, clear, primary, other, translate, stop;
+    private Button settings, language, batch, ai, all, share, clear, primary, other, translate, stop;
     private ProgressBar progress;
     private RenameSession.Activity lastActivity;
     private String checkpoint;
@@ -193,8 +193,10 @@ public final class MainActivity extends Activity {
         tools = line();
         language = action("", BLUE, PALE, () -> SettingsDialog.language(this, session, null));
         batch = action("일괄 이름 수정", BLUE, PALE, () -> BatchRenameDialog.show(this, session));
+        ai = action("내용으로 이름 짓기", BLUE, PALE, this::nameByContent);
         equal(tools, language);
         equal(tools, batch);
+        equal(tools, ai);
         append(header, tools, 8);
         LinearLayout heading = line();
         count = label("", 17, INK, true);
@@ -289,6 +291,7 @@ public final class MainActivity extends Activity {
         language.setText("원본 · " + SettingsDialog.displayLanguage(session.language()));
         language.setEnabled(!busy);
         batch.setEnabled(!busy);
+        ai.setEnabled(!busy);
         visible(all, scoped && !busy);
         boolean completed = false;
         for (Row row : session.rows) if (row.done) { completed = true; break; }
@@ -342,6 +345,31 @@ public final class MainActivity extends Activity {
         }
         message.setText(hint);
         visible(message, hint != null);
+    }
+
+    /** 사진 내용을 보고 이름 짓기. 키가 없으면 키 입력부터 하고, 보내기 전에 몇 장을 어디로 보내는지 매번 확인한다. */
+    private void nameByContent() {
+        if (!session.hasGeminiKey()) {
+            SettingsDialog.geminiKey(this, session, this::nameByContent);
+            return;
+        }
+        List<Row> targets = session.contentTargets();
+        if (targets.isEmpty()) {
+            toast("이름을 지을 사진이 없어요. 사진을 고르거나, 이미 지은 이름은 직접 수정하세요.");
+            return;
+        }
+        boolean first = !session.aiConsent();
+        String text = "사진 " + targets.size() + "장을 줄여서 Google Gemini로 보내 이름을 지어요."
+                + (first ? "\n\n사진 내용이 Google로 전송돼요. 개인정보나 민감한 문서가 담긴 사진은 빼고 보내세요. "
+                + "원본 사진은 바뀌지 않고, 지은 이름은 미리보기에서 확인한 뒤 적용해요. 요금은 입력한 키의 Google 계정에 청구될 수 있어요." : "");
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(first ? "사진을 Google로 보내도 될까요?" : "내용으로 이름 짓기")
+                .setMessage(text)
+                .setNegativeButton("취소", null)
+                .setPositiveButton(first ? "동의하고 보내기" : "보내기", (dialog, which) -> {
+                    session.setAiConsent(true);
+                    session.nameByContent(session.contentTargets());
+                }).show();
     }
 
     private void launchConsent() {
@@ -542,5 +570,6 @@ public final class MainActivity extends Activity {
         view.setPadding(dp(left), dp(top), dp(right), dp(bottom));
     }
     private void toast(String text) { Toast.makeText(this, text, Toast.LENGTH_LONG).show(); }
+    void toastText(String text) { toast(text); }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 }

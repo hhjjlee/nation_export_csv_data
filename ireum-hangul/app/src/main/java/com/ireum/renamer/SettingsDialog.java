@@ -45,7 +45,9 @@ final class SettingsDialog {
                 "Google 언어 모델 다운로드",
                 "번역 사용량과 비용",
                 "내 규칙",
-                "수정한 번역 기억"));
+                "수정한 번역 기억",
+                "내용으로 이름 짓기 · Gemini 키 " + (session.hasGeminiKey() ? "있음" : "없음"),
+                "이름 바꾼 기록·되돌리기"));
         if (Build.VERSION.SDK_INT >= 33 && !owner.getSystemService(NotificationManager.class)
                 .areNotificationsEnabled()) {
             settings.add("백그라운드 작업 알림 켜기");
@@ -90,6 +92,12 @@ final class SettingsDialog {
                             session.titles.showCorrections(owner, session::rulesChanged);
                             break;
                         case 9:
+                            geminiKey(owner, session, null);
+                            break;
+                        case 10:
+                            HistoryDialog.show(owner, session);
+                            break;
+                        case 11:
                             enableNotifications(owner, session);
                             break;
                     }
@@ -264,6 +272,45 @@ final class SettingsDialog {
         body.requestFocus();
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
                 | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        dialog.show();
+    }
+
+    /** Gemini API 키를 입력·삭제한다. 키는 이 기기의 앱 저장소에만 두고 Google 요청 헤더로만 보낸다. */
+    static void geminiKey(MainActivity owner, RenameSession session, Runnable saved) {
+        EditText input = new EditText(owner);
+        input.setSingleLine(true);
+        input.setHint("AIza…로 시작하는 Gemini API 키");
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        LinearLayout body = new LinearLayout(owner);
+        int pad = (int) (20 * owner.getResources().getDisplayMetrics().density);
+        body.setPadding(pad, pad / 2, pad, 0);
+        body.addView(input, new LinearLayout.LayoutParams(-1, -2));
+        AlertDialog.Builder builder = new AlertDialog.Builder(owner)
+                .setTitle("Gemini API 키")
+                .setMessage("사진 내용을 보고 이름을 지을 때 쓰는 본인의 키예요. 키는 이 기기의 앱 안에만 저장되고, 사진을 보낼 때만 Google로 전송돼요. 사용 요금은 키의 Google 계정에 청구돼요.")
+                .setView(body)
+                .setNegativeButton("취소", null)
+                .setPositiveButton("저장", null);
+        if (session.hasGeminiKey()) {
+            builder.setNeutralButton("키 삭제", (dialog, which) -> {
+                session.setGeminiKey("");
+                session.setAiConsent(false);
+                session.changed();
+            });
+        }
+        AlertDialog dialog = builder.create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String key = input.getText().toString().trim();
+            if (!GeminiTitles.validKey(key)) {
+                input.setError("영문·숫자·-·_ 로 된 키를 붙여 넣어 주세요.");
+                return;
+            }
+            session.setGeminiKey(key);
+            session.changed();
+            dialog.dismiss();
+            if (saved != null) saved.run();
+        }));
         dialog.show();
     }
 
