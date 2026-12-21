@@ -49,6 +49,8 @@ class ConvertQueue(private val context: Context) {
 
     /** 지금 하는 것(번호, 진행 0~1). */
     val progress = MutableStateFlow<Pair<Long, Float>?>(null)
+    /** 지금 하는 것의 속도·남은 시간 한 줄. */
+    val status = MutableStateFlow<String?>(null)
     val results = MutableStateFlow<List<ConvertResult>>(emptyList())
     val events = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
@@ -136,7 +138,7 @@ class ConvertWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val outcome = coroutineScope {
             val notify = launch {
                 queue.progress.collect { p ->
-                    if (p?.first == task.id) ConvertNotifications.update(applicationContext, title, p.second, queue.tasks.value.size - 1)
+                    if (p?.first == task.id) ConvertNotifications.update(applicationContext, title, p.second, queue.tasks.value.size - 1, queue.status.value)
                     delay(1000)
                 }
             }
@@ -150,6 +152,7 @@ class ConvertWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         }
         queue.cancel(task.id)
         queue.progress.value = null
+        queue.status.value = null
         val result = when (outcome) {
             is ExportOutcome.Done -> ConvertResult(task, outcome.value?.first, outcome.value?.second, null)
             is ExportOutcome.Failed -> ConvertResult(task, null, null, outcome.message)
@@ -167,6 +170,7 @@ class ConvertWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     /** 결과(저장한 곳, MIME). 재생용 MP4는 앱 안에만 두므로 null. */
     private suspend fun run(task: ConvertTask, onProgress: (Float) -> Unit): Pair<Uri, String>? {
         val ctx = applicationContext
+        val queue = ctx.app.converts
         if (task.kind == ConvertKind.PLAYABLE) {
             val job = task.jobId?.let { ctx.app.store.get(it) } ?: throw IOException("작업을 찾지 못했어요.")
             PlayableCopies.ensure(ctx, job, onProgress)
@@ -197,7 +201,7 @@ class ConvertWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                         val (w, h) = info.video?.displaySize ?: (0 to 0)
                         if (Upscale.size(w, h, up) == null) throw IOException("이미 ${minOf(w, h)}p라서 ${up}p로 키울 필요가 없어요.")
                     }
-                    runner.convertVideo(local, out, info, VideoOptions(c, task.fast, up), onProgress)
+                    runner.convertVideo(local, out, info, VideoOptions(c, task.fast, up), { queue.status.value = it }, onProgress)
                     withContext(Dispatchers.IO) { MediaSaver.save(ctx, out, outName, c.mime, MediaSaver.Kind.VIDEO) } to c.mime
                 }
             }
@@ -243,7 +247,7 @@ object ConvertNotifications {
         ConvertKind.VIDEO -> "${(t.container ?: VideoContainer.MP4).ext.uppercase()}로 바꾸는 중"
     } + " · " + t.name
 
-    private fun build(context: Context, title: String, progress: Float, waiting: Int): Notification {
+    private fun build(context: Context, title: String, progress: Float, waiting: Int, status: String? = null): Notification {
         val percent = (progress * 100).toInt().coerceIn(0, 100)
         val open = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
             PendingIntent.getActivity(context, ID, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -251,7 +255,7 @@ object ConvertNotifications {
         return NotificationCompat.Builder(context, Notifications.CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle(title)
-            .setContentText((if (percent > 0) "$percent%" else "준비 중") + if (waiting > 0) " · 대기 ${waiting}개" else "")
+            .setContentText((if (percent > 0) "$percent%" else "준비 중") + (status?.let { " · $it" } ?: "") + if (waiting > 0) " · 대기 ${waiting}개" else "")
             .setProgress(100, percent, percent == 0)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -268,9 +272,9 @@ object ConvertNotifications {
         }
     }
 
-    fun update(context: Context, title: String, progress: Float, waiting: Int) {
+    fun update(context: Context, title: String, progress: Float, waiting: Int, status: String? = null) {
         if (!canNotify(context)) return
-        context.getSystemService(NotificationManager::class.java).notify(ID, build(context, title, progress, waiting))
+        context.getSystemService(NotificationManager::class.java).notify(ID, build(context, title, progress, waiting, status))
     }
 
     fun clear(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(ID)

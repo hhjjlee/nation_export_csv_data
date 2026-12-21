@@ -133,3 +133,58 @@ object FfmpegProgress {
         }
     }
 }
+
+/**
+ * ffmpeg가 멈췄는지 본다: -progress 출력의 장 수·시간·크기가 [limitMs] 동안 그대로면 멈춘 것
+ * (하드웨어 인코더가 대답하지 않을 때 ffmpeg는 같은 값만 되풀이해 적는다).
+ */
+class FfmpegStall(private val limitMs: Long, startMs: Long) {
+    private val last = HashMap<String, String>()
+    private var changedAt = startMs
+
+    fun onLine(line: String, nowMs: Long) {
+        val eq = line.indexOf('=')
+        if (eq <= 0) return
+        val key = line.substring(0, eq)
+        if (key !in WATCHED) return
+        val value = line.substring(eq + 1).trim()
+        val before = last.put(key, value)
+        // 처음 본 값이 0이면 아직 아무것도 만들지 못한 것이다.
+        if (before != value && !(before == null && value.trimStart('0', '.').isEmpty())) changedAt = nowMs
+    }
+
+    fun stalled(nowMs: Long) = nowMs - changedAt > limitMs
+
+    private companion object {
+        val WATCHED = setOf("frame", "out_time_us", "total_size")
+    }
+}
+
+/** 진행 상태 한 줄: "1초에 3.3장 · 약 1시간 23분 남음". 아직 모르면 null. */
+class FfmpegStatus(private val durationUs: Long) {
+    private var fps = 0.0
+    private var speed = 0.0
+    private var outUs = 0L
+
+    fun onLine(line: String) {
+        when {
+            line.startsWith("fps=") -> fps = line.substring(4).trim().toDoubleOrNull() ?: 0.0
+            line.startsWith("speed=") -> speed = line.substring(6).trim().removeSuffix("x").toDoubleOrNull() ?: 0.0
+            line.startsWith("out_time_us=") -> outUs = line.substring(12).trim().toLongOrNull() ?: outUs
+        }
+    }
+
+    fun text(): String? {
+        val parts = mutableListOf<String>()
+        if (fps > 0) parts += "1초에 ${"%.1f".format(java.util.Locale.US, fps)}장"
+        if (speed > 0 && durationUs > 0 && outUs > 0) {
+            val left = ((durationUs - outUs).coerceAtLeast(0) / 1_000_000.0 / speed).toLong()
+            parts += when {
+                left < 60 -> "1분 안에 끝나요"
+                left < 3600 -> "약 ${left / 60}분 남음"
+                else -> "약 ${left / 3600}시간 ${left % 3600 / 60}분 남음"
+            }
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    }
+}

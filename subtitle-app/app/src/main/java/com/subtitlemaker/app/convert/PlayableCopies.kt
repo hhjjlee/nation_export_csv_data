@@ -55,7 +55,7 @@ object PlayableCopies {
         target.parentFile?.mkdirs()
         val tmp = File(target.parentFile, "${job.id}.tmp.mp4")
         try {
-            FfmpegRunner(context).convertVideo(src, tmp, info, VideoOptions(VideoContainer.MP4, fast = true), onProgress)
+            FfmpegRunner(context).convertVideo(src, tmp, info, VideoOptions(VideoContainer.MP4, fast = true), onProgress = onProgress)
             if (!tmp.renameTo(target)) throw IOException("재생용 동영상을 저장하지 못했어요.")
         } finally {
             tmp.delete()

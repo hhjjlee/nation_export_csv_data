@@ -76,6 +76,7 @@ fun ToolsScreen(onBack: () -> Unit, onOpenJobRename: () -> Unit, onOpenFolderRen
     val queue = context.app.converts
     val tasks by queue.tasks.collectAsStateWithLifecycle()
     val progress by queue.progress.collectAsStateWithLifecycle()
+    val status by queue.status.collectAsStateWithLifecycle()
     val results by queue.results.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -162,7 +163,13 @@ fun ToolsScreen(onBack: () -> Unit, onOpenJobRename: () -> Unit, onOpenFolderRen
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(ConvertNotifications.title(t), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                                    if (p != null) {
+                                        LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                                        Text(
+                                            "${(p * 100).toInt()}%" + (status?.let { " · $it" } ?: if (p == 0f) " · 준비 중(인코더가 안 되면 45초 뒤 다른 방법으로 넘어가요)" else ""),
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                    }
                                     else Text("기다리는 중", style = MaterialTheme.typography.labelSmall)
                                 }
                                 TextButton(onClick = { queue.cancel(t.id) }) { Text("취소") }

@@ -16,14 +16,24 @@ import kotlin.coroutines.resumeWithException
  * 코루틴을 취소하면 프로세스를 끝낸다. 실패하면 오류 출력의 끝부분을 사람이 읽을 말로 바꿔 [FfmpegException]으로 알린다.
  */
 class FfmpegRunner(private val context: Context) {
-    class FfmpegException(message: String, val stderr: String) : IOException(message)
+    open class FfmpegException(message: String, val stderr: String) : IOException(message)
+
+    /** 한동안 한 장도 만들지 못했다(하드웨어 인코더가 대답하지 않음). */
+    class StalledException : FfmpegException("인코더가 대답하지 않아 멈췄어요.", "")
 
     private val libDir get() = context.applicationInfo.nativeLibraryDir
     private val binary get() = File(libDir, "libffmpeg.so")
 
     val available: Boolean get() = binary.canExecute() || binary.isFile
 
-    suspend fun run(args: List<String>, durationUs: Long, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
+    /** [onStatus]: "1초에 3.3장 · 약 20분 남음" 같은 한 줄. [stallMs] 동안 아무것도 만들지 못하면 [StalledException]. */
+    suspend fun run(
+        args: List<String>,
+        durationUs: Long,
+        onProgress: (Float) -> Unit,
+        onStatus: (String?) -> Unit = {},
+        stallMs: Long = STALL_MS,
+    ) = withContext(Dispatchers.IO) {
         if (!binary.isFile) throw IOException("변환 프로그램(ffmpeg)을 찾지 못했어요.")
         val pb = ProcessBuilder(listOf(binary.absolutePath) + args)
         pb.environment()["LD_LIBRARY_PATH"] = libDir
@@ -41,28 +51,56 @@ class FfmpegRunner(private val context: Context) {
                 }
             }
         }
+        val stall = FfmpegStall(stallMs, System.currentTimeMillis())
+        val status = FfmpegStatus(durationUs)
+        val stalledFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+        // ffmpeg는 멈춰도 진행 줄을 계속 적으므로(값만 그대로), 따로 지켜보다가 끝낸다.
+        val watchdog = thread(name = "ffmpeg-watchdog") {
+            try {
+                while (process.isAlive) {
+                    Thread.sleep(2000)
+                    if (stall.stalled(System.currentTimeMillis())) {
+                        stalledFlag.set(true)
+                        process.destroyForcibly()
+                        return@thread
+                    }
+                }
+            } catch (_: InterruptedException) {
+            }
+        }
         try {
             suspendCancellableCoroutine { cont ->
                 val reader = thread(name = "ffmpeg-progress") {
                     try {
-                        process.inputStream.bufferedReader().forEachLine { line -> FfmpegProgress.of(line, durationUs)?.let(onProgress) }
+                        process.inputStream.bufferedReader().forEachLine { line ->
+                            stall.onLine(line, System.currentTimeMillis())
+                            status.onLine(line)
+                            FfmpegProgress.of(line, durationUs)?.let(onProgress)
+                            if (line.startsWith("progress=")) onStatus(status.text())
+                        }
                         val code = process.waitFor()
+                        watchdog.interrupt()
                         errReader.join(2000)
                         val tail = synchronized(err) { err.toString() }.trim()
+                        if (!cont.isActive) return@thread
                         if (code == 0) cont.resume(Unit)
+                        else if (stalledFlag.get()) cont.resumeWithException(StalledException())
                         else cont.resumeWithException(FfmpegException(FfmpegProgress.explain(tail.lines().takeLast(3).joinToString(" ")), tail))
                     } catch (e: Exception) {
                         if (cont.isActive) cont.resumeWithException(e)
                     }
                 }
                 cont.invokeOnCancellation {
+                    watchdog.interrupt()
                     process.destroy()
                     if (!process.waitFor(2, TimeUnit.SECONDS)) process.destroyForcibly()
                     reader.interrupt()
                 }
             }
         } finally {
+            watchdog.interrupt()
             if (process.isAlive) process.destroyForcibly()
+            onStatus(null)
         }
     }
 
@@ -70,7 +108,7 @@ class FfmpegRunner(private val context: Context) {
      * 동영상 하나를 바꾼다: 하드웨어 인코더부터 차례로 해 보고, 만들지 못하면 다음 인코더로(소프트웨어 MPEG-4가 마지막).
      * 다시 압축할 필요가 없으면(그대로 복사) 한 번만 한다.
      */
-    suspend fun convertVideo(input: File, output: File, info: MediaInfo, options: VideoOptions, onProgress: (Float) -> Unit) {
+    suspend fun convertVideo(input: File, output: File, info: MediaInfo, options: VideoOptions, onStatus: (String?) -> Unit = {}, onProgress: (Float) -> Unit) {
         if (info.video == null) throw IOException("이 파일에는 영상이 없어요. '소리만 꺼내기'를 써 주세요.")
         // 그대로 복사할 수 있으면 먼저 해 보고, 안 되면 다시 압축한다(하드웨어 인코더부터, 소프트웨어 MPEG-4가 마지막).
         val copyFirst = FfmpegArgs.canCopyVideo(info, options)
@@ -83,7 +121,7 @@ class FfmpegRunner(private val context: Context) {
             output.delete()
             onProgress(0f)
             try {
-                run(FfmpegArgs.video(input.absolutePath, output.absolutePath, info, opt, enc), info.durationUs, onProgress)
+                run(FfmpegArgs.video(input.absolutePath, output.absolutePath, info, opt, enc), info.durationUs, onProgress, onStatus)
                 if (output.length() > 0) return
                 last = IOException("결과 파일이 비어 있어요.")
             } catch (e: FfmpegException) {
@@ -103,5 +141,10 @@ class FfmpegRunner(private val context: Context) {
             if (!fast) throw e
             run(FfmpegArgs.audio(input.absolutePath, output.absolutePath, info, format, false), info.durationUs, onProgress)
         }
+    }
+
+    private companion object {
+        /** 이만큼 한 장도 못 만들면 멈춘 것으로 본다(4K 소프트웨어 변환도 한 장에 몇 초면 된다). */
+        const val STALL_MS = 45_000L
     }
 }

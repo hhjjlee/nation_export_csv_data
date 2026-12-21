@@ -16,7 +16,8 @@ VERSION="7.1.1"
 SHA256="733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1"
 LAME_VERSION="3.100"
 LAME_SHA256="ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e"
-BUILD_ID="2"   # 설정을 바꾸면 올린다(다시 빌드).
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+BUILD_ID="3"   # 설정을 바꾸면 올린다(다시 빌드).
 API=26
 FF_URLS=(
   "https://ffmpeg.org/releases/ffmpeg-${VERSION}.tar.xz"
@@ -80,6 +81,8 @@ WORK="$SRC_DIR/ffmpeg-$VERSION"
 rm -rf "$WORK"
 tar xf "$FF_TAR" -C "$SRC_DIR"
 cd "$WORK"
+# 따로 실행하는 ffmpeg에서도 하드웨어 인코더가 되게 바인더 스레드 풀을 켠다(까닭은 ffbinder.c).
+cat "$SCRIPT_DIR/ffbinder.c" >> fftools/ffmpeg.c
 
 VIDEO_DECODERS="h264,hevc,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,wmv1,wmv2,wmv3,wmv3image,vc1,vc1image,mpeg1video,mpeg2video,\
 mjpeg,mjpegb,vp6,vp6a,vp6f,vp8,vp9,theora,flv,h263,h263p,h261,rv10,rv20,rv30,rv40,cinepak,indeo2,indeo3,indeo4,indeo5,svq1,svq3,\

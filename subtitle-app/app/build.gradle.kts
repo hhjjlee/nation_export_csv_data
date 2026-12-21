@@ -22,8 +22,8 @@ android {
         applicationId = "com.subtitlemaker.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 28
-        versionName = "1.0.27"
+        versionCode = 29
+        versionName = "1.0.28"
         // 앱 이름(홈 화면·앱 안 제목): "동영상자막생성기-v" + 버전. 버전을 올리면 이름도 함께 바뀐다.
         resValue("string", "app_name", "동영상자막생성기-v$versionName")
         ndk {
@@ -143,6 +143,7 @@ val buildFfmpeg by tasks.registering(Exec::class) {
     val ndkVersion = android.ndkVersion
     val out = ffmpegDir.dir("arm64-v8a").asFile
     inputs.file(script)
+    inputs.file(file("src/main/cpp/ffaudio/ffbinder.c"))
     outputs.dir(out)
     executable = "bash"
     doFirst {
