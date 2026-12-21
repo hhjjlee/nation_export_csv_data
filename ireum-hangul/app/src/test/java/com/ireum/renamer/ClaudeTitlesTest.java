@@ -14,7 +14,7 @@ import java.util.Map;
 
 public class ClaudeTitlesTest {
     @Test public void requestBody_sendsThePhotoFirstAndAsksForJson() throws Exception {
-        JSONObject body = new JSONObject(ClaudeTitles.requestBody("QUJD", "image/jpeg"));
+        JSONObject body = new JSONObject(ClaudeTitles.requestBody("QUJD", "image/jpeg", "claude-opus-5-5"));
         assertEquals("claude-opus-5-5", body.getString("model"));
         assertTrue(body.getInt("max_tokens") >= 1024);
         JSONArray content = body.getJSONArray("messages").getJSONObject(0).getJSONArray("content");
@@ -35,7 +35,7 @@ public class ClaudeTitlesTest {
     }
 
     @Test public void requestBody_leavesOutSettingsTheModelRejects() throws Exception {
-        JSONObject body = new JSONObject(ClaudeTitles.requestBody("QUJD", "image/jpeg"));
+        JSONObject body = new JSONObject(ClaudeTitles.requestBody("QUJD", "image/jpeg", "claude-opus-5-5"));
         assertFalse(body.has("temperature"));
         assertFalse(body.has("top_p"));
         assertFalse(body.has("top_k"));
@@ -43,7 +43,7 @@ public class ClaudeTitlesTest {
     }
 
     @Test public void headers_carryKeyVersionAndFallbackBeta() {
-        Map<String, String> headers = ClaudeTitles.headers("sk-ant-test-0000000000000000");
+        Map<String, String> headers = ClaudeTitles.headers("sk-ant-test-0000000000000000", "claude-opus-5-5");
         assertEquals("sk-ant-test-0000000000000000", headers.get("x-api-key"));
         assertEquals("2026-10-21", headers.get("anthropic-version"));
         assertEquals("server-side-fallback-2026-07-01", headers.get("anthropic-beta"));
@@ -112,6 +112,39 @@ public class ClaudeTitlesTest {
         for (int status : new int[]{400, 401, 403, 404, 429, 500, 529, 418}) {
             assertFalse(ClaudeTitles.failure(status, secret).getMessage().contains("SECRET"));
         }
+    }
+
+    @Test public void requestBody_usesTheChosenModel() throws Exception {
+        JSONObject body = new JSONObject(ClaudeTitles.requestBody("QUJD", "image/jpeg", "claude-sonnet-5-5"));
+        assertEquals("claude-sonnet-5-5", body.getString("model"));
+    }
+
+    @Test public void fallbackIsSentOnlyToModelsThatAcceptIt() throws Exception {
+        for (String model : new String[]{"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2"}) {
+            assertEquals(model, "default", new JSONObject(ClaudeTitles.requestBody("QUJD", "image/jpeg", model))
+                    .getString("fallbacks"));
+            assertEquals(ClaudeTitles.FALLBACK_BETA, ClaudeTitles.headers("k", model).get("anthropic-beta"));
+        }
+        for (String model : new String[]{"claude-haiku-5-5", "claude-haiku-4-5", "claude-opus-4-8"}) {
+            assertFalse(model, new JSONObject(ClaudeTitles.requestBody("QUJD", "image/jpeg", model)).has("fallbacks"));
+            assertNull(ClaudeTitles.headers("k", model).get("anthropic-beta"));
+        }
+    }
+
+    @Test public void effortIsLeftOutForModelsWithoutIt() throws Exception {
+        assertTrue(new JSONObject(ClaudeTitles.requestBody("QUJD", "image/jpeg", "claude-haiku-5-5"))
+                .getJSONObject("output_config").has("effort"));
+        assertFalse(new JSONObject(ClaudeTitles.requestBody("QUJD", "image/jpeg", "claude-haiku-4-5"))
+                .getJSONObject("output_config").has("effort"));
+        assertFalse(new JSONObject(ClaudeTitles.requestBody("QUJD", "image/jpeg", "claude-sonnet-4-5"))
+                .getJSONObject("output_config").has("effort"));
+    }
+
+    @Test public void failure_optionTheModelRejectsStopsTheBatch() {
+        GeminiTitles.Failure failure = ClaudeTitles.failure(400,
+                "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"output_config.effort: not supported\"}}");
+        assertTrue(failure.stopsBatch);
+        assertTrue(failure.getMessage().contains("다른 모델"));
     }
 
     private static String answer(String title) throws Exception {

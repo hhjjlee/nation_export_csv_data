@@ -146,17 +146,22 @@ final class GeminiTitles {
             return new Failure("Gemini API 키를 확인하세요. 설정에서 키를 다시 입력할 수 있어요.", true, false);
         }
         if (status == 400) return new Failure("이 사진은 AI가 처리하지 못했어요. 이름을 직접 입력하세요.");
-        if (status == 404) return new Failure("AI 모델을 찾을 수 없어요. 앱을 새 버전으로 바꿔야 해요.", true, false);
+        if (status == 404) return new Failure("AI 모델을 찾을 수 없어요. 설정에서 다른 모델을 고르세요.", true, false);
         if (status == 429) return new Failure("Gemini 사용 한도에 도달했어요. 잠시 뒤 남은 사진을 다시 시도하세요.", true, true);
         if (status >= 500) return new Failure("Gemini 서버가 바빠요. 잠시 뒤 다시 시도하세요.");
         return new Failure("Gemini 요청에 실패했어요. (" + status + ")");
     }
 
     /** 사진 한 장의 제목을 받는다. 작업 스레드에서만 부른다. */
-    static String title(String apiKey, byte[] jpeg, CancellationSignal signal) throws Failure, IOException {
+    static String endpoint(String model) {
+        return "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+    }
+
+    static String title(String apiKey, String model, byte[] jpeg, CancellationSignal signal) throws Failure, IOException {
         if (!validKey(apiKey)) throw new Failure("Gemini API 키를 먼저 입력하세요.");
+        if (!AiModels.validModel(model)) model = MODEL;
         String body = requestBody(android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP), "image/jpeg");
-        URL url = new URL("https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent");
+        URL url = new URL(endpoint(model));
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
         try {
             connection.setConnectTimeout(15_000);

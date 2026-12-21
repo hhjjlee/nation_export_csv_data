@@ -143,4 +143,9 @@ public class GeminiTitlesTest {
         assertEquals("AQ.Xx0xx0Xx0xXXXX_xXxxXxxxxXxXX", GeminiTitles.tidyKey("  AQ.Xx0xx0Xx0xXXXX_xXxxXxxxxXxXX \n"));
         assertEquals("", GeminiTitles.tidyKey(null));
     }
+
+    @Test public void endpoint_usesTheChosenModel() {
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent",
+                GeminiTitles.endpoint("gemini-4-neon"));
+    }
 }

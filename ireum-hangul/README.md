@@ -9,6 +9,13 @@ v1.6.0부터는 본인의 Gemini API 키로, v1.7.0부터는 Claude API 키로�
 압축 파일에 들어 있던 `gradle-wrapper.jar`는 같은 저장소의 `photo-renamer/gradle/wrapper/gradle-wrapper.jar`로 바꿨습니다
 (`gradle-wrapper.properties`에 고정된 SHA-256 검증은 그대로입니다).
 
+## v1.9.0에서 바뀐 것
+| 영역 | 변경 | 파일 |
+|---|---|---|
+| AI | 설정 → 내용으로 이름 짓기 → Gemini 모델 / Claude 모델. 입력한 키로 Google(`v1beta/models`, generateContent 지원 모델만)·Anthropic(`v1/models`)의 모델 목록을 받아 고르고, 목록에 없는 이름은 직접 입력. 받지 못하면 기본 모델과 직접 입력만 보임 | `AiModels`, `SettingsDialog.models` |
+| AI | Claude는 모델에 따라 요청을 바꿈: `fallbacks`는 Fable 5.1·5.2, Opus 5·5.5, Sonnet 5.5에만, `effort`는 4.6 이후 세대에만 보냄. 모델이 받지 않는 옵션으로 400이 나면 남은 사진을 보내지 않고 "다른 모델을 고르세요"로 안내 | `ClaudeTitles` |
+| 화면 | 작업 중 "이름 짓기: Claude (claude-opus-5-5)", "번역: Google 번역" 표시 | `MainActivity.render` |
+
 ## v1.8.0에서 바뀐 것
 | 영역 | 변경 | 파일 |
 |---|---|---|
@@ -49,7 +56,7 @@ v1.6.0부터는 본인의 Gemini API 키로, v1.7.0부터는 Claude API 키로�
 ## 빌드·시험
 ```
 export ANDROID_HOME=/opt/android-sdk
-./gradlew :app:testDebugUnitTest   # 단위 시험 115개
+./gradlew :app:testDebugUnitTest   # 단위 시험 126개
 ./gradlew :app:assembleDebug
 ```
 단위 시험은 안드로이드 없이 도는 부분(`FilenameRules`, `KoreanTitle`, `TitleDictionary`, `TitleMemory`,

@@ -46,7 +46,8 @@ final class SettingsDialog {
                 "번역 사용량과 비용",
                 "내 규칙",
                 "수정한 번역 기억",
-                "내용으로 이름 짓기 · " + session.aiProvider().label + (session.hasAiKey() ? "" : " (키 없음)"),
+                "내용으로 이름 짓기 · " + session.aiProvider().label + " (" + session.aiModel(session.aiProvider()) + ")"
+                        + (session.hasAiKey() ? "" : " · 키 없음"),
                 "이름 바꾼 기록·되돌리기",
                 "화면 테마 · " + Palette.LABELS[themeIndex(owner)],
                 "폴더 자동 정리 · " + (FolderWatch.enabled(owner) ? FolderWatch.folders(owner).size() + "개 폴더" : "꺼짐")));
@@ -381,6 +382,8 @@ final class SettingsDialog {
         AiProvider current = session.aiProvider();
         String[] items = {
                 "사용할 AI · " + current.label,
+                "Gemini 모델 · " + session.aiModel(AiProvider.GEMINI),
+                "Claude 모델 · " + session.aiModel(AiProvider.CLAUDE),
                 "Gemini API 키 · " + (session.hasAiKey(AiProvider.GEMINI) ? "있음" : "없음"),
                 "Claude API 키 · " + (session.hasAiKey(AiProvider.CLAUDE) ? "있음" : "없음")};
         new AlertDialog.Builder(owner)
@@ -396,12 +399,104 @@ final class SettingsDialog {
                             session.changed();
                             if (!session.hasAiKey(picked)) aiKey(owner, session, picked, null);
                         });
+                    } else if (choice <= 2) {
+                        AiProvider provider = choice == 1 ? AiProvider.GEMINI : AiProvider.CLAUDE;
+                        if (session.hasAiKey(provider)) models(owner, session, provider);
+                        else aiKey(owner, session, provider, () -> models(owner, session, provider));
                     } else {
-                        aiKey(owner, session, choice == 1 ? AiProvider.GEMINI : AiProvider.CLAUDE, null);
+                        aiKey(owner, session, choice == 3 ? AiProvider.GEMINI : AiProvider.CLAUDE, null);
                     }
                 })
                 .setNegativeButton("닫기", null)
                 .show();
+    }
+
+    /** 키로 그 회사의 모델 목록을 받아 고르게 한다. 목록을 못 받으면 기본 모델과 직접 입력만 보여 준다. */
+    private static void models(MainActivity owner, RenameSession session, AiProvider provider) {
+        owner.toastText(provider.label + " 모델 목록을 불러오는 중이에요.");
+        String key = session.aiKey(provider);
+        new Thread(() -> {
+            List<AiModels.Model> fetched;
+            String problem = null;
+            try {
+                fetched = AiModels.fetch(provider, key);
+                if (fetched.isEmpty()) problem = "쓸 수 있는 모델을 찾지 못했어요.";
+            } catch (GeminiTitles.Failure failure) {
+                fetched = new ArrayList<>();
+                problem = failure.getMessage();
+            } catch (Exception e) {
+                fetched = new ArrayList<>();
+                problem = "모델 목록을 받지 못했어요. 인터넷 연결을 확인하세요.";
+            }
+            List<AiModels.Model> found = fetched;
+            String note = problem;
+            owner.runOnUiThread(() -> {
+                if (owner.isFinishing() || owner.isDestroyed()) return;
+                String chosen = session.aiModel(provider);
+                List<AiModels.Model> list = AiModels.withChoice(found, chosen);
+                if (found.isEmpty()) list = AiModels.withChoice(AiModels.withChoice(list, provider.defaultModel), chosen);
+                List<AiModels.Model> options = list;
+                String[] labels = new String[options.size() + 1];
+                int selected = -1;
+                for (int i = 0; i < options.size(); i++) {
+                    AiModels.Model model = options.get(i);
+                    labels[i] = (model.label.equals(model.id) ? model.id : model.label + " · " + model.id)
+                            + (model.id.equals(provider.defaultModel) ? " (기본)" : "");
+                    if (model.id.equals(chosen)) selected = i;
+                }
+                labels[options.size()] = "직접 입력…";
+                AlertDialog.Builder builder = new AlertDialog.Builder(owner)
+                        .setTitle(provider.label + " 모델" + (note == null ? "" : " · " + note))
+                        .setSingleChoiceItems(labels, selected, (dialog, index) -> {
+                            dialog.dismiss();
+                            if (index == options.size()) {
+                                typeModel(owner, session, provider);
+                            } else {
+                                session.setAiModel(provider, options.get(index).id);
+                                session.changed();
+                                owner.toastText(provider.label + " 모델: " + options.get(index).id);
+                            }
+                        })
+                        .setNegativeButton("취소", null);
+                if (!chosen.equals(provider.defaultModel)) {
+                    builder.setNeutralButton("기본값으로", (dialog, which) -> {
+                        session.setAiModel(provider, null);
+                        session.changed();
+                    });
+                }
+                builder.show();
+            });
+        }, "model-list").start();
+    }
+
+    private static void typeModel(MainActivity owner, RenameSession session, AiProvider provider) {
+        EditText input = new EditText(owner);
+        input.setSingleLine(true);
+        input.setHint(provider.defaultModel);
+        input.setText(session.aiModel(provider));
+        input.setSelectAllOnFocus(true);
+        LinearLayout body = new LinearLayout(owner);
+        int pad = (int) (20 * owner.getResources().getDisplayMetrics().density);
+        body.setPadding(pad, pad / 2, pad, 0);
+        body.addView(input, new LinearLayout.LayoutParams(-1, -2));
+        AlertDialog dialog = new AlertDialog.Builder(owner)
+                .setTitle(provider.label + " 모델 이름")
+                .setMessage("예: " + provider.defaultModel + ". 틀린 이름이면 이름 짓기를 할 때 알려 드려요.")
+                .setView(body)
+                .setNegativeButton("취소", null)
+                .setPositiveButton("저장", null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String model = input.getText().toString().trim();
+            if (!AiModels.validModel(model)) {
+                input.setError("영문·숫자·점(.)·붙임표(-)·밑줄(_)만 쓸 수 있어요.");
+                return;
+            }
+            session.setAiModel(provider, model);
+            session.changed();
+            dialog.dismiss();
+        }));
+        dialog.show();
     }
 
     /** AI 서비스의 API 키를 입력·삭제한다. 키는 이 기기의 앱 저장소에만 두고 그 회사 요청 헤더로만 보낸다. */

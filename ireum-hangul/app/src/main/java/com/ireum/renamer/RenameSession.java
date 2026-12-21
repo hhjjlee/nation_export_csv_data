@@ -121,6 +121,19 @@ final class RenameSession {
     String aiKey(AiProvider provider) { return aiPrefs.getString(provider.keyPref, ""); }
     boolean hasAiKey(AiProvider provider) { return GeminiTitles.validKey(aiKey(provider)); }
     boolean hasAiKey() { return hasAiKey(aiProvider()); }
+
+    String aiModel(AiProvider provider) {
+        String model = aiPrefs.getString(provider.modelPref(), provider.defaultModel);
+        return AiModels.validModel(model) ? model : provider.defaultModel;
+    }
+
+    void setAiModel(AiProvider provider, String model) {
+        if (model == null || model.equals(provider.defaultModel)) aiPrefs.edit().remove(provider.modelPref()).apply();
+        else if (AiModels.validModel(model)) aiPrefs.edit().putString(provider.modelPref(), model).apply();
+    }
+
+    /** 지금 이름 짓기에 쓰는 서비스와 모델. 화면에 "이름 짓기: Claude (claude-opus-5-5)"처럼 보인다. */
+    String namingLabel;
     boolean aiConsent() { return aiPrefs.getBoolean(aiProvider().consentPref, false); }
 
     void setAiKey(AiProvider provider, String key) {
@@ -583,6 +596,8 @@ final class RenameSession {
         }
         if (selection.isEmpty()) return;
         String key = aiKey(provider);
+        String model = aiModel(provider);
+        namingLabel = provider.label + " (" + model + ")";
         start(Activity.NAMING, selection.size());
         CancellationSignal signal = cancellation;
         worker.execute(() -> {
@@ -604,12 +619,12 @@ final class RenameSession {
                         }
                         String title;
                         try {
-                            title = provider.title(key, jpeg, signal);
+                            title = provider.title(key, model, jpeg, signal);
                         } catch (GeminiTitles.Failure busy) {
                             // 분당 한도는 잠깐 기다리면 풀린다. 한 번만 기다렸다가 다시 보낸다.
                             if (!busy.retryLater || waited || !pause(signal, 35_000)) throw busy;
                             waited = true;
-                            title = provider.title(key, jpeg, signal);
+                            title = provider.title(key, model, jpeg, signal);
                         }
                         // 기다린 뒤에 풀렸으면 다음에 또 걸렸을 때 다시 한 번 기다려 준다.
                         waited = false;

@@ -296,7 +296,11 @@ public final class MainActivity extends Activity {
                 case RENAMING: status = "원본 이름 수정 중"; break;
                 default: status = "사본 저장 중";
             }
-            message.setText(status + (canStop ? "  " + session.progress + " / " + session.total : ""));
+            String engine = activity == RenameSession.Activity.NAMING && session.namingLabel != null
+                    ? "\n이름 짓기: " + session.namingLabel
+                    : activity == RenameSession.Activity.TRANSLATING
+                    ? "\n번역: " + SettingsDialog.modelLabel(session.engine()) : "";
+            message.setText(status + (canStop ? "  " + session.progress + " / " + session.total : "") + engine);
             progress.setIndeterminate(!canStop);
             progress.setMax(session.total);
             progress.setProgress(session.progress);
