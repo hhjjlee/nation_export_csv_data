@@ -1,0 +1,113 @@
+name: 이름한글 앨범 (안드로이드)
+
+# ireum-hangul을 시험·빌드하고, 통과한 APK를 릴리스에 올려 로그인 없이 내려받을 수 있게 한다.
+on:
+  push:
+    paths:
+      - 'ireum-hangul/**'
+      - '!ireum-hangul/**/*.md'
+      - '.github/workflows/ireum-hangul-android.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ireum-hangul-android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: 시험과 빌드
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ireum-hangul
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: 단위 시험
+        run: ./gradlew --no-daemon :app:testDebugUnitTest
+
+      # 안드로이드 6에 없는 기능을 쓰는 실수(NewApi)는 단위 시험으로 잡히지 않는다.
+      - name: 정적 검사
+        run: ./gradlew --no-daemon :app:lintDebug
+
+      - name: APK 만들기
+        run: |
+          ./gradlew --no-daemon :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ireum-hangul-album-debug.apk
+          ls -l ireum-hangul-album-debug.apk
+          sha256sum ireum-hangul-album-debug.apk
+
+      - name: APK 올리기
+        uses: actions/upload-artifact@v4
+        with:
+          name: ireum-hangul-album-debug
+          path: ireum-hangul/ireum-hangul-album-debug.apk
+          if-no-files-found: error
+          retention-days: 90
+
+  # 시험과 정적 검사를 통과한 APK만 "릴리스"에 올린다(Artifacts는 로그인해야 하고 90일 뒤 사라진다).
+  release:
+    name: 내려받을 수 있게 올리기
+    needs: build
+    if: github.ref_name == 'claude/blissful-keller-kqiezz'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      TAG: ireum-hangul-v1.6.0
+      ASSET: ireum-hangul-album-1.6.0-debug.apk
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ireum-hangul-album-debug
+          path: out
+
+      - name: 릴리스에 올리기 (있으면 바꿔 끼운다)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv out/ireum-hangul-album-debug.apk "$ASSET"
+          cat > notes.md <<'NOTES'
+          안드로이드용 **이름한글 앨범** v1.6.0 시험판(디버그 빌드)입니다. 사진·파일 이름을 한글로 바꿔 줍니다.
+
+          ### 받는 법
+          휴대폰에서 아래 **ireum-hangul-album-1.6.0-debug.apk**를 눌러 받고 설치합니다.
+          "출처를 알 수 없는 앱" 설치를 허용해야 합니다. 안드로이드 6 이상에서 동작합니다.
+
+          ### 설치가 거부될 때
+          이 파일은 빌드 서버의 시험용 키로 서명되어, 빌드할 때마다 서명이 달라집니다.
+          다른 곳에서 설치한 "이름한글 앨범"이나 이전에 받은 이 시험판이 깔려 있으면 덮어쓸 수 없습니다.
+          기존 앱을 지우고 설치하세요(지우면 앱 설정과 저장된 번역 기억이 사라집니다).
+
+          ### v1.6.0에서 달라진 것
+          - 번역 사전 24개 → 304개, 카메라·메신저 기본 이름(DSC00123, WhatsApp Image …) 처리
+          - 수정한 이름을 제목 단위로 기억, "내 사전" 직접 추가
+          - 내용으로 이름 짓기: 본인의 Gemini API 키로 사진 내용을 보고 이름을 지음(사진이 Google로 전송됩니다)
+          - 이름 바꾼 기록과 되돌리기
+
+          자세한 내용과 확인하지 못한 것: [ireum-hangul/README.md](https://github.com/hhjjlee/nation_export_csv_data/blob/claude/blissful-keller-kqiezz/ireum-hangul/README.md)
+          NOTES
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" "$ASSET" \
+              --target "$GITHUB_SHA" \
+              --title "이름한글 앨범 v1.6.0 (안드로이드 시험판)" \
+              --notes-file notes.md \
+              --prerelease
+          fi
+          gh release view "$TAG" --json url,assets --jq '.url, (.assets[] | .name + " " + (.size|tostring))'
