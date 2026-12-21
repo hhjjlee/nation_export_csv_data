@@ -64,3 +64,14 @@ JNIEXPORT jlong JNICALL Java_com_subtitlemaker_app_audio_FfmpegAudio_nativeDurat
     (*env)->ReleaseStringUTFChars(env, path, p);
     return d;
 }
+
+// 파일 구성("키=값" 줄들). 못 열면 "error=..." 줄.
+JNIEXPORT jstring JNICALL Java_com_subtitlemaker_app_audio_FfmpegAudio_nativeProbe(JNIEnv *env, jclass cls, jstring path) {
+    (void)cls;
+    av_log_set_level(AV_LOG_QUIET);
+    const char *p = (*env)->GetStringUTFChars(env, path, NULL);
+    char out[1024];
+    ffaudio_probe(p, out, sizeof out);
+    (*env)->ReleaseStringUTFChars(env, path, p);
+    return (*env)->NewStringUTF(env, out);
+}

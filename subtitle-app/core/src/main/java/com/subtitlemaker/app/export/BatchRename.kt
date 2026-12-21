@@ -19,9 +19,10 @@ object BatchRename {
     private val forbidden = Regex("""[\\/:*?"<>|\p{Cntrl}]""")
 
     /** [names]의 순서대로 새 이름. 바꾼 결과가 비면 원래 이름, 같은 이름이 겹치면 " (2)"처럼 번호를 붙인다. */
-    fun apply(names: List<String>, rule: RenameRule): List<String> {
+    fun apply(names: List<String>, rule: RenameRule, taken: Set<String> = emptySet()): List<String> {
         val width = maxOf(2, (rule.start + names.size - 1).toString().length)
-        val used = mutableSetOf<String>()
+        // [taken]: 바꾸지 않는 다른 파일들의 이름(같은 폴더). 그 이름과도 겹치지 않게 한다.
+        val used = taken.map { it.lowercase() }.toMutableSet()
         return names.mapIndexed { i, name ->
             val dot = name.lastIndexOf('.')
             val hasExt = dot > 0 && dot >= name.length - 6

@@ -411,11 +411,20 @@ fun CutEditorScreen(projectId: Long?, onBack: () -> Unit) {
         val first = sources.getOrNull(clips.firstOrNull()?.source ?: -1)?.name ?: "동영상"
         val rule = settings?.fileNames
         var burn by remember { mutableStateOf(true) }
+        var custom by remember { mutableStateOf("") }
+        val customName = custom.trim().takeIf { it.isNotEmpty() }
         AlertDialog(
             onDismissRequest = { askSave = false },
             title = { Text("어떻게 저장할까요?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = custom,
+                        onValueChange = { custom = it },
+                        label = { Text("파일 이름 (비우면 규칙대로)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     if (shown.isNotEmpty()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -425,14 +434,14 @@ fun CutEditorScreen(projectId: Long?, onBack: () -> Unit) {
                             Switch(checked = burn, onCheckedChange = { burn = it })
                         }
                     }
-                    SaveChoice("하나로 이어서 저장", "조각 ${clips.size}개를 차례로 이어 ${ToolText.length(total)}짜리 한 편으로 · ${if (rule != null) SrtFileName.cut(first, null, rule) else "CUT_…"}") {
+                    SaveChoice("하나로 이어서 저장", "조각 ${clips.size}개를 차례로 이어 ${ToolText.length(total)}짜리 한 편으로 · ${customName?.let { SrtFileName.custom(it, null) } ?: if (rule != null) SrtFileName.cut(first, null, rule) else "CUT_…"}") {
                         askSave = false
-                        vm.save(CutSave.JOIN, burn && shown.isNotEmpty())
+                        vm.save(CutSave.JOIN, burn && shown.isNotEmpty(), customName)
                     }
                     if (clips.size > 1) {
-                        SaveChoice("조각마다 따로 저장", "${clips.size}개 파일 · ${if (rule != null) SrtFileName.cut(first, 1, rule) else "CUT_…_01"} …") {
+                        SaveChoice("조각마다 따로 저장", "${clips.size}개 파일 · ${customName?.let { SrtFileName.custom(it, 1) } ?: if (rule != null) SrtFileName.cut(first, 1, rule) else "CUT_…_01"} …") {
                             askSave = false
-                            vm.save(CutSave.EACH, burn && shown.isNotEmpty())
+                            vm.save(CutSave.EACH, burn && shown.isNotEmpty(), customName)
                         }
                     }
                     Text(

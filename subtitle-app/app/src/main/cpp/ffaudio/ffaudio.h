@@ -17,5 +17,10 @@ enum { FFAUDIO_OK = 0, FFAUDIO_ERROR = 1, FFAUDIO_CANCELLED = 2 };
 // 소리 패킷의 재생 시각이 0.5초 넘게 비면 그만큼 무음을 넣어 뒤 대사가 앞당겨지지 않게 한다.
 int ffaudio_decode(const char *path, int rate, const ffaudio_sink *sink, char *err, size_t err_len);
 
+// 파일 구성을 줄마다 "키=값"으로 [out]에 적는다(format, duration_us, video, audio). 못 열면 0이 아닌 값.
+//   video=<코덱> <가로>x<세로> rot=<도> fps=<초당 장 수>
+//   audio=<코덱> <Hz> <채널 수>
+int ffaudio_probe(const char *path, char *out, size_t out_len);
+
 // 컨테이너가 알려 주는 길이(마이크로초). 모르면 0, 못 열면 -1.
 int64_t ffaudio_duration_us(const char *path);

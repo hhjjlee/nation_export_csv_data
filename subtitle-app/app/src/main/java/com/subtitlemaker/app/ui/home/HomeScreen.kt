@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomAppBar
@@ -137,7 +138,7 @@ private val CLEANUP_LABELS = listOf(
 )
 
 @Composable
-fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenCutter: () -> Unit = {}, onOpenJobAt: (Long, Long) -> Unit = { id, _ -> onOpenJob(id) }) {
+fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenCutter: () -> Unit = {}, onOpenTools: () -> Unit = {}, onOpenJobAt: (Long, Long) -> Unit = { id, _ -> onOpenJob(id) }) {
     val context = LocalContext.current
     val vm: HomeViewModel = viewModel { HomeViewModel(context.app) }
     val jobs by vm.jobs.collectAsStateWithLifecycle()
@@ -145,6 +146,7 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenCutt
     val settings by vm.settings.collectAsStateWithLifecycle()
     val burnIns by vm.burnIns.collectAsStateWithLifecycle()
     val burnProgress by vm.burnProgress.collectAsStateWithLifecycle()
+    val costs by vm.costs.collectAsStateWithLifecycle()
     val outputs by vm.outputs.collectAsStateWithLifecycle()
     val counts by vm.segmentCounts.collectAsStateWithLifecycle()
     val files by vm.files.collectAsStateWithLifecycle()
@@ -188,6 +190,16 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenCutt
     var srtMode by rememberSaveable { mutableStateOf<SubtitleMode?>(null) }
 
     BackHandler(enabled = selecting) { vm.clearSelection() }
+
+    // 도구 화면의 "작업 목록 이름 바꾸기": 모두 고른 채로 이름 바꾸기 창을 연다.
+    val renameShortcut by HomeShortcut.rename.collectAsStateWithLifecycle()
+    LaunchedEffect(renameShortcut, visible.size) {
+        if (!renameShortcut || visible.isEmpty()) return@LaunchedEffect
+        HomeShortcut.rename.value = false
+        vm.selectAll()
+        renaming = true
+        vm.message.value = "작업을 모두 골랐어요. 일부만 바꾸려면 취소한 뒤 작업을 길게 눌러 고르고 ✏를 누르세요."
+    }
 
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) {
@@ -279,6 +291,7 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenCutt
                             Icon(if (dark) AppIcons.Sun else AppIcons.Moon, contentDescription = if (dark) "라이트 모드로 바꾸기" else "다크 모드로 바꾸기")
                         }
                         IconButton(onClick = onOpenCutter) { Icon(com.subtitlemaker.app.ui.AppIcons.Cut, contentDescription = "동영상 편집") }
+                        IconButton(onClick = onOpenTools) { Icon(Icons.Filled.Build, contentDescription = "도구 (형식 바꾸기·업스케일·이름 바꾸기)") }
                         IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, contentDescription = "설정") }
                         Box {
                             IconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "더 보기") }
@@ -467,6 +480,7 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenCutt
                     burn = burn,
                     selecting = selecting,
                     checked = job.id in selectedIds,
+                    cost = costs[job.id],
                 )
                 val actions = TileActions(onOpen = { onOpenJob(job.id) }, onRetry = { vm.retry(job) }, onRemove = { vm.removeFromList(listOf(job.id)) })
                 val onClick = { if (selecting) vm.toggle(job.id) else onOpenJob(job.id) }
@@ -645,4 +659,9 @@ private fun SwipeToRemove(enabled: Boolean, onRemove: () -> Unit, content: @Comp
             }
         },
     ) { content() }
+}
+
+/** 다른 화면에서 홈에 부탁하는 것(도구 화면의 이름 바꾸기 바로가기). */
+object HomeShortcut {
+    val rename = kotlinx.coroutines.flow.MutableStateFlow(false)
 }

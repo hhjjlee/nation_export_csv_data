@@ -10,6 +10,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.subtitlemaker.app.App
 import com.subtitlemaker.app.app
+import com.subtitlemaker.app.convert.PlayableCopies
 import com.subtitlemaker.app.data.Job
 import com.subtitlemaker.app.data.Stage
 import com.subtitlemaker.app.pipeline.Notifications
@@ -80,7 +81,12 @@ class BurnInWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     // 편집: 원본을 지워 자막 입힌 동영상밖에 없으면 그것을 고친다(자막은 이미 들어 있으니 또 그리지 않는다).
                     val source = job.source(app.outputs.all.value[job.id])
                     val edit = request.edit?.let { if (source.subtitlesBaked) it.copy(subtitles = false) else it }
-                    val video = if (edit != null) source.uri else job.videoUri()
+                    // WMV 등 앱이 바로 못 여는 형식이면 먼저 재생용 MP4로 바꾼다(이미 있으면 그대로 쓴다).
+                    if (!source.subtitlesBaked && PlayableCopies.needsConversion(job)) {
+                        PlayableCopies.ensure(applicationContext, job) { p -> queue.progress.value = job.id to p * 0.5f }
+                    }
+                    val fresh = job.source(app.outputs.all.value[job.id])
+                    val video = if (edit != null) fresh.uri else job.videoUri()
                     BurnInExporter(applicationContext).export(video, app.store.segments(job.id), request.mode, job.displayName, style, edit) { p ->
                         queue.progress.value = job.id to p
                     }

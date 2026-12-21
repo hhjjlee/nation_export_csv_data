@@ -15,6 +15,8 @@ import com.anthropic.models.beta.messages.BetaStopReason
 import com.anthropic.models.beta.messages.BetaTextBlockParam
 import com.anthropic.models.beta.messages.MessageCreateParams
 import com.subtitlemaker.app.model.TokenUsage
+import com.subtitlemaker.app.usage.Engine
+import com.subtitlemaker.app.usage.Usage
 import com.subtitlemaker.app.net.ApiError
 import com.subtitlemaker.app.net.httpError
 import com.subtitlemaker.app.net.withRetry
@@ -54,6 +56,7 @@ class ClaudeTranslator(
         val text = message.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("")
         val u = message.usage()
         val input = u.inputTokens() + (u.cacheCreationInputTokens().orElse(null) ?: 0L) + (u.cacheReadInputTokens().orElse(null) ?: 0L)
+        Usage.record(Engine.CLAUDE, model, input = input, output = u.outputTokens())
         return TranslationResult(TranslationPrompt.parse(text, lines.mapTo(HashSet()) { it.id }), TokenUsage(input, u.outputTokens()))
     }
 

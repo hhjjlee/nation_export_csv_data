@@ -22,8 +22,8 @@ android {
         applicationId = "com.subtitlemaker.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 27
-        versionName = "1.0.26"
+        versionCode = 28
+        versionName = "1.0.27"
         // 앱 이름(홈 화면·앱 안 제목): "동영상자막생성기-v" + 버전. 버전을 올리면 이름도 함께 바뀐다.
         resValue("string", "app_name", "동영상자막생성기-v$versionName")
         ndk {
@@ -66,6 +66,13 @@ android {
         release {
             isMinifyEnabled = false
             if (keystorePath != null) signingConfig = signingConfigs.getByName("release")
+        }
+    }
+
+    // ffmpeg 프로그램을 실행하려면 네이티브 라이브러리가 설치 때 파일로 풀려 있어야 한다.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
 
@@ -142,5 +149,16 @@ val buildFfmpeg by tasks.registering(Exec::class) {
         args(script.absolutePath, sdkDir.get().asFile.resolve("ndk/$ndkVersion").absolutePath, out.absolutePath)
     }
 }
+// FFmpeg 공유 라이브러리와 ffmpeg 프로그램(libffmpeg.so)을 앱의 네이티브 라이브러리로 넣는다.
+val ffmpegJniLibs = layout.buildDirectory.dir("generated/ffmpegJniLibs")
+val copyFfmpegLibs by tasks.registering(Sync::class) {
+    dependsOn(buildFfmpeg)
+    val src = ffmpegDir.dir("arm64-v8a").asFile
+    from(File(src, "lib")) { include("*.so") }
+    from(File(src, "bin/ffmpeg")) { rename { "libffmpeg.so" } }
+    into(ffmpegJniLibs.map { it.dir("arm64-v8a") })
+}
+android.sourceSets.getByName("main").jniLibs.directories.add(ffmpegJniLibs.get().asFile.absolutePath)
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach { dependsOn(copyFfmpegLibs) }
 tasks.matching { it.name.startsWith("configureCMake") || it.name.startsWith("buildCMake") || it.name.startsWith("generateJsonModel") }
     .configureEach { dependsOn(buildFfmpeg) }

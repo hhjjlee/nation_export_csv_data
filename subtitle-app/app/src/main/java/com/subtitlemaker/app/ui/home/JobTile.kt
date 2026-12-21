@@ -78,6 +78,8 @@ internal class TileInfo(
     val burn: BurnInState?,
     val selecting: Boolean,
     val checked: Boolean,
+    /** 이 작업에 든 API 금액(추정). 기록이 없으면 null. */
+    val cost: String? = null,
 )
 
 /** 카드의 ⋮ 메뉴와 실패 카드의 "다시 시도". */
@@ -193,6 +195,10 @@ internal fun JobListRow(info: TileInfo, thumbnails: Thumbnails, actions: TileAct
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         info.marks.forEach { MiniMark(it) }
                     }
+                }
+                info.cost?.let {
+                    Spacer(Modifier.height(2.dp))
+                    Text("API 금액 ≈ $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (job.stage in WORKING) {
                     Spacer(Modifier.height(6.dp))

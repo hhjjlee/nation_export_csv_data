@@ -63,7 +63,7 @@ import com.subtitlemaker.app.transcribe.WhisperModel
 import com.subtitlemaker.app.translate.TranslatorId
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onOpenSubtitleStyle: () -> Unit = {}, onOpenRules: () -> Unit = {}) {
+fun SettingsScreen(onBack: () -> Unit, onOpenSubtitleStyle: () -> Unit = {}, onOpenRules: () -> Unit = {}, onOpenUsage: () -> Unit = {}) {
     val context = LocalContext.current
     val vm: SettingsViewModel = viewModel { SettingsViewModel(context.app) }
     val s by vm.settings.collectAsStateWithLifecycle()
@@ -181,6 +181,10 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSubtitleStyle: () -> Unit = {}, onO
             Section("규칙")
             Text(rulesSummary(s), style = MaterialTheme.typography.bodyMedium)
             OutlinedButton(onClick = onOpenRules) { Text("번역·찾아 바꾸기·파일 이름·자동 저장 규칙") }
+
+            Section("사용량·금액")
+            Text("Gemini·Groq·Claude를 쓸 때마다 앱이 직접 센 사용량과 예상 금액(오늘·이번 달·전체, 모델별, 한도 알림)", style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = onOpenUsage) { Text("API 사용량·금액 보기") }
 
             Section("자막 입힌 동영상")
             SwitchSetting(

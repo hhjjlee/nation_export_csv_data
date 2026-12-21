@@ -37,6 +37,8 @@ data class CutJob(
     val name: String,
     /** 결과에 입힐 자막(원본 동영상 시각). 비어 있으면 자막 없이. */
     val subtitles: List<CutSubtitle> = emptyList(),
+    /** 직접 정한 파일 이름(확장자 없이). null이면 규칙대로 "CUT_첫동영상이름". */
+    val customName: String? = null,
 ) {
     fun encode(): String = JSON.encodeToString(serializer(), this)
 

@@ -1,5 +1,14 @@
 package com.subtitlemaker.app.ui.editor
 
+import com.subtitlemaker.app.convert.ConvertKind
+import com.subtitlemaker.app.convert.ConvertQueue
+import com.subtitlemaker.app.convert.ConvertTask
+import com.subtitlemaker.app.convert.PlayableCopies
+import com.subtitlemaker.app.usage.Money
+import com.subtitlemaker.app.usage.UsageReport
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -88,6 +97,16 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
             app.burnIns.events.filter { it.jobId == jobId }.collect { message.value = it.message }
         }
         refreshUndo()
+        viewModelScope.launch {
+            val j = job.filterNotNull().first()
+            val needs = withContext(Dispatchers.IO) { PlayableCopies.existing(jobId) != null || PlayableCopies.needsConversion(j) }
+            needsPlayable.value = needs
+            // 이 기능 전에 끝난 작업도 열면 재생용 MP4를 만든다.
+            if (needs && PlayableCopies.existing(jobId) == null && !app.converts.playablePending(jobId)) makePlayable()
+        }
+        viewModelScope.launch {
+            app.converts.events.filter { "재생용" in it }.collect { message.value = it }
+        }
     }
 
     /**
@@ -103,11 +122,32 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
 
     fun deleteOriginal() = deleteFlow.start(listOf(jobId))
 
-    fun costText(j: Job, s: AppSettings): String {
-        val usage = TokenUsage(j.inputTokens, j.outputTokens)
-        val tokens = "토큰 입력 ${usage.input} · 출력 ${usage.output}"
-        val usd = if (s.translator == TranslatorId.CLAUDE) Pricing.claudeUsd(s.claudeModel, usage) else null
-        return if (usd != null) "$tokens · ≈ $" + String.format(java.util.Locale.US, "%.2f", usd) else tokens
+    /** 이 작업에 든 API 금액(앱이 직접 센 사용량 × 가격표, 추정). 기록이 없으면(예전 작업) 번역 토큰 수만. */
+    val costText: StateFlow<String> = combine(job, app.usage.records, app.usage.config) { j, records, config ->
+        val mine = records.filter { it.jobId == jobId }
+        if (mine.isEmpty()) {
+            if (j == null || j.inputTokens + j.outputTokens == 0L) "API 금액: 기록 없음 (폰 안 받아쓰기이거나 예전 작업)"
+            else "번역 토큰 입력 ${Money.tokens(j.inputTokens)} · 출력 ${Money.tokens(j.outputTokens)}"
+        } else {
+            val usd = UsageReport.jobUsd(records, jobId, config.prices)
+            "이 작업 API 금액 ≈ ${config.money(usd)} · 요청 ${mine.size}번 · 토큰 ${Money.tokens(mine.sumOf { it.input + it.output })}"
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
+    /** WMV 등 앱 안에서 바로 못 보는 형식인지(파일을 한 번 살핀다). */
+    private val needsPlayable = MutableStateFlow(false)
+
+    /** 재생용 MP4 상태: null이면 바꿀 필요 없음. */
+    val playable: StateFlow<PlayableState?> = combine(needsPlayable, app.converts.tasks, app.converts.progress, job) { needs, tasks, progress, _ ->
+        if (!needs) return@combine null
+        val ready = PlayableCopies.existing(jobId) != null
+        val task = tasks.firstOrNull { it.kind == ConvertKind.PLAYABLE && it.jobId == jobId }
+        PlayableState(ready, task != null, progress?.takeIf { task != null && it.first == task.id }?.second)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    fun makePlayable() {
+        val j = job.value ?: return
+        app.converts.enqueue(ConvertTask(ConvertQueue.newId(), ConvertKind.PLAYABLE, j.sourceUri, j.displayName, jobId = j.id))
     }
 
     private fun refreshUndo() {
@@ -314,3 +354,6 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
         val extracting = Mutex()
     }
 }
+
+/** [ready]: 다 만들었음, [queued]: 대기열에 있음, [progress]: 만드는 중이면 진행(0~1). */
+data class PlayableState(val ready: Boolean, val queued: Boolean, val progress: Float?)

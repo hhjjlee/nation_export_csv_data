@@ -1,6 +1,12 @@
 package com.subtitlemaker.app.gemini
 
 import com.subtitlemaker.app.model.TokenUsage
+import com.subtitlemaker.app.usage.Engine
+import com.subtitlemaker.app.usage.Purpose
+import com.subtitlemaker.app.usage.Usage
+import com.subtitlemaker.app.usage.UsageRecord
+import com.subtitlemaker.app.usage.UsageTag
+import kotlinx.coroutines.currentCoroutineContext
 import com.subtitlemaker.app.net.ApiError
 import com.subtitlemaker.app.net.Http
 import com.subtitlemaker.app.net.executeForBody
@@ -90,8 +96,9 @@ class GeminiClient(
             }
         }
 
-    private suspend fun stream(model: String, body: JsonObject, onText: (String) -> Unit): GeminiResult =
-        runInterruptible(Dispatchers.IO) {
+    private suspend fun stream(model: String, body: JsonObject, onText: (String) -> Unit): GeminiResult {
+        val tag = currentCoroutineContext()[UsageTag]
+        return runInterruptible(Dispatchers.IO) {
             val url = baseUrl.newBuilder().addPathSegment("v1beta").addPathSegment("models")
                 .addPathSegment("$model:streamGenerateContent").addQueryParameter("alt", "sse").build()
             val request = Request.Builder().url(url)
@@ -110,6 +117,9 @@ class GeminiClient(
                         if (payload.isEmpty()) continue
                         if (acc.add(payload)) onText(acc.text.toString())
                     }
+                    // 막힌 응답도 요금은 든다: 결과를 보기 전에 센다.
+                    val u = acc.usage
+                    Usage.record(UsageRecord(System.currentTimeMillis(), Engine.GEMINI, model, tag?.purpose ?: Purpose.TRANSCRIBE, u.input, u.output, 0, tag?.jobId))
                     acc.result()
                 }
             } catch (e: ApiError) {
@@ -118,12 +128,14 @@ class GeminiClient(
                 throw ApiError.Network(e)
             }
         }
+    }
 
     /** SSE 이벤트(각각 GenerateContentResponse 조각)를 모은다. */
     private inner class StreamAccumulator {
         val text = StringBuilder()
         private var finish: String? = null
-        private var usage = TokenUsage.ZERO
+        var usage = TokenUsage.ZERO
+            private set
 
         /** 이벤트 하나를 반영한다. 텍스트가 늘었으면 true. */
         fun add(payload: String): Boolean {

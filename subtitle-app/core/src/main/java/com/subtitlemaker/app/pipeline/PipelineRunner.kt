@@ -13,6 +13,8 @@ import com.subtitlemaker.app.net.ApiError
 import com.subtitlemaker.app.transcribe.LocalModelMissingException
 import com.subtitlemaker.app.transcribe.TimestampMerger
 import com.subtitlemaker.app.translate.TranslationBatcher
+import com.subtitlemaker.app.usage.Purpose
+import com.subtitlemaker.app.usage.UsageTag
 import java.io.Closeable
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -116,8 +118,8 @@ class PipelineRunner(private val store: JobStore, private val env: PipelineEnv) 
                         report.set((i + 1).toFloat() / chunks.size)
                         continue
                     }
-                    val result = transcriber.transcribeChunk(samples, settings.sourceLanguage) { p ->
-                        report.set((i + p) / chunks.size)
+                    val result = withContext(UsageTag(id, Purpose.TRANSCRIBE)) {
+                        transcriber.transcribeChunk(samples, settings.sourceLanguage) { p -> report.set((i + p) / chunks.size) }
                     }
                     val segments = TimestampMerger.offset(result.pieces, c.startMs).mapIndexed { k, p ->
                         Segment(nextIndex + k, p.startMs, p.endMs, p.text)
@@ -140,12 +142,12 @@ class PipelineRunner(private val store: JobStore, private val env: PipelineEnv) 
             val translator = env.translator(settings)
             enter(id, Stage.TRANSLATING, report)
             var done = 0
-            TranslationBatcher.translateAll(segments, translator) { byId, usage ->
+            withContext(UsageTag(id, Purpose.TRANSLATE)) { TranslationBatcher.translateAll(segments, translator) { byId, usage ->
                 store.setKorean(id, byId)
                 store.update(id) { it.copy(inputTokens = it.inputTokens + usage.input, outputTokens = it.outputTokens + usage.output) }
                 done += byId.size
                 report.set(done.toFloat() / untranslated)
-            }
+            } }
         }
 
         store.update(id) { it.copy(stage = Stage.DONE, progress = 1f) }

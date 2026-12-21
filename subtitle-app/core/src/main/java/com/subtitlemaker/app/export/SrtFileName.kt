@@ -41,6 +41,13 @@ object SrtFileName {
     fun cut(videoName: String, part: Int? = null, rule: FileNameRule = DEFAULT, today: LocalDate = LocalDate.now()): String =
         rule.clean().let { r -> r.cut + r.stamp(base(videoName), today) + (part?.let { "_%02d".format(it) } ?: "") + ".mp4" }
 
+    /** 직접 정한 이름: "여행" → "여행.mp4", 조각마다 따로면 "여행_02.mp4". 확장자는 떼고 다시 붙인다. 비면 null. */
+    fun custom(name: String, part: Int?): String? {
+        if (name.isBlank()) return null
+        val b = base(name.trim())
+        return b + (part?.let { "_%02d".format(it) } ?: "") + ".mp4"
+    }
+
     /** 파일 이름에 쓸 수 있는 시각: 시-분-초.밀리초(:는 못 쓴다). */
     private val DEFAULT = FileNameRule()
 

@@ -111,7 +111,7 @@ class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
         viewModelScope.launch {
             loading.value = true
             val added = mutableListOf<CutSource>()
-            var failed = 0
+            val failedUris = mutableListOf<Uri>()
             withContext(Dispatchers.IO) {
                 for (uri in uris) {
                     try {
@@ -122,7 +122,7 @@ class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
                     val reader = FrameReader.open(app, uri)
                     val source = reader?.use { r -> CutSource(uri.toString(), nameOf(uri), r.durationMs, r.width, r.height) }
                         ?.let { SourceInfo.fill(app, it) }
-                    if (source == null || source.durationMs <= 0) failed++ else added += source
+                    if (source == null || source.durationMs <= 0) failedUris += uri else added += source
                 }
             }
             loading.value = false
@@ -135,7 +135,17 @@ class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
                     list
                 }
             }
-            if (failed > 0) message.value = "동영상 ${failed}개는 이 휴대폰에서 읽을 수 없어 넣지 못했어요."
+            if (failedUris.isNotEmpty()) {
+                // WMV 등 편집기가 못 여는 형식: 앱 안 FFmpeg로 MP4를 만들어 갤러리에 둔다(그 MP4를 다시 넣으면 편집할 수 있다).
+                app.converts.enqueueAll(failedUris.map { u ->
+                    com.subtitlemaker.app.convert.ConvertTask(
+                        com.subtitlemaker.app.convert.ConvertQueue.newId(), com.subtitlemaker.app.convert.ConvertKind.VIDEO, u.toString(),
+                        com.subtitlemaker.app.convert.ConvertQueue.displayName(app, u), container = com.subtitlemaker.app.convert.VideoContainer.MP4,
+                    )
+                })
+                message.value = "동영상 ${failedUris.size}개는 편집기에서 바로 열 수 없는 형식이라 MP4로 바꾸고 있어요(🧰 도구에서 진행 확인). " +
+                    "다 되면 갤러리 Movies/SubtitleApp의 MP4를 넣어 주세요."
+            }
         }
     }
 
@@ -368,12 +378,12 @@ class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
     fun timelineSegments() = CutSubtitles.segments(clips.value, subtitles.value)
 
     /** 맡긴다. 만드는 일은 백그라운드에서(알림으로 진행·결과). */
-    fun save(mode: CutSave, burnSubtitles: Boolean) {
+    fun save(mode: CutSave, burnSubtitles: Boolean, customName: String? = null) {
         val list = clips.value
         if (list.isEmpty()) return
         val first = sources.value.getOrNull(list.first().source) ?: return
         val subs = if (burnSubtitles) subtitles.value else emptyList()
-        CutScheduler.enqueue(app, CutJob(sources.value, list, mode, first.name, subs))
+        CutScheduler.enqueue(app, CutJob(sources.value, list, mode, first.name, subs, customName = customName?.trim()?.takeIf { it.isNotEmpty() }))
         message.value = if (mode == CutSave.JOIN) "만들기 시작했어요. 다 되면 알림으로 알려 드려요(화면을 나가도 계속)."
         else "조각 ${list.size}개를 따로 만들기 시작했어요. 다 되면 알림으로 알려 드려요."
     }

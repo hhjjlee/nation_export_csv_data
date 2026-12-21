@@ -9,6 +9,10 @@ import com.subtitlemaker.app.app
 import com.subtitlemaker.app.data.Job
 import com.subtitlemaker.app.data.Stage
 import com.subtitlemaker.app.export.AutoBurnIn
+import com.subtitlemaker.app.convert.ConvertKind
+import com.subtitlemaker.app.convert.ConvertQueue
+import com.subtitlemaker.app.convert.ConvertTask
+import com.subtitlemaker.app.convert.PlayableCopies
 import com.subtitlemaker.app.export.BurnInScheduler
 import com.subtitlemaker.app.export.SrtExporter
 import com.subtitlemaker.app.export.SrtFileName
@@ -100,6 +104,10 @@ class JobQueueWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     return@let
                 }
                 Notifications.showResult(applicationContext, it)
+                // WMV 등 앱 안 플레이어가 못 여는 형식이면 재생용 MP4를 미리 만들어 둔다.
+                if (it.stage == Stage.DONE && PlayableCopies.needsConversion(it)) {
+                    app.converts.enqueue(ConvertTask(ConvertQueue.newId(), ConvertKind.PLAYABLE, it.sourceUri, it.displayName, jobId = it.id))
+                }
                 autoSaveSrt(app, it)
                 queueBurnIn(app, it)
             }

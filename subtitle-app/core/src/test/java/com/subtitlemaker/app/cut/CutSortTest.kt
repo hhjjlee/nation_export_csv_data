@@ -68,3 +68,14 @@ class MediaDateTest {
         assertEquals(0L, MediaDate.parse("garbage"))
     }
 }
+
+class CutCustomNameTest {
+    @Test fun customNames() {
+        assertEquals("여행 영상.mp4", com.subtitlemaker.app.export.SrtFileName.custom("여행 영상", null))
+        assertEquals("여행_02.mp4", com.subtitlemaker.app.export.SrtFileName.custom("여행.mp4", 2))
+        assertEquals("a_b.mp4", com.subtitlemaker.app.export.SrtFileName.custom(" a/b ", null))
+        assertEquals(null, com.subtitlemaker.app.export.SrtFileName.custom("  ", null))
+        val job = CutJob(emptyList(), emptyList(), CutSave.JOIN, "x.mp4", customName = "내 편집")
+        assertEquals(job, CutJob.decode(job.encode()))
+    }
+}

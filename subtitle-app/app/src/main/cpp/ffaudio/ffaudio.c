@@ -3,8 +3,10 @@
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/display.h>
 #include <libavutil/opt.h>
 #include <libswresample/swresample.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -61,6 +63,44 @@ static void describe_streams(AVFormatContext *fmt, char *err, size_t len) {
         at += (size_t)n;
     }
     if (fmt->nb_streams > 0 && at + 2 < len) strcat(err, "]");
+}
+
+int ffaudio_probe(const char *path, char *out, size_t out_len) {
+    out[0] = 0;
+    AVFormatContext *fmt = NULL;
+    int r = avformat_open_input(&fmt, path, NULL, NULL);
+    if (r < 0) {
+        set_err(out, out_len, "error=open failed", r);
+        return 1;
+    }
+    if (avformat_find_stream_info(fmt, NULL) < 0) {
+        avformat_close_input(&fmt);
+        snprintf(out, out_len, "error=stream info failed");
+        return 1;
+    }
+    size_t at = 0;
+#define PUT(...) do { int n_ = snprintf(out + at, out_len - at, __VA_ARGS__); if (n_ > 0 && (size_t)n_ < out_len - at) at += (size_t)n_; } while (0)
+    PUT("format=%s\n", fmt->iformat->name);
+    PUT("duration_us=%lld\n", (long long)(fmt->duration > 0 ? av_rescale(fmt->duration, 1000000, AV_TIME_BASE) : 0));
+    int v = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
+    if (v >= 0) {
+        AVStream *st = fmt->streams[v];
+        const AVCodecParameters *p = st->codecpar;
+        double rot = 0;
+        const AVPacketSideData *sd = av_packet_side_data_get(p->coded_side_data, p->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
+        if (sd && sd->size >= 9 * 4) rot = -av_display_rotation_get((const int32_t *)sd->data);
+        AVRational fr = st->avg_frame_rate.num > 0 ? st->avg_frame_rate : st->r_frame_rate;
+        PUT("video=%s %dx%d rot=%d fps=%.3f\n", avcodec_get_name(p->codec_id), p->width, p->height, (int)lrint(rot),
+            fr.den > 0 ? av_q2d(fr) : 0.0);
+    }
+    int a = av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
+    if (a >= 0) {
+        const AVCodecParameters *p = fmt->streams[a]->codecpar;
+        PUT("audio=%s %d %d\n", avcodec_get_name(p->codec_id), p->sample_rate, p->ch_layout.nb_channels);
+    }
+#undef PUT
+    avformat_close_input(&fmt);
+    return 0;
 }
 
 int64_t ffaudio_duration_us(const char *path) {

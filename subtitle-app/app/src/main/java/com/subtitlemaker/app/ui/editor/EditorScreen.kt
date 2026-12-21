@@ -121,6 +121,8 @@ fun EditorScreen(jobId: Long, startMs: Long?, onBack: () -> Unit) {
     val syncProgress by vm.syncProgress.collectAsStateWithLifecycle()
     val canUndoSync by vm.canUndoSync.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
+    val playable by vm.playable.collectAsStateWithLifecycle()
+    val costText by vm.costText.collectAsStateWithLifecycle()
     val j = job
     if (j == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -131,7 +133,8 @@ fun EditorScreen(jobId: Long, startMs: Long?, onBack: () -> Unit) {
 
     val player = remember { ExoPlayer.Builder(context).build() }
     DisposableEffect(player) { onDispose { player.release() } }
-    val source = remember(j.videoPath, j.sourceUri) { vm.source(j) }
+    // 재생용 MP4가 다 만들어지면 그것으로 다시 연다.
+    val source = remember(j.videoPath, j.sourceUri, playable?.ready) { vm.source(j) }
     val videoUri = source.uri
     var startHandled by rememberSaveable { mutableStateOf(false) }
     var confirmOriginal by remember { mutableStateOf(false) }
@@ -395,8 +398,23 @@ fun EditorScreen(jobId: Long, startMs: Long?, onBack: () -> Unit) {
                 LazyColumn(Modifier.fillMaxSize()) {
                     item(key = "header") {
                         Column {
+                        playable?.takeIf { !it.ready }?.let { p ->
+                            Card(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        "이 동영상 형식(WMV 등)은 앱 안에서 바로 재생할 수 없어 재생용 MP4로 바꿔요. 다 되면 미리보기·캡처·자막 입히기가 돼요.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    when {
+                                        p.progress != null -> LinearProgressIndicator(progress = { p.progress }, modifier = Modifier.fillMaxWidth())
+                                        p.queued -> Text("차례를 기다리는 중…", style = MaterialTheme.typography.bodySmall)
+                                        else -> TextButton(onClick = vm::makePlayable) { Text("재생용 MP4 만들기") }
+                                    }
+                                }
+                            }
+                        }
                         Text(
-                            vm.costText(j, settings),
+                            costText,
                             style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                         )

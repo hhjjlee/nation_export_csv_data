@@ -27,11 +27,15 @@ class App : Application() {
     val sync: SyncFiles by lazy { SyncFiles(File(filesDir, "sync")) }
     val pendingDeletes: com.subtitlemaker.app.export.PendingDeletes by lazy { com.subtitlemaker.app.export.PendingDeletes(File(filesDir, "pending-deletes.txt")) }
     val cutProjects: com.subtitlemaker.app.cut.CutProjectStore by lazy { com.subtitlemaker.app.cut.CutProjectStore(File(filesDir, "cut-projects")) }
+    val usage: com.subtitlemaker.app.usage.UsageStore by lazy { com.subtitlemaker.app.usage.UsageStore(this) }
+    val converts: com.subtitlemaker.app.convert.ConvertQueue by lazy { com.subtitlemaker.app.convert.ConvertQueue(this) }
     val thumbnails: com.subtitlemaker.app.ui.thumb.Thumbnails by lazy { com.subtitlemaker.app.ui.thumb.Thumbnails(this) }
 
     override fun onCreate() {
         super.onCreate()
         Notifications.ensureChannel(this)
+        com.subtitlemaker.app.convert.PlayableCopies.init(this)
+        usage.install()
     }
 }
 

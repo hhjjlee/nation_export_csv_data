@@ -47,3 +47,10 @@ class BatchRenameTest {
         assertFalse(RenameRule(newBase = "trip").isEmpty)
     }
 }
+
+class BatchRenameTakenTest {
+    @org.junit.Test fun avoidsNamesOfOtherFiles() {
+        val out = BatchRename.apply(listOf("a.mp4", "b.mp4"), RenameRule(newBase = "x"), taken = setOf("x_01.mp4", "X_02.MP4"))
+        org.junit.Assert.assertEquals(listOf("x_01 (2).mp4", "x_02 (2).mp4"), out)
+    }
+}

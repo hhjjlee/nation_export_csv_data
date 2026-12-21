@@ -190,6 +190,7 @@ class AndroidPipelineEnv(
             videoDir(context).listFiles { f -> f.name.startsWith("$jobId.") }?.forEach { it.delete() }
             PcmCache.clear(pcmFile(context, jobId))
             AudioReports.delete(context, jobId)
+            com.subtitlemaker.app.convert.PlayableCopies.file(context, jobId).delete()
         }
 
         internal fun extensionFor(mime: String?, displayName: String): String {

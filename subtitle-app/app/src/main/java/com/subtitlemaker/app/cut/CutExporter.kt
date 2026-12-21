@@ -58,7 +58,9 @@ class CutExporter(private val context: Context) {
         for ((i, group) in groups.withIndex()) {
             val share = group.sumOf { it.lengthMs }
             val base = doneMs
-            val name = if (job.save == CutSave.JOIN) SrtFileName.cut(job.name, null, rule) else SrtFileName.cut(job.name, i + 1, rule)
+            val part = if (job.save == CutSave.JOIN) null else i + 1
+            // 저장 창에서 이름을 정했으면 그 이름(조각마다면 _01, _02 …), 아니면 규칙대로 CUT_….
+            val name = job.customName?.let { SrtFileName.custom(it, part) } ?: SrtFileName.cut(job.name, part, rule)
             try {
                 // 자막은 그 결과 동영상 위의 시각으로(조각마다 따로면 조각 처음이 0초).
                 val subs = if (job.subtitles.isEmpty()) emptyList() else CutSubtitles.segments(group, job.subtitles)

@@ -53,6 +53,13 @@ class HomeViewModel(private val app: App) : ViewModel() {
 
     /** 작업마다 자막 파일을 저장했는지, 자막 입힌 동영상을 만들었는지(작업 목록 표시). */
     val outputs: StateFlow<Map<Long, JobOutput>> = app.outputs.all
+
+    /** 작업별 API 금액(앱이 센 사용량 × 가격표). 원 표시. */
+    val costs: StateFlow<Map<Long, String>> = kotlinx.coroutines.flow.combine(app.usage.records, app.usage.config) { records, config ->
+        records.filter { it.jobId != null }.groupBy { it.jobId!! }.mapValues { (_, list) ->
+            com.subtitlemaker.app.usage.Money.krw(config.krw(list.sumOf { com.subtitlemaker.app.usage.PriceBook.usd(it, config.prices) ?: 0.0 }))
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
     val segmentCounts: StateFlow<Map<Long, SegmentCount>> = app.store.observeSegmentCounts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 

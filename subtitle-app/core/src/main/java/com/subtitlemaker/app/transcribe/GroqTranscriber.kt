@@ -6,6 +6,8 @@ import com.subtitlemaker.app.net.ApiError
 import com.subtitlemaker.app.net.Http
 import com.subtitlemaker.app.net.executeForBody
 import com.subtitlemaker.app.net.withRetry
+import com.subtitlemaker.app.usage.Engine
+import com.subtitlemaker.app.usage.Usage
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -42,6 +44,7 @@ class GroqTranscriber(
             val url = baseUrl.newBuilder().addPathSegments("audio/transcriptions").build()
             http.executeForBody(Request.Builder().url(url).header("Authorization", "Bearer $apiKey").post(body).build())
         }
+        Usage.record(Engine.GROQ, model, audioMs = pcm.size * 1000L / TARGET_RATE)
         val root = runCatching { Json.parseToJsonElement(raw).jsonObject }
             .getOrElse { throw ApiError.BadResponse("받아쓰기 결과를 읽지 못했습니다.") }
         val pieces = root["segments"]?.jsonArray.orEmpty().mapNotNull { el ->

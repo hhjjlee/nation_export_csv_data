@@ -42,6 +42,7 @@ fun AppNav(openJob: Long?, onOpenJobHandled: () -> Unit) {
                 onOpenJob = { nav.navigate("job/$it") },
                 onOpenSettings = { nav.navigate("settings") },
                 onOpenCutter = { nav.navigate("cuts") },
+                onOpenTools = { nav.navigate("tools") },
                 onOpenJobAt = { id, ms -> nav.navigate("job/$id?t=$ms") },
             )
         }
@@ -53,7 +54,16 @@ fun AppNav(openJob: Long?, onOpenJobHandled: () -> Unit) {
             val t = entry.arguments?.getLong("t")?.takeIf { it >= 0 }
             JobRoute(id, t, onBack = { nav.popBackStack() }, onOpenSettings = { nav.navigate("settings") })
         }
-        composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, onOpenSubtitleStyle = { nav.navigate("settings/subtitle") }, onOpenRules = { nav.navigate("settings/rules") }) }
+        composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, onOpenSubtitleStyle = { nav.navigate("settings/subtitle") }, onOpenRules = { nav.navigate("settings/rules") }, onOpenUsage = { nav.navigate("settings/usage") }) }
+        composable("settings/usage") { com.subtitlemaker.app.ui.settings.UsageScreen(onBack = { nav.popBackStack() }) }
+        composable("tools") {
+            com.subtitlemaker.app.ui.tools.ToolsScreen(
+                onBack = { nav.popBackStack() },
+                onOpenJobRename = { com.subtitlemaker.app.ui.home.HomeShortcut.rename.value = true; nav.popBackStack() },
+                onOpenFolderRename = { nav.navigate("tools/rename") },
+            )
+        }
+        composable("tools/rename") { com.subtitlemaker.app.ui.tools.FolderRenameScreen(onBack = { nav.popBackStack() }) }
         composable("cuts") {
             com.subtitlemaker.app.ui.cut.CutProjectsScreen(
                 onOpen = { nav.navigate("cut/$it") },

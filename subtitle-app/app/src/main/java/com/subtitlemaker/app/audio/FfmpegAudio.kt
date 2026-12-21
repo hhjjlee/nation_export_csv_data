@@ -33,6 +33,12 @@ object FfmpegAudio {
 
     @JvmStatic private external fun nativeDurationUs(path: String): Long
 
+    @JvmStatic private external fun nativeProbe(path: String): String?
+
+    /** 파일 구성(형식·코덱·크기·돌림). 못 읽으면 null. */
+    fun probe(file: File): com.subtitlemaker.app.convert.MediaInfo? =
+        if (!loaded) null else synchronized(lock) { nativeProbe(file.absolutePath) }?.let(com.subtitlemaker.app.convert.MediaProbe::parse)
+
     /** 컨테이너가 알려 주는 길이(마이크로초). 모르거나 못 열면 null. */
     fun durationUs(video: File): Long? = if (!loaded) null else synchronized(lock) { nativeDurationUs(video.absolutePath) }.takeIf { it > 0 }
 
