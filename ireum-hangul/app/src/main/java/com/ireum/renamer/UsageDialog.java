@@ -36,9 +36,11 @@ final class UsageDialog {
                     .append(String.format(Locale.KOREAN, "%.1f MB", bytes / 1_000_000.0))
                     .append("\n번역 API 비용 0원\n\n");
         }
-        long ai = prefs.getLong("count_gemini", 0);
-        content.append("내용으로 이름 짓기 (Gemini)\n사진 ").append(ai)
-                .append("장 전송 · 요금은 입력한 API 키의 Google 계정에 청구돼요.\n\n");
+        for (AiProvider provider : AiProvider.values()) {
+            long ai = prefs.getLong("count_" + provider.id, 0);
+            content.append("내용으로 이름 짓기 (").append(provider.label).append(")\n사진 ").append(ai)
+                    .append("장 전송 · 요금은 입력한 API 키의 ").append(provider.company).append(" 계정에 청구돼요.\n\n");
+        }
         content.append("기기에서 처리한 완료 건수를 표시해요. 별도 유료 번역 API를 호출하지 않아요. 통신사 데이터 요금은 사용 환경에 따라 달라질 수 있어요.");
         new AlertDialog.Builder(activity).setTitle("번역 사용량과 비용")
                 .setMessage(content.toString()).setPositiveButton("확인", null).show();

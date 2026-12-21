@@ -113,16 +113,19 @@ final class RenameSession {
         translator = new TranslationEngine(context);
     }
 
-    String geminiKey() { return aiPrefs.getString("gemini_key", ""); }
-    boolean hasGeminiKey() { return GeminiTitles.validKey(geminiKey()); }
-    boolean aiConsent() { return aiPrefs.getBoolean("consent", false); }
+    AiProvider aiProvider() { return AiProvider.from(aiPrefs.getString("provider", AiProvider.GEMINI.id)); }
+    void setAiProvider(AiProvider provider) { aiPrefs.edit().putString("provider", provider.id).apply(); }
+    String aiKey(AiProvider provider) { return aiPrefs.getString(provider.keyPref, ""); }
+    boolean hasAiKey(AiProvider provider) { return GeminiTitles.validKey(aiKey(provider)); }
+    boolean hasAiKey() { return hasAiKey(aiProvider()); }
+    boolean aiConsent() { return aiPrefs.getBoolean(aiProvider().consentPref, false); }
 
-    void setGeminiKey(String key) {
-        aiPrefs.edit().putString("gemini_key", GeminiTitles.tidyKey(key)).apply();
+    void setAiKey(AiProvider provider, String key) {
+        aiPrefs.edit().putString(provider.keyPref, GeminiTitles.tidyKey(key)).apply();
     }
 
-    void setAiConsent(boolean allowed) {
-        aiPrefs.edit().putBoolean("consent", allowed).apply();
+    void setAiConsent(AiProvider provider, boolean allowed) {
+        aiPrefs.edit().putBoolean(provider.consentPref, allowed).apply();
     }
 
     String engine() { return prefs.getString("engine", "google"); }
@@ -530,16 +533,16 @@ final class RenameSession {
         return targets;
     }
 
-    /** 사진 내용을 보고 한국어 제목을 짓는다(Gemini). 줄인 사진이 Google로 전송된다. */
-    void nameByContent(List<Row> confirmed) {
-        if (activity != null || !hasGeminiKey()) return;
+    /** 사진 내용을 보고 한국어 제목을 짓는다. 줄인 사진이 고른 AI 서비스(Google 또는 Anthropic)로 전송된다. */
+    void nameByContent(List<Row> confirmed, AiProvider provider) {
+        if (activity != null || !hasAiKey(provider)) return;
         // 사용자가 확인 창에서 본 사진만 보낸다. 창이 떠 있는 동안 목록에서 빠졌거나 바뀐 것은 뺀다.
         List<Row> selection = new ArrayList<>();
         for (Row row : confirmed) {
             if (rows.contains(row) && row.wantsContentName()) selection.add(row);
         }
         if (selection.isEmpty()) return;
-        String key = geminiKey();
+        String key = aiKey(provider);
         start(Activity.NAMING, selection.size());
         CancellationSignal signal = cancellation;
         worker.execute(() -> {
@@ -561,12 +564,12 @@ final class RenameSession {
                         }
                         String title;
                         try {
-                            title = GeminiTitles.title(key, jpeg, signal);
+                            title = provider.title(key, jpeg, signal);
                         } catch (GeminiTitles.Failure busy) {
                             // 분당 한도는 잠깐 기다리면 풀린다. 한 번만 기다렸다가 다시 보낸다.
                             if (!busy.retryLater || waited || !pause(signal, 35_000)) throw busy;
                             waited = true;
-                            title = GeminiTitles.title(key, jpeg, signal);
+                            title = provider.title(key, jpeg, signal);
                         }
                         // 기다린 뒤에 풀렸으면 다음에 또 걸렸을 때 다시 한 번 기다려 준다.
                         waited = false;
@@ -574,7 +577,7 @@ final class RenameSession {
                                 titles.after(title));
                         String error = FilenameRules.validationError(stem, row.extension());
                         if (error != null) throw new IllegalArgumentException(error);
-                        UsageDialog.recordTranslation(context, "gemini");
+                        UsageDialog.recordTranslation(context, provider.id);
                         results.add(() -> {
                             row.proposedStem = stem;
                             row.language = null;

@@ -28,7 +28,7 @@ final class GeminiTitles {
     // 요청 헤더에 실을 수 있는 글자(공백·제어 문자를 뺀 ASCII)인지만 본다. 틀린 키는 서버가 알려 준다.
     private static final Pattern KEY = Pattern.compile("[\\x21-\\x7E]{20,512}");
     private static final Pattern PHOTO = Pattern.compile("(?i).+\\.(jpe?g|png|webp|heic|heif|gif|bmp)");
-    private static final String INSTRUCTION =
+    static final String INSTRUCTION =
             "사진을 보고 파일 이름으로 쓸 한국어 제목을 하나만 지어라. "
                     + "2~5개 단어, 25자 이내의 명사형으로 사진의 장소·대상·분위기를 짧게 담아라. "
                     + "확장자, 날짜, 번호, 따옴표, 슬래시 같은 특수문자는 쓰지 마라. "
@@ -191,7 +191,7 @@ final class GeminiTitles {
         }
     }
 
-    private static String read(InputStream in) throws IOException {
+    static String read(InputStream in) throws IOException {
         try (InputStream input = in) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[8192];

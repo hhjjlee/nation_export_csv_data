@@ -47,7 +47,7 @@ final class SettingsDialog {
                 "번역 사용량과 비용",
                 "내 규칙",
                 "수정한 번역 기억",
-                "내용으로 이름 짓기 · Gemini 키 " + (session.hasGeminiKey() ? "있음" : "없음"),
+                "내용으로 이름 짓기 · " + session.aiProvider().label + (session.hasAiKey() ? "" : " (키 없음)"),
                 "이름 바꾼 기록·되돌리기",
                 "화면 테마 · " + Palette.LABELS[themeIndex(owner)]));
         if (Build.VERSION.SDK_INT >= 33 && !owner.getSystemService(NotificationManager.class)
@@ -94,7 +94,7 @@ final class SettingsDialog {
                             session.titles.showCorrections(owner, session::rulesChanged);
                             break;
                         case 9:
-                            geminiKey(owner, session, null);
+                            contentNaming(owner, session);
                             break;
                         case 10:
                             HistoryDialog.show(owner, session);
@@ -287,11 +287,39 @@ final class SettingsDialog {
         dialog.show();
     }
 
-    /** Gemini API 키를 입력·삭제한다. 키는 이 기기의 앱 저장소에만 두고 Google 요청 헤더로만 보낸다. */
-    static void geminiKey(MainActivity owner, RenameSession session, Runnable saved) {
+    /** 쓸 AI 서비스를 고르고 서비스마다 키를 넣는다. */
+    private static void contentNaming(MainActivity owner, RenameSession session) {
+        AiProvider current = session.aiProvider();
+        String[] items = {
+                "사용할 AI · " + current.label,
+                "Gemini API 키 · " + (session.hasAiKey(AiProvider.GEMINI) ? "있음" : "없음"),
+                "Claude API 키 · " + (session.hasAiKey(AiProvider.CLAUDE) ? "있음" : "없음")};
+        new AlertDialog.Builder(owner)
+                .setTitle("내용으로 이름 짓기")
+                .setItems(items, (dialog, choice) -> {
+                    if (choice == 0) {
+                        AiProvider[] all = AiProvider.values();
+                        String[] labels = new String[all.length];
+                        for (int i = 0; i < all.length; i++) labels[i] = all[i].fullName;
+                        choose(owner, "사용할 AI", labels, current.ordinal(), selected -> {
+                            AiProvider picked = all[selected];
+                            session.setAiProvider(picked);
+                            session.changed();
+                            if (!session.hasAiKey(picked)) aiKey(owner, session, picked, null);
+                        });
+                    } else {
+                        aiKey(owner, session, choice == 1 ? AiProvider.GEMINI : AiProvider.CLAUDE, null);
+                    }
+                })
+                .setNegativeButton("닫기", null)
+                .show();
+    }
+
+    /** AI 서비스의 API 키를 입력·삭제한다. 키는 이 기기의 앱 저장소에만 두고 그 회사 요청 헤더로만 보낸다. */
+    static void aiKey(MainActivity owner, RenameSession session, AiProvider provider, Runnable saved) {
         EditText input = new EditText(owner);
         input.setSingleLine(true);
-        input.setHint("Gemini API 키 붙여 넣기");
+        input.setHint(provider.label + " API 키 붙여 넣기");
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         LinearLayout body = new LinearLayout(owner);
@@ -299,15 +327,17 @@ final class SettingsDialog {
         body.setPadding(pad, pad / 2, pad, 0);
         body.addView(input, new LinearLayout.LayoutParams(-1, -2));
         AlertDialog.Builder builder = new AlertDialog.Builder(owner)
-                .setTitle("Gemini API 키")
-                .setMessage("사진 내용을 보고 이름을 지을 때 쓰는 본인의 키예요. 키는 이 기기의 앱 안에만 저장되고, 사진을 보낼 때만 Google로 전송돼요. 사용 요금은 키의 Google 계정에 청구돼요.")
+                .setTitle(provider.label + " API 키")
+                .setMessage("사진 내용을 보고 이름을 지을 때 쓰는 본인의 키예요. 키는 이 기기의 앱 안에만 저장되고, 사진을 보낼 때만 "
+                        + provider.toCompany + " 전송돼요. 사용 요금은 키의 " + provider.company + " 계정에 청구돼요."
+                        + (provider == AiProvider.CLAUDE ? "\n\n키는 Claude Console(platform.claude.com)의 API Keys에서 만들 수 있어요." : ""))
                 .setView(body)
                 .setNegativeButton("취소", null)
                 .setPositiveButton("저장", null);
-        if (session.hasGeminiKey()) {
+        if (session.hasAiKey(provider)) {
             builder.setNeutralButton("키 삭제", (dialog, which) -> {
-                session.setGeminiKey("");
-                session.setAiConsent(false);
+                session.setAiKey(provider, "");
+                session.setAiConsent(provider, false);
                 session.changed();
             });
         }
@@ -320,7 +350,7 @@ final class SettingsDialog {
                         : "키 중간에 공백이나 한글이 들어 있어요. 키만 다시 붙여 넣어 주세요.");
                 return;
             }
-            session.setGeminiKey(key);
+            session.setAiKey(provider, key);
             session.changed();
             dialog.dismiss();
             if (saved != null) saved.run();

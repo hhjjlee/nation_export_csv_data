@@ -358,8 +358,9 @@ public final class MainActivity extends Activity {
 
     /** 사진 내용을 보고 이름 짓기. 키가 없으면 키 입력부터 하고, 보내기 전에 몇 장을 어디로 보내는지 매번 확인한다. */
     private void nameByContent() {
-        if (!session.hasGeminiKey()) {
-            SettingsDialog.geminiKey(this, session, this::nameByContent);
+        AiProvider provider = session.aiProvider();
+        if (!session.hasAiKey(provider)) {
+            SettingsDialog.aiKey(this, session, provider, this::nameByContent);
             return;
         }
         List<Row> targets = session.contentTargets();
@@ -368,16 +369,17 @@ public final class MainActivity extends Activity {
             return;
         }
         boolean first = !session.aiConsent();
-        String text = "사진 " + targets.size() + "장을 줄여서 Google Gemini로 보내 이름을 지어요."
-                + (first ? "\n\n사진 내용이 Google로 전송돼요. 개인정보나 민감한 문서가 담긴 사진은 빼고 보내세요. "
-                + "원본 사진은 바뀌지 않고, 지은 이름은 미리보기에서 확인한 뒤 적용해요. 요금은 입력한 키의 Google 계정에 청구될 수 있어요." : "");
+        String text = "사진 " + targets.size() + "장을 줄여서 " + provider.fullName + "로 보내 이름을 지어요."
+                + (first ? "\n\n사진 내용이 " + provider.toCompany + " 전송돼요. 개인정보나 민감한 문서가 담긴 사진은 빼고 보내세요. "
+                + "원본 사진은 바뀌지 않고, 지은 이름은 미리보기에서 확인한 뒤 적용해요. 요금은 입력한 키의 "
+                + provider.company + " 계정에 청구될 수 있어요." : "");
         new android.app.AlertDialog.Builder(this)
-                .setTitle(first ? "사진을 Google로 보내도 될까요?" : "내용으로 이름 짓기")
+                .setTitle(first ? "사진을 " + provider.toCompany + " 보내도 될까요?" : "내용으로 이름 짓기 · " + provider.label)
                 .setMessage(text)
                 .setNegativeButton("취소", null)
                 .setPositiveButton(first ? "동의하고 보내기" : "보내기", (dialog, which) -> {
-                    session.setAiConsent(true);
-                    session.nameByContent(targets);
+                    session.setAiConsent(provider, true);
+                    session.nameByContent(targets, provider);
                 }).show();
     }
 
