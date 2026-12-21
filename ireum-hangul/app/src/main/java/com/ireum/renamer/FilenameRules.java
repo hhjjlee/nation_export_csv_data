@@ -1,0 +1,109 @@
+package com.ireum.renamer;
+
+import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+final class FilenameRules {
+    private static final String[] COMPOUND = {
+            ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tar.lz", ".nii.gz"
+    };
+    private static final Pattern RESERVED = Pattern.compile("[\\p{Cc}\\\\/:*?\"<>|]");
+    private static final Pattern SPACE = Pattern.compile("[\\s\\p{Z}]+");
+    private static final Pattern SEPARATORS = Pattern.compile("[_.]+|(?<=\\p{L})-+(?=\\p{L})");
+    private static final Pattern CAMEL = Pattern.compile("(?<=\\p{Ll})(?=\\p{Lu})|(?<=[A-Z])(?=[A-Z][a-z])");
+    private static final String NUMBER = "(?:\\d+(?:[.\\-]\\d+)*|\\(\\d+\\)|\\[\\d+\\])";
+    private static final Pattern LEADING = Pattern.compile("^(?:" + NUMBER + "[ _\\-]+)+");
+    private static final Pattern TRAILING = Pattern.compile("(?:[ _\\-]+" + NUMBER + ")+$|\\(\\d+\\)$");
+
+    private FilenameRules() {
+    }
+
+    static String extension(String name) {
+        if (name == null) {
+            return "";
+        }
+        int dot = name.lastIndexOf('.');
+        if (dot <= 0 || dot == name.length() - 1) {
+            return "";
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        for (String compound : COMPOUND) {
+            if (name.length() > compound.length() && lower.endsWith(compound)) {
+                return name.substring(name.length() - compound.length());
+            }
+        }
+        return name.substring(dot);
+    }
+
+    static String stem(String name) {
+        return name == null ? "" : name.substring(0, name.length() - extension(name).length());
+    }
+
+    static String completeName(String stem, String extension) {
+        return stem + extension;
+    }
+
+    static String validationError(String stem, String extension) {
+        if (stem == null || stem.trim().isEmpty()) {
+            return "파일 이름을 입력하세요.";
+        }
+        if (stem.equals(".") || stem.equals("..") || stem.endsWith(".") || !stem.equals(stem.trim())) {
+            return "이름 앞뒤의 공백과 끝의 마침표를 지워 주세요.";
+        }
+        String full = completeName(stem, extension);
+        if (RESERVED.matcher(full).find()) {
+            return "파일 이름에 사용할 수 없는 문자가 있어요.  \\ / : * ? \" < > |";
+        }
+        if (full.getBytes(StandardCharsets.UTF_8).length > 255) {
+            return "확장자를 포함한 파일 이름이 너무 길어요. 이름을 줄여 주세요.";
+        }
+        return null;
+    }
+
+    static String title(String stem) {
+        Parts parts = new Parts(stem);
+        String spaced = SEPARATORS.matcher(parts.text).replaceAll(" ");
+        return compact(CAMEL.matcher(spaced).replaceAll(" "));
+    }
+
+    static String translatedStem(String originalStem, String translated) {
+        if (translated == null) {
+            throw new IllegalArgumentException("번역 결과가 비어 있어요.");
+        }
+        Parts parts = new Parts(originalStem);
+        String title = compact(RESERVED.matcher(translated).replaceAll(" "));
+        title = title.replaceAll("[. ]+$", "");
+        if (title.isEmpty()) {
+            throw new IllegalArgumentException("새 이름이 비어 있어요. 번역과 규칙을 확인하세요.");
+        }
+        return Normalizer.normalize(parts.prefix + title + parts.suffix, Normalizer.Form.NFC);
+    }
+
+    private static String compact(String value) {
+        return SPACE.matcher(value).replaceAll(" ").trim();
+    }
+
+    // Keep identifiers on the outside of the text sent to the translation model.
+    private static final class Parts {
+        final String prefix;
+        final String text;
+        final String suffix;
+
+        Parts(String stem) {
+            Matcher head = LEADING.matcher(stem);
+            int start = head.find() ? head.end() : 0;
+            Matcher tail = TRAILING.matcher(stem);
+            int end = tail.find() ? tail.start() : stem.length();
+            if (end <= start || stem.substring(start, end).trim().isEmpty()) {
+                start = 0;
+                end = stem.length();
+            }
+            prefix = stem.substring(0, start);
+            text = stem.substring(start, end);
+            suffix = stem.substring(end);
+        }
+    }
+}

@@ -1,0 +1,290 @@
+package com.ireum.renamer;
+
+import android.Manifest;
+import android.app.AlertDialog;
+import android.app.NotificationManager;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.WindowManager;
+import android.widget.ArrayAdapter;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+
+import java.text.Collator;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+
+final class SettingsDialog {
+    private static final String[] SAVE = {"원본 이름 수정", "사본 저장"};
+    private static final String[] STYLES = {"카드형", "간단 목록형", "변경 전후 비교형"};
+    private static final String[] ENGINES = {"google", "hy-mt2", "hy-mt3"};
+    private static final int NOTIFICATION_REQUEST = 801;
+
+    private SettingsDialog() { }
+
+    static void show(MainActivity owner, RenameSession session) {
+        int save = session.prefs.getBoolean("copy", false) ? 1 : 0;
+        int style = session.prefs.getInt("list_style", 0);
+        boolean clear = session.prefs.getBoolean("auto_clear", true);
+        List<String> settings = new ArrayList<>(Arrays.asList(
+                "기본 저장 방식 · " + SAVE[save],
+                "목록 모양 · " + STYLES[style],
+                "완료 항목 자동 정리 · " + (clear ? "켜짐" : "꺼짐"),
+                "번역 모델 · " + modelLabel(session.engine()),
+                "원본 언어 · " + displayLanguage(session.language()),
+                "Google 언어 모델 다운로드",
+                "번역 사용량과 비용",
+                "내 규칙",
+                "수정한 번역 기억"));
+        if (Build.VERSION.SDK_INT >= 33 && !owner.getSystemService(NotificationManager.class)
+                .areNotificationsEnabled()) {
+            settings.add("백그라운드 작업 알림 켜기");
+        }
+        new AlertDialog.Builder(owner)
+                .setTitle("설정")
+                .setItems(settings.toArray(new String[0]), (dialog, choice) -> {
+                    switch (choice) {
+                        case 0:
+                            choose(owner, "기본 저장 방식", SAVE, save, selected -> {
+                                session.prefs.edit().putBoolean("copy", selected == 1).apply();
+                                session.changed();
+                            });
+                            break;
+                        case 1:
+                            choose(owner, "목록 모양", STYLES, style, selected -> {
+                                session.prefs.edit().putInt("list_style", selected).apply();
+                                session.changed();
+                            });
+                            break;
+                        case 2:
+                            choose(owner, "완료 항목 자동 정리",
+                                    new String[]{"저장 후 목록에서 빼기", "목록에 남겨 두기"},
+                                    clear ? 0 : 1, selected -> session.setAutoClear(selected == 0));
+                            break;
+                        case 3:
+                            models(owner, session);
+                            break;
+                        case 4:
+                            language(owner, session, null);
+                            break;
+                        case 5:
+                            showLanguageList(owner, session, null, true);
+                            break;
+                        case 6:
+                            UsageDialog.show(owner);
+                            break;
+                        case 7:
+                            session.titles.showRules(owner, session::rulesChanged);
+                            break;
+                        case 8:
+                            session.titles.showCorrections(owner, session::rulesChanged);
+                            break;
+                        case 9:
+                            enableNotifications(owner, session);
+                            break;
+                    }
+                })
+                .setNegativeButton("닫기", null)
+                .show();
+    }
+
+    private interface Choice {
+        void select(int index);
+    }
+
+    private static void choose(MainActivity owner, String title, String[] labels,
+                               int current, Choice choice) {
+        new AlertDialog.Builder(owner)
+                .setTitle(title)
+                .setSingleChoiceItems(labels, current, (dialog, index) -> {
+                    dialog.dismiss();
+                    choice.select(index);
+                })
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    static String modelLabel(String engine) {
+        if ("hy-mt2".equals(engine)) {
+            return "Hy-MT2";
+        }
+        if ("hy-mt3".equals(engine)) {
+            return "Hy-MT3";
+        }
+        return "Google 번역";
+    }
+
+    private static void models(MainActivity owner, RenameSession session) {
+        String[] options = new String[ENGINES.length];
+        for (int i = 0; i < ENGINES.length; i++) {
+            String key = ENGINES[i];
+            String status = session.engine().equals(key) ? " · 사용 중"
+                    : session.translator.installed(key) && i > 0 ? " · 설치됨" : "";
+            options[i] = modelLabel(key) + " · " + session.translator.languageTags(key).length
+                    + "개 언어" + status;
+        }
+        new AlertDialog.Builder(owner)
+                .setTitle("번역 모델")
+                .setItems(options, (dialog, index) -> {
+                    if (index == 0) {
+                        session.selectEngine("google");
+                    } else {
+                        qualityModel(owner, session, ENGINES[index]);
+                    }
+                })
+                .setNegativeButton("닫기", null)
+                .show();
+    }
+
+    private static void qualityModel(MainActivity owner, RenameSession session, String engine) {
+        String label = modelLabel(engine);
+        AlertDialog.Builder dialog = new AlertDialog.Builder(owner).setTitle(label);
+        if (!TranslationEngine.qualitySupported()) {
+            dialog.setMessage("이 모델은 Android 9 이상의 64비트 기기에서 사용할 수 있어요.")
+                    .setPositiveButton("확인", null).show();
+            return;
+        }
+        String size = "hy-mt2".equals(engine) ? "1.13 GB" : "1.35 GB";
+        if (session.translator.installed(engine)) {
+            dialog.setMessage("기기에 저장한 모델로 파일 이름을 번역해요.")
+                    .setPositiveButton("이 모델 사용", (ignored, button) -> session.selectEngine(engine))
+                    .setNeutralButton("삭제", (ignored, button) ->
+                            new AlertDialog.Builder(owner)
+                                    .setTitle(label + " 모델을 삭제할까요?")
+                                    .setMessage("이 모델을 다시 사용하려면 약 " + size + "를 내려받아야 해요.")
+                                    .setPositiveButton("삭제", (confirm, index) -> session.removeModel(engine))
+                                    .setNegativeButton("취소", null)
+                                    .show());
+        } else {
+            dialog.setMessage("약 " + size + "의 모델을 내려받으면 기기에서 바로 번역할 수 있어요.")
+                    .setPositiveButton("내려받고 사용", (ignored, button) -> session.download(engine, null));
+        }
+        dialog.setNegativeButton("닫기", null).show();
+    }
+
+    static String displayLanguage(String tag) {
+        if (tag == null || tag.isEmpty()) {
+            return "자동 감지";
+        }
+        switch (tag) {
+            case "zh":
+                return "중국어";
+            case "zh-Hant":
+                return "중국어 번체";
+            case "yue":
+                return "광둥어";
+            default:
+                return Locale.forLanguageTag(tag).getDisplayName(Locale.KOREAN);
+        }
+    }
+
+    static void language(MainActivity owner, RenameSession session, RenameSession.Row row) {
+        showLanguageList(owner, session, row, false);
+    }
+
+    private static void showLanguageList(MainActivity owner, RenameSession session,
+                                         RenameSession.Row row, boolean pack) {
+        String engine = pack ? "google" : session.engine();
+        List<String> tags = new ArrayList<>(Arrays.asList(session.translator.languageTags(engine)));
+        tags.remove("ko");
+        Collator order = Collator.getInstance(Locale.KOREAN);
+        Collections.sort(tags, (left, right) -> order.compare(displayLanguage(left), displayLanguage(right)));
+        if (!pack) {
+            tags.add(0, null);
+        }
+        LinearLayout body = new LinearLayout(owner);
+        body.setOrientation(LinearLayout.VERTICAL);
+        int inset = Math.round(20 * owner.getResources().getDisplayMetrics().density);
+        body.setPadding(inset, 0, inset, 0);
+        body.setFocusableInTouchMode(true);
+        EditText search = new EditText(owner);
+        search.setHint("언어 이름 또는 코드 검색");
+        search.setSingleLine(true);
+        body.addView(search, new LinearLayout.LayoutParams(-1, -2));
+        ListView list = new ListView(owner);
+        body.addView(list, new LinearLayout.LayoutParams(-1, -2));
+        List<String> shown = new ArrayList<>();
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(owner, android.R.layout.simple_list_item_1);
+        list.setAdapter(adapter);
+        Runnable filter = () -> {
+            String text = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            adapter.setNotifyOnChange(false);
+            adapter.clear();
+            shown.clear();
+            for (String tag : tags) {
+                String label = displayLanguage(tag);
+                if (tag != null) {
+                    label += " · " + tag;
+                }
+                if (label.toLowerCase(Locale.ROOT).contains(text)) {
+                    shown.add(tag);
+                    adapter.add(label);
+                }
+            }
+            adapter.notifyDataSetChanged();
+        };
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) { }
+            @Override public void afterTextChanged(Editable text) { filter.run(); }
+        });
+        filter.run();
+        String title = pack ? "Google 번역 언어 다운로드" : row == null ? "원본 언어" : "이 파일의 원본 언어";
+        AlertDialog dialog = new AlertDialog.Builder(owner)
+                .setTitle(title)
+                .setView(body)
+                .setNegativeButton("닫기", null)
+                .create();
+        list.setOnItemClickListener((parent, view, index, id) -> {
+            String selected = shown.get(index);
+            dialog.dismiss();
+            if (pack) {
+                new AlertDialog.Builder(owner)
+                        .setTitle(displayLanguage(selected) + " → 한국어")
+                        .setMessage("기기에 필요한 언어 모델을 내려받아요. 모델 하나당 약 30 MB가 필요해요.")
+                        .setPositiveButton("다운로드", (confirm, button) -> session.download("google", selected))
+                        .setNegativeButton("취소", null)
+                        .show();
+            } else if (row != null) {
+                session.translate(Collections.singletonList(row), selected);
+            } else {
+                session.setLanguage(selected);
+            }
+        });
+        body.requestFocus();
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        dialog.show();
+    }
+
+    private static void enableNotifications(MainActivity owner, RenameSession session) {
+        if (Build.VERSION.SDK_INT < 33) {
+            return;
+        }
+        if (owner.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+                && (!session.prefs.getBoolean("asked_notifications", false)
+                || owner.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) {
+            session.prefs.edit().putBoolean("asked_notifications", true).apply();
+            owner.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_REQUEST);
+            return;
+        }
+        try {
+            owner.startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, owner.getPackageName()));
+        } catch (ActivityNotFoundException missing) {
+            owner.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + owner.getPackageName())));
+        }
+    }
+}
