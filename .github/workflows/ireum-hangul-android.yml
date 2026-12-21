@@ -21,6 +21,10 @@ jobs:
     name: 시험과 빌드
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # 안드로이드 빌드 도구가 시험판 서명 키(debug.keystore)를 두는 폴더를 정해 둔다.
+      # 정하지 않으면 서버 설정에 따라 위치가 달라져 아래 캐시가 키를 찾지 못한다.
+      ANDROID_USER_HOME: /home/runner/.android-ireum
     defaults:
       run:
         working-directory: ireum-hangul
@@ -39,7 +43,7 @@ jobs:
       - name: 시험판 서명 키 이어 쓰기
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
+          path: ~/.android-ireum/debug.keystore
           key: ireum-hangul-debug-signing-v1
 
       - name: 단위 시험
@@ -56,6 +60,8 @@ jobs:
           ls -l ireum-hangul-album-debug.apk
           sha256sum ireum-hangul-album-debug.apk
           # 서명 인증서의 지문(공개 정보). 빌드마다 같으면 덮어쓰기 설치가 된다.
+          # 키가 정해 둔 자리에 없으면 캐시에 저장되지 않아 다음 빌드의 서명이 달라진다. 그런 빌드는 올리지 않는다.
+          test -f "$ANDROID_USER_HOME/debug.keystore"
           TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$TOOLS/apksigner" verify --print-certs ireum-hangul-album-debug.apk | grep -m1 "SHA-256" || true
 
