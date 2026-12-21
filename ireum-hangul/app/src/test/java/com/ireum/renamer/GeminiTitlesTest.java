@@ -121,4 +121,26 @@ public class GeminiTitlesTest {
             assertFalse(expected.stopsBatch);
         }
     }
+
+    @Test public void apiKey_acceptsEveryKeyShapeGoogleIssues() {
+        // 새 형식의 키는 "AQ."로 시작하고 마침표가 들어간다(아래는 모양만 같은 가짜 값).
+        assertTrue(GeminiTitles.validKey("AQ.Xx0xx0Xx0xXXXX_xXxxXxxxxXxXXxxX0xxxxxXXXxxxXxXx0Xx"));
+        assertTrue(GeminiTitles.validKey("AQ.Xx0XX0Xx-X00xxxxxXXXX_XxX0xXXXXXxXXxxxxXxX0xxxXXX"));
+        // 앞으로 다른 기호가 들어가도 헤더로 보낼 수 있는 글자면 받는다.
+        assertTrue(GeminiTitles.validKey("key~with+other=symbols/0123456789"));
+    }
+
+    @Test public void apiKey_stillRejectsWhatCannotGoInAHeader() {
+        assertFalse(GeminiTitles.validKey("AQ.Xx0xx0Xx0xXXXX xXxxXxxxxXxXXxxX0xxxxx"));
+        assertFalse(GeminiTitles.validKey("AQ.Xx0xx0Xx0xXXXX\txXxxXxxxxXxXXxxX0xxxxx"));
+        assertFalse(GeminiTitles.validKey("AQ.Xx0xx0Xx0xXXXX\r\nX-Injected: 1xxxxxxxxxxxx"));
+        assertFalse(GeminiTitles.validKey("키키키키키키키키키키키키키키키키키키키키키키"));
+        assertFalse(GeminiTitles.validKey(null));
+    }
+
+    @Test public void pastedKey_losesSurroundingBlanksAndLineBreaks() {
+        // 붙여 넣을 때 앞뒤에 딸려 온 공백·줄바꿈 때문에 거부되면 안 된다.
+        assertEquals("AQ.Xx0xx0Xx0xXXXX_xXxxXxxxxXxXX", GeminiTitles.tidyKey("  AQ.Xx0xx0Xx0xXXXX_xXxxXxxxxXxXX \n"));
+        assertEquals("", GeminiTitles.tidyKey(null));
+    }
 }

@@ -118,7 +118,7 @@ final class RenameSession {
     boolean aiConsent() { return aiPrefs.getBoolean("consent", false); }
 
     void setGeminiKey(String key) {
-        aiPrefs.edit().putString("gemini_key", key == null ? "" : key.trim()).apply();
+        aiPrefs.edit().putString("gemini_key", GeminiTitles.tidyKey(key)).apply();
     }
 
     void setAiConsent(boolean allowed) {

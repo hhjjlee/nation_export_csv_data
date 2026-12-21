@@ -279,7 +279,7 @@ final class SettingsDialog {
     static void geminiKey(MainActivity owner, RenameSession session, Runnable saved) {
         EditText input = new EditText(owner);
         input.setSingleLine(true);
-        input.setHint("AIza…로 시작하는 Gemini API 키");
+        input.setHint("Gemini API 키 붙여 넣기");
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         LinearLayout body = new LinearLayout(owner);
@@ -301,9 +301,11 @@ final class SettingsDialog {
         }
         AlertDialog dialog = builder.create();
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-            String key = input.getText().toString().trim();
+            String key = GeminiTitles.tidyKey(input.getText().toString());
             if (!GeminiTitles.validKey(key)) {
-                input.setError("영문·숫자·-·_ 로 된 키를 붙여 넣어 주세요.");
+                input.setError(key.isEmpty() ? "키를 붙여 넣어 주세요."
+                        : key.length() < 20 ? "키가 너무 짧아요. 키 전체를 붙여 넣어 주세요."
+                        : "키 중간에 공백이나 한글이 들어 있어요. 키만 다시 붙여 넣어 주세요.");
                 return;
             }
             session.setGeminiKey(key);

@@ -24,7 +24,9 @@ final class GeminiTitles {
     static final String MODEL = "gemini-flash-latest";
     static final int MAX_TITLE = 40;
     private static final int MAX_RESPONSE = 256 * 1024;
-    private static final Pattern KEY = Pattern.compile("[A-Za-z0-9_\\-]{20,200}");
+    // 키의 모양은 Google이 바꿀 수 있다(AIza…, AQ.… 등). 모양을 맞히려 하지 말고,
+    // 요청 헤더에 실을 수 있는 글자(공백·제어 문자를 뺀 ASCII)인지만 본다. 틀린 키는 서버가 알려 준다.
+    private static final Pattern KEY = Pattern.compile("[\\x21-\\x7E]{20,512}");
     private static final Pattern PHOTO = Pattern.compile("(?i).+\\.(jpe?g|png|webp|heic|heif|gif|bmp)");
     private static final String INSTRUCTION =
             "사진을 보고 파일 이름으로 쓸 한국어 제목을 하나만 지어라. "
@@ -53,6 +55,11 @@ final class GeminiTitles {
     }
 
     private GeminiTitles() { }
+
+    /** 붙여 넣을 때 앞뒤에 딸려 온 공백·줄바꿈을 뗀다. */
+    static String tidyKey(String pasted) {
+        return pasted == null ? "" : pasted.replaceAll("^[\\s\\p{Z}\\p{Cf}]+|[\\s\\p{Z}\\p{Cf}]+$", "");
+    }
 
     static boolean validKey(String key) {
         return key != null && KEY.matcher(key).matches();
