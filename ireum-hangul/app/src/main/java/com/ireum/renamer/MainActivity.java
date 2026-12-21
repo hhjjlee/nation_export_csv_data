@@ -262,6 +262,7 @@ public final class MainActivity extends Activity {
                 case MODEL_DOWNLOAD: status = "번역 모델을 내려받는 중"; break;
                 case MODEL_REMOVAL: status = "모델 삭제 중"; canStop = false; break;
                 case TRANSLATING: status = "이름 번역 중"; break;
+                case NAMING: status = "사진 내용으로 이름 짓는 중"; break;
                 case RENAMING: status = "원본 이름 수정 중"; break;
                 default: status = "사본 저장 중";
             }
@@ -355,7 +356,7 @@ public final class MainActivity extends Activity {
         }
         List<Row> targets = session.contentTargets();
         if (targets.isEmpty()) {
-            toast("이름을 지을 사진이 없어요. 사진을 고르거나, 이미 지은 이름은 직접 수정하세요.");
+            toast("이름을 지을 사진이 없어요. 직접 넣은 이름과 이미 AI가 지은 이름은 건너뛰어요.");
             return;
         }
         boolean first = !session.aiConsent();
@@ -368,7 +369,7 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("취소", null)
                 .setPositiveButton(first ? "동의하고 보내기" : "보내기", (dialog, which) -> {
                     session.setAiConsent(true);
-                    session.nameByContent(session.contentTargets());
+                    session.nameByContent(targets);
                 }).show();
     }
 

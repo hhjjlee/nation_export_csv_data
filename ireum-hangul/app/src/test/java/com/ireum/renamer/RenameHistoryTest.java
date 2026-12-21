@@ -51,12 +51,8 @@ public class RenameHistoryTest {
         assertEquals("b" + (RenameHistory.LIMIT + 24) + ".jpg", list.get(0).newName);
     }
 
-    @Test public void removeAndClear() {
+    @Test public void clear_removesEverything() {
         history.add(new RenameHistory.Entry(1, "content://a/1", "a.jpg", "b.jpg"));
-        history.add(new RenameHistory.Entry(2, "content://a/2", "c.jpg", "d.jpg"));
-        history.remove(history.list().subList(0, 1));
-        assertEquals(1, history.list().size());
-        assertEquals("b.jpg", history.list().get(0).newName);
         history.clear();
         assertTrue(history.list().isEmpty());
     }
@@ -68,10 +64,20 @@ public class RenameHistoryTest {
         assertEquals(1, history.list().size());
     }
 
-    @Test public void undoPlan_mapsEachFileBackToItsOldNameWithoutTheExtension() {
+    @Test public void undoStem_givesTheOldNameOnlyWhileTheFileStillHasTheNewName() {
         RenameHistory.Entry entry = new RenameHistory.Entry(1, "content://a/1", "IMG_1.jpg", "해변_1.jpg");
-        assertEquals("IMG_1", entry.oldStem());
-        assertEquals("해변_1", entry.newStem());
+        assertEquals("IMG_1", entry.undoStem("해변_1.jpg"));
+        // 그 뒤에 또 바꿨거나 다른 파일이면 건드리지 않는다.
+        assertEquals(null, entry.undoStem("바다_1.jpg"));
+        assertEquals(null, entry.undoStem("IMG_1.jpg"));
+        assertEquals(null, entry.undoStem(null));
+    }
+
+    @Test public void undoStem_refusesWhatARenameCannotRestore() {
+        // 확장자가 달라졌으면 이름만 바꿔서는 되돌릴 수 없다.
+        assertEquals(null, new RenameHistory.Entry(1, "content://a/1", "a.png", "b.jpg").undoStem("b.jpg"));
+        // 지금은 파일 이름으로 쓸 수 없는 옛 이름.
+        assertEquals(null, new RenameHistory.Entry(1, "content://a/1", "a:b.jpg", "b.jpg").undoStem("b.jpg"));
     }
 
     @Test public void addAll_keepsTheGivenOrderWithTheLastOneNewest() {
@@ -95,6 +101,12 @@ public class RenameHistoryTest {
     }
 
     @Test public void aLargeBatch_staysFullyUndoable() {
-        assertTrue(RenameHistory.LIMIT >= 1000);
+        List<RenameHistory.Entry> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 1500; i++) {
+            many.add(new RenameHistory.Entry(9, "content://a/" + i, "a" + i + ".jpg", "b" + i + ".jpg"));
+        }
+        history.addAll(many);
+        assertEquals(1500, history.list().size());
+        assertEquals(1, RenameHistory.batches(history.list()).size());
     }
 }

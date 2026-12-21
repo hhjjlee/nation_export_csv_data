@@ -21,7 +21,7 @@ final class TitleDictionary {
     static final String[][] GENERATED = {
             {"img", "사진"}, {"image", "사진"}, {"photo", "사진"}, {"picture", "사진"}, {"pic", "사진"},
             {"photos", "사진 모음"}, {"images", "사진 모음"}, {"pictures", "사진 모음"}, {"dsc", "사진"}, {"dscn", "사진"},
-            {"dscf", "사진"}, {"imag", "사진"}, {"pict", "사진"}, {"pxl", "사진"}, {"mvimg", "사진"}, {"p", "사진"},
+            {"dscf", "사진"}, {"imag", "사진"}, {"pict", "사진"}, {"pxl", "사진"}, {"mvimg", "사진"},
             {"burst", "연속 촬영"}, {"pano", "파노라마"}, {"panorama", "파노라마"}, {"gopr", "고프로 촬영"}, {"dji", "드론 촬영"},
             {"vid", "동영상"}, {"video", "동영상"}, {"videos", "동영상 모음"}, {"movie", "동영상"}, {"mov", "동영상"},
             {"mvi", "동영상"}, {"clip", "동영상"}, {"screenshot", "화면 캡처"}, {"screenshot from", "화면 캡처"},
@@ -148,7 +148,11 @@ final class TitleDictionary {
     private static Map<String, String> index(String[][] entries) {
         Map<String, String> map = new HashMap<>(entries.length * 2);
         for (String[] entry : entries) {
-            map.putIfAbsent(key(entry[0]), entry[1]);
+            // Map.putIfAbsent는 안드로이드 7(API 24)부터 있다. 이 앱은 안드로이드 6에서도 돈다.
+            String key = key(entry[0]);
+            if (!map.containsKey(key)) {
+                map.put(key, entry[1]);
+            }
         }
         return map;
     }

@@ -34,6 +34,7 @@ public final class OperationService extends Service {
         }
         RenameSession.Activity activity = session.activity;
         return activity == RenameSession.Activity.TRANSLATING
+                || activity == RenameSession.Activity.NAMING
                 || activity == RenameSession.Activity.MODEL_DOWNLOAD
                 || activity == RenameSession.Activity.RENAMING
                 || activity == RenameSession.Activity.COPYING;
@@ -107,6 +108,8 @@ public final class OperationService extends Service {
         String title = "이름한글";
         if (lastActivity == RenameSession.Activity.TRANSLATING) {
             title = "파일 이름 번역 중";
+        } else if (lastActivity == RenameSession.Activity.NAMING) {
+            title = "사진 내용으로 이름 짓는 중";
         } else if (lastActivity == RenameSession.Activity.MODEL_DOWNLOAD) {
             title = "번역 모델 다운로드 중";
         } else if (lastActivity == RenameSession.Activity.RENAMING) {

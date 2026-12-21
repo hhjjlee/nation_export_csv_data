@@ -14,7 +14,7 @@ v1.6.0부터는 본인의 Gemini API 키로 사진 내용을 보고 이름을 �
 |---|---|---|
 | 버그 | 확장자 없는 이름("Dr. Kim notes")의 마지막 단어를 확장자로 잘못 보던 문제 | `FilenameRules.extension` |
 | 버그 | `DSC00123`, `IMG1234`, `IMG-20240101-WA0001`, `IMG_E1234`, `WhatsApp Image … at …`가 번역기에 그대로 들어가던 문제 | `FilenameRules` (Parts) |
-| 사전 | `switch` 하드코딩 → 데이터 표 3개, 모두 305개(기기·앱 이름 109, 영어 123, 다국어 73). 대소문자·공백·붙임표를 가리지 않고, `iPhone`·`YouTube`·`KakaoTalk`이 대문자에서 잘리지 않음. 기기·앱 이름은 원본 언어를 무엇으로 골라도 적용 | `TitleDictionary` |
+| 사전 | `switch` 하드코딩 → 데이터 표 3개, 모두 304개(기기·앱 이름 108, 영어 123, 다국어 73). 대소문자·공백·붙임표를 가리지 않고, `iPhone`·`YouTube`·`KakaoTalk`이 대문자에서 잘리지 않음. 기기·앱 이름은 원본 언어를 무엇으로 골라도 적용 | `TitleDictionary` |
 | 품질 | 전각 괄호·쉼표·마침표(`（），。`) 정리, `캡쳐`→`캡처` | `KoreanTitle.refine` |
 | 기억 | 수정한 이름을 제목 단위로 기억(번호·날짜가 달라도 적용), "내 사전" 직접 추가, 모든 언어 항목. 카메라·화면 캡처처럼 기기가 붙인 이름은 그 파일에만 기억 | `TitleMemory`, `TitlePreferences` |
 | 새 기능 | 내용으로 이름 짓기: 사진을 긴 변 1280px 이하로 줄여 Gemini로 보내 한국어 제목을 받음 | `GeminiTitles`, `PhotoSample`, `RenameSession.nameByContent` |
@@ -25,17 +25,19 @@ v1.6.0부터는 본인의 Gemini API 키로 사진 내용을 보고 이름을 �
 ## 내용으로 이름 짓기를 쓸 때 알아 둘 점
 - 설정 → "내용으로 이름 짓기"에서 본인의 Gemini API 키를 넣습니다. 키는 앱 전용 저장소에만 두고(암호화하지는 않음), 백업·기기 옮기기 대상에서 뺐습니다. 요청 헤더로만 보내며 화면·오류 글에 싣지 않습니다.
 - 보낼 때마다 몇 장을 Google로 보내는지 확인 창이 뜹니다. 원본 사진은 바뀌지 않고, 지은 이름은 미리보기에서 확인한 뒤 적용합니다.
+- 직접 넣은 이름과 AI가 이미 지은 이름은 보내지 않습니다. 숫자뿐인 이름(`20240101_123456`)은 지은 제목 뒤에 그대로 붙여 이름이 겹치지 않게 합니다.
 - 사용 한도(429)에 걸리면 35초 기다렸다가 한 번 더 시도하고, 그래도 안 되면 멈춥니다. 다시 누르면 남은 사진만 보냅니다.
 - 모델 이름은 `gemini-flash-latest`로 고정입니다(`GeminiTitles.MODEL`).
 
 ## 빌드·시험
 ```
 export ANDROID_HOME=/opt/android-sdk
-./gradlew :app:testDebugUnitTest   # 순수 자바 단위 시험 66개
+./gradlew :app:testDebugUnitTest   # 단위 시험 78개
 ./gradlew :app:assembleDebug
 ```
 단위 시험은 안드로이드 없이 도는 부분(`FilenameRules`, `KoreanTitle`, `TitleDictionary`, `TitleMemory`,
-`GeminiTitles`의 요청·응답·오류 해석, `RenameHistory`, `PhotoSample`의 크기 계산)을 다룹니다.
+`GeminiTitles`의 요청·응답·오류 해석, `RenameHistory`, `PhotoSample`의 크기 계산, 어떤 사진을 AI로 보낼지)을 다룹니다.
+API 수준 문제는 `./gradlew :app:lintDebug`로 확인합니다(NewApi 0건).
 
 ## 확인하지 못한 것
 - 실제 기기·에뮬레이터 실행: 화면(대화상자), 미디어 이름 변경, 되돌리기 흐름은 컴파일과 코드 검토로만 확인했습니다.

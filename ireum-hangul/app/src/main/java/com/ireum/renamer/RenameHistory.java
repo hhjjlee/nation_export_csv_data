@@ -29,8 +29,17 @@ final class RenameHistory {
             this.newName = newName;
         }
 
-        String oldStem() { return FilenameRules.stem(oldName); }
-        String newStem() { return FilenameRules.stem(newName); }
+        /**
+         * 되돌릴 때 제안할 옛 이름(확장자 제외). 파일의 지금 이름이 이 기록의 새 이름과 다르거나
+         * (그 뒤에 또 바꿨거나 다른 파일), 이름만 바꿔서는 되돌릴 수 없으면 null이다.
+         */
+        String undoStem(String currentName) {
+            if (currentName == null || !currentName.equals(newName) || oldName.equals(newName)) return null;
+            String extension = FilenameRules.extension(newName);
+            if (!extension.equals(FilenameRules.extension(oldName))) return null;
+            String stem = FilenameRules.stem(oldName);
+            return FilenameRules.validationError(stem, extension) == null ? stem : null;
+        }
 
         @Override public boolean equals(Object other) {
             if (!(other instanceof Entry)) return false;
@@ -81,12 +90,6 @@ final class RenameHistory {
         List<Entry> entries = list();
         for (Entry entry : added) entries.add(0, entry);
         if (entries.size() > LIMIT) entries = new ArrayList<>(entries.subList(0, LIMIT));
-        write(entries);
-    }
-
-    synchronized void remove(List<Entry> removed) {
-        List<Entry> entries = list();
-        entries.removeAll(removed);
         write(entries);
     }
 

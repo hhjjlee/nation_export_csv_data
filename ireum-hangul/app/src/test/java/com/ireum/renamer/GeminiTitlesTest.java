@@ -110,4 +110,15 @@ public class GeminiTitlesTest {
                 .put("content", new JSONObject().put("parts", new org.json.JSONArray()
                         .put(new JSONObject().put("text", inner)))))).toString();
     }
+
+    @Test public void parseTitle_rejectsANullTitle() {
+        // 안드로이드의 JSON은 null 값을 "null"이라는 글자로 돌려준다. 그 글자가 파일 이름이 되면 안 된다.
+        String raw = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"{\\\"title\\\":null}\"}]}}]}";
+        try {
+            GeminiTitles.parseTitle(raw);
+            fail("null 제목을 받아들였어요.");
+        } catch (GeminiTitles.Failure expected) {
+            assertFalse(expected.stopsBatch);
+        }
+    }
 }

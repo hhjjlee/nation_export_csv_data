@@ -91,4 +91,22 @@ public class FilenameRulesTest {
         assertEquals("파일 이름에 사용할 수 없는 문자가 있어요.  \\ / : * ? \" < > |",
                 FilenameRules.validationError("a/b", ".jpg"));
     }
+
+    @Test public void partNumbers_areNotCameraNames() {
+        // P123456.pdf 같은 품번·문서 번호를 카메라 사진으로 보면 안 된다.
+        assertEquals("P123456", FilenameRules.title("P123456"));
+        assertEquals("", FilenameRules.suffixOf("P123456"));
+        assertEquals("P1000123", FilenameRules.title("P1000123"));
+    }
+
+    @Test public void describedStem_keepsWhatTellsFilesApart() {
+        // 숫자뿐인 이름(삼성 카메라의 날짜_시각)은 통째로 뒤에 남겨 이름이 겹치지 않게 한다.
+        assertEquals("해변 노을_20240101_123456", FilenameRules.describedStem("20240101_123456", "해변 노을"));
+        assertEquals("해변 노을_1234", FilenameRules.describedStem("1234", "해변 노을"));
+        assertEquals("해변 노을_1234", FilenameRules.describedStem("IMG_1234", "해변 노을"));
+        assertEquals("해변 노을_00123", FilenameRules.describedStem("DSC00123", "해변 노을"));
+        assertEquals("해변 노을", FilenameRules.describedStem("Beach Day", "해변 노을"));
+        assertEquals(FilenameRules.translatedStem("Beach Day (2)", "해변 노을"),
+                FilenameRules.describedStem("Beach Day (2)", "해변 노을"));
+    }
 }

@@ -105,7 +105,9 @@ final class GeminiTitles {
                 JSONObject part = parts.optJSONObject(i);
                 if (part != null && !part.optBoolean("thought", false)) text.append(part.optString("text", ""));
             }
-            String title = clean(new JSONObject(text.toString()).optString("title", ""));
+            JSONObject answer = new JSONObject(text.toString());
+            // 안드로이드의 optString은 null 값을 "null"이라는 글자로 돌려주므로 먼저 걸러 낸다.
+            String title = answer.isNull("title") ? "" : clean(answer.optString("title", ""));
             if (title.isEmpty()) throw new Failure("AI가 제목을 만들지 못했어요.");
             return title;
         } catch (JSONException e) {
@@ -158,7 +160,8 @@ final class GeminiTitles {
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             connection.setRequestProperty("x-goog-api-key", apiKey);
             // 중지를 누르면 기다리지 않고 연결을 끊는다.
-            if (signal != null) signal.setOnCancelListener(connection::disconnect);
+            // 중지는 화면 스레드에서 불리는데, 거기서 소켓을 닫으면 오래된 안드로이드는 예외를 던진다.
+            if (signal != null) signal.setOnCancelListener(() -> new Thread(connection::disconnect).start());
             try (OutputStream out = connection.getOutputStream()) {
                 out.write(body.getBytes(StandardCharsets.UTF_8));
             }

@@ -105,4 +105,21 @@ public class TitleMemoryTest {
             }
         }
     }
+
+    @Test public void myDictionaryEntriesWithNumbers_applyToThatNameOnly() {
+        // "Room 101"의 101은 번호가 아니라 이름의 일부다. 제목만 떼어 "Room 205"에까지 쓰면 안 된다.
+        memory.add("Room 101", "101호");
+        assertEquals("101호", memory.recall("Room 101", null));
+        assertEquals("101호", memory.recall("Room 101", "en"));
+        assertNull(memory.recall("Room 205", "en"));
+    }
+
+    @Test public void myDictionaryEntriesForDeviceNames_applyToThatNameOnly() {
+        memory.add("IMG_0001", "우리 강아지");
+        assertEquals("우리 강아지", memory.recall("IMG_0001", "en"));
+        assertNull(memory.recall("IMG_0002", "en"));
+        memory.add("IMG", "카메라 사진");
+        assertNull(memory.recall("IMG_0002", "en"));
+        assertEquals("카메라 사진", memory.recall("IMG", null));
+    }
 }

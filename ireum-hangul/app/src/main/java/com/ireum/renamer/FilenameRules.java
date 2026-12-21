@@ -14,11 +14,12 @@ final class FilenameRules {
     /**
      * 기기·메신저가 만드는 이름: 글자 뒤에 번호나 식별자만 이어진다(DSC00123, IMG-20240101-WA0001, IMG_E1234).
      * 번호가 글자에 바로 붙은 이름도 글자만 번역하도록 나눈다. 뒤에 설명이 붙은 이름(IMG_1234_해변)은 해당하지 않는다.
+     * 글자 하나짜리 머리말(P1000123)은 품번·문서 번호와 구별할 수 없어 넣지 않는다.
      */
     private static final String TAIL = "(?:[ _.\\-](?:[A-Za-z]{1,3}\\d+|\\d+|\\(\\d+\\)))*";
     private static final Pattern DEVICE = Pattern.compile("(?i)(?:(IMG)([ _\\-]?)(E?\\d{3,}" + TAIL + ")"
-            + "|(VID|PXL|MVIMG|PANO|BURST|DSCN|DSCF|DSC|IMAG|GOPR|PICT|MOV|MVI|DJI)([ _\\-]?)(\\d{3,}" + TAIL + ")"
-            + "|(P)()(\\d{6,}" + TAIL + "))");
+            + "|(VID|PXL|MVIMG|PANO|BURST|DSCN|DSCF|DSC|IMAG|GOPR|PICT|MOV|MVI|DJI)([ _\\-]?)(\\d{3,}" + TAIL + "))");
+    private static final Pattern LETTER = Pattern.compile("\\p{L}");
     private static final Pattern RESERVED = Pattern.compile("[\\p{Cc}\\\\/:*?\"<>|]");
     private static final Pattern SPACE = Pattern.compile("[\\s\\p{Z}]+");
     private static final Pattern SEPARATORS = Pattern.compile("[_.]+|(?<=\\p{L})-+(?=\\p{L})");
@@ -121,6 +122,17 @@ final class FilenameRules {
         return Normalizer.normalize(parts.prefix + title + parts.suffix, Normalizer.Form.NFC);
     }
 
+    /**
+     * 내용을 보고 지은 [title]로 만든 새 이름. 번호·날짜는 [translatedStem]처럼 그대로 붙인다.
+     * 원래 이름에 글자가 하나도 없으면(20240101_123456) 통째로 뒤에 남긴다. 그러지 않으면 비슷한 사진의 이름이 겹친다.
+     */
+    static String describedStem(String originalStem, String title) {
+        if (LETTER.matcher(new Parts(originalStem).text).find()) {
+            return translatedStem(originalStem, title);
+        }
+        return Normalizer.normalize(translatedStem("", title) + "_" + originalStem.trim(), Normalizer.Form.NFC);
+    }
+
     private static String compact(String value) {
         return SPACE.matcher(value).replaceAll(" ").trim();
     }
@@ -134,7 +146,7 @@ final class FilenameRules {
         Parts(String stem) {
             Matcher device = DEVICE.matcher(stem);
             if (device.matches()) {
-                int group = device.group(1) != null ? 1 : device.group(4) != null ? 4 : 7;
+                int group = device.group(1) != null ? 1 : 4;
                 String separator = device.group(group + 1);
                 prefix = "";
                 text = device.group(group);

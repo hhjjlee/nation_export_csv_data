@@ -91,7 +91,14 @@ final class TitleMemory {
         if (text.isEmpty() || value.isEmpty() || FilenameRules.validationError(value, "") != null) {
             return;
         }
-        store.put(titleKey("", text), value);
+        String name = originalTitle.trim();
+        boolean hasCounters = !FilenameRules.prefixOf(name).isEmpty() || !FilenameRules.suffixOf(name).isEmpty();
+        // "Room 101"의 번호나 IMG 같은 기기 이름은 다른 파일에 넓혀 쓰면 틀린다. 적은 이름 그대로일 때만 쓴다.
+        if (hasCounters || TitleDictionary.isGenerated(FilenameRules.title(name))) {
+            store.put(exactKey("", name), value);
+        } else {
+            store.put(titleKey("", text), value);
+        }
     }
 
     Entry[] entries() {

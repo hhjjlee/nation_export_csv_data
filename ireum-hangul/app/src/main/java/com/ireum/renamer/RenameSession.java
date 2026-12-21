@@ -30,7 +30,7 @@ import java.util.concurrent.Executors;
 
 final class RenameSession {
     enum Activity {
-        SELECTING, TRANSLATING, MODEL_DOWNLOAD, MODEL_REMOVAL, RENAMING, COPYING,
+        SELECTING, TRANSLATING, NAMING, MODEL_DOWNLOAD, MODEL_REMOVAL, RENAMING, COPYING,
         AUTHORIZING, CHOOSING_FOLDER
     }
 
@@ -62,6 +62,10 @@ final class RenameSession {
         String proposedName() {
             return proposedStem == null ? null : FilenameRules.completeName(proposedStem, extension());
         }
+        /** 내용으로 이름 짓기의 대상인가. 사용자가 직접 넣은 이름과 AI가 이미 지은 이름은 보내지 않는다. */
+        boolean wantsContentName() {
+            return canEdit() && !ai && GeminiTitles.isPhoto(originalName) && (proposedStem == null || automatic);
+        }
         boolean hasChange() {
             return canEdit() && proposedStem != null && !document.name.equals(proposedName());
         }
@@ -71,7 +75,7 @@ final class RenameSession {
     final TitlePreferences titles;
     final RenameHistory history;
     private final SharedPreferences aiPrefs;
-    private Map<String, String> undoPlan;
+    private Map<String, RenameHistory.Entry> undoPlan;
     final TranslationEngine translator;
     final List<Row> rows = new ArrayList<>();
     final Set<Row> batchRows = new LinkedHashSet<>();
@@ -239,48 +243,54 @@ final class RenameSession {
      * 건드리지 않는다. 적용은 평소처럼 미리보기를 확인한 뒤 사용자가 누른다.
      */
     private String applyUndoPlan(List<Row> loaded) {
-        Map<String, String> plan = undoPlan;
+        Map<String, RenameHistory.Entry> plan = undoPlan;
         undoPlan = null;
         batchRows.clear();
         int ready = 0;
-        int skipped = 0;
+        int unreadable = 0;
         for (Row incoming : loaded) {
             Row row = null;
-            String expected = null;
             for (Row candidate : rows) {
                 if (candidate == incoming || candidate.document.uri.equals(incoming.document.uri)) row = candidate;
             }
             if (row == null) continue;
-            expected = plan.get(row.document.uri.toString());
-            if (expected == null && row.mediaUri != null) expected = plan.get(row.mediaUri.toString());
-            if (expected == null) continue;
-            String[] names = expected.split("\n", 2);
-            if (names.length != 2 || row.originalName == null || !row.originalName.equals(names[0])
-                    || FilenameRules.validationError(FilenameRules.stem(names[1]), row.extension()) != null) {
-                skipped++;
+            RenameHistory.Entry entry = plan.get(row.document.uri.toString());
+            if (entry == null && row.mediaUri != null) entry = plan.get(row.mediaUri.toString());
+            if (entry == null) continue;
+            if (row.originalName == null) {
+                // 읽지 못한 파일은 목록에 남겨 봐야 할 수 있는 일이 없다.
+                rows.remove(row);
+                unreadable++;
                 continue;
             }
-            row.proposedStem = FilenameRules.stem(names[1]);
+            String stem = row.done ? null : entry.undoStem(row.originalName);
+            if (stem == null) continue;
+            row.proposedStem = stem;
             row.language = null;
             row.google = row.remember = row.automatic = row.ai = false;
             row.error = null;
             batchRows.add(row);
             ready++;
         }
-        int missing = Math.max(0, plan.size() - ready - skipped);
-        if (ready == 0) return "되돌릴 수 있는 파일이 없어요. 이름이 이미 바뀌었거나 파일이 옮겨졌어요.";
+        int left = plan.size() - ready;
+        String why = unreadable > 0 ? "앱이 더는 접근할 수 없는 파일은 '파일 선택'으로 다시 골라 이름을 직접 고쳐 주세요."
+                : "그 뒤에 이름이 다시 바뀐 파일은 되돌리지 않아요.";
+        if (ready == 0) return "되돌릴 수 있는 파일이 없어요. " + why;
         return "옛 이름 " + ready + "개를 확인하고 '원본 이름 수정'을 누르세요."
-                + (skipped + missing == 0 ? "" : " · 되돌리지 못한 파일 " + (skipped + missing) + "개");
+                + (left <= 0 ? "" : " · 되돌리지 못한 파일 " + left + "개: " + why);
     }
 
     /** 기록에서 고른 항목의 옛 이름을 미리보기로 올린다. */
     void undo(List<RenameHistory.Entry> entries) {
         if (activity != null || entries.isEmpty()) return;
-        Map<String, String> plan = new HashMap<>();
+        Map<String, RenameHistory.Entry> plan = new HashMap<>();
         List<Uri> uris = new ArrayList<>();
         for (RenameHistory.Entry entry : entries) {
             // 같은 파일을 여러 번 바꿨다면 가장 최근 기록(목록 앞쪽)만 쓴다.
-            if (plan.putIfAbsent(entry.uri, entry.newName + "\n" + entry.oldName) == null) uris.add(Uri.parse(entry.uri));
+            if (!plan.containsKey(entry.uri)) {
+                plan.put(entry.uri, entry);
+                uris.add(Uri.parse(entry.uri));
+            }
         }
         undoPlan = plan;
         select(uris, Collections.emptyMap());
@@ -511,20 +521,26 @@ final class RenameSession {
         });
     }
 
-    /** 아직 AI가 이름을 짓지 않은, 고칠 수 있는 사진. 한도에 걸려 멈춘 뒤 다시 누르면 남은 사진만 보낸다. */
+    /** 내용으로 이름을 지을 사진. 직접 넣은 이름과 AI가 이미 지은 이름은 빼므로, 한도에 걸려 멈춘 뒤 다시 누르면 남은 사진만 보낸다. */
     List<Row> contentTargets() {
         List<Row> targets = new ArrayList<>();
         for (Row row : workRows()) {
-            if (row.canEdit() && !row.ai && GeminiTitles.isPhoto(row.originalName)) targets.add(row);
+            if (row.wantsContentName()) targets.add(row);
         }
         return targets;
     }
 
     /** 사진 내용을 보고 한국어 제목을 짓는다(Gemini). 줄인 사진이 Google로 전송된다. */
-    void nameByContent(List<Row> selection) {
-        if (activity != null || selection.isEmpty() || !hasGeminiKey()) return;
+    void nameByContent(List<Row> confirmed) {
+        if (activity != null || !hasGeminiKey()) return;
+        // 사용자가 확인 창에서 본 사진만 보낸다. 창이 떠 있는 동안 목록에서 빠졌거나 바뀐 것은 뺀다.
+        List<Row> selection = new ArrayList<>();
+        for (Row row : confirmed) {
+            if (rows.contains(row) && row.wantsContentName()) selection.add(row);
+        }
+        if (selection.isEmpty()) return;
         String key = geminiKey();
-        start(Activity.TRANSLATING, selection.size());
+        start(Activity.NAMING, selection.size());
         CancellationSignal signal = cancellation;
         worker.execute(() -> {
             int count = 0;
@@ -537,10 +553,9 @@ final class RenameSession {
                 for (Row row : selection) {
                     if (signal.isCanceled() || stopped != null) break;
                     try {
-                        Uri source = row.mediaUri != null ? row.mediaUri : row.document.uri;
                         byte[] jpeg;
                         try {
-                            jpeg = PhotoSample.jpeg(resolver, source);
+                            jpeg = readPhoto(row);
                         } catch (Exception unreadable) {
                             throw new GeminiTitles.Failure("사진을 열 수 없어요. 파일을 다시 골라 주세요.");
                         }
@@ -553,7 +568,9 @@ final class RenameSession {
                             waited = true;
                             title = GeminiTitles.title(key, jpeg, signal);
                         }
-                        String stem = FilenameRules.translatedStem(FilenameRules.stem(row.originalName),
+                        // 기다린 뒤에 풀렸으면 다음에 또 걸렸을 때 다시 한 번 기다려 준다.
+                        waited = false;
+                        String stem = FilenameRules.describedStem(FilenameRules.stem(row.originalName),
                                 titles.after(title));
                         String error = FilenameRules.validationError(stem, row.extension());
                         if (error != null) throw new IllegalArgumentException(error);
@@ -597,6 +614,16 @@ final class RenameSession {
                 main.post(() -> finish(summary));
             }
         });
+    }
+
+    /** 사용자가 골라 준 주소로 먼저 읽는다. 그 주소의 권한만 있고 미디어 보관함 권한은 없을 수 있다. */
+    private byte[] readPhoto(Row row) throws java.io.IOException {
+        try {
+            return PhotoSample.jpeg(resolver, row.document.uri);
+        } catch (java.io.IOException | RuntimeException first) {
+            if (row.mediaUri == null || row.mediaUri.equals(row.document.uri)) throw first;
+            return PhotoSample.jpeg(resolver, row.mediaUri);
+        }
     }
 
     /** [millis] 동안 기다린다. 중지를 누르면 바로 false로 끝난다. */

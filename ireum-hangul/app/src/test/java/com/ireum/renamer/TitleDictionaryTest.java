@@ -79,4 +79,9 @@ public class TitleDictionaryTest {
         assertNull(TitleDictionary.lookup("Quote", "en"));
         assertNull(TitleDictionary.lookup("Application", "en"));
     }
+
+    @Test public void aSingleLetter_isNotAWord() {
+        assertNull(TitleDictionary.lookup("P", null));
+        assertFalse(TitleDictionary.isGenerated("P"));
+    }
 }
