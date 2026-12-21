@@ -2,12 +2,19 @@
 
 사진·동영상·문서 이름을 한글로 바꿔 주는 안드로이드 앱(`com.ireum.renamer.album`)입니다.
 Google ML Kit 번역·언어 감지와, 선택하면 쓰는 기기 안의 Hy-MT 모델로 번역합니다.
-v1.6.0부터는 본인의 Gemini API 키로 사진 내용을 보고 이름을 지을 수도 있습니다.
+v1.6.0부터는 본인의 Gemini API 키로, v1.7.0부터는 Claude API 키로도 사진 내용을 보고 이름을 지을 수 있습니다.
 
 ## 출처
 사용자가 제공한 v1.5.0 소스 압축 파일을 그대로 가져온 뒤(커밋 "이름한글 앨범(v1.5.0) 소스를 받아 둠") 고쳤습니다.
 압축 파일에 들어 있던 `gradle-wrapper.jar`는 같은 저장소의 `photo-renamer/gradle/wrapper/gradle-wrapper.jar`로 바꿨습니다
 (`gradle-wrapper.properties`에 고정된 SHA-256 검증은 그대로입니다).
+
+## v1.7.0에서 바뀐 것
+| 영역 | 변경 | 파일 |
+|---|---|---|
+| 화면 | 다크모드. 설정 → 화면 테마(시스템 설정 따르기 / 밝게 / 어둡게). 대화상자와 상태 표시줄도 따라 바뀜. 글자색 대비를 두 모드 모두 시험으로 확인(본문 7:1, 보조 글자 4.5:1 이상) | `Palette`, `res/values/styles.xml` |
+| 화면 | 목록 모양 4가지 추가: 그리드형(2열), 작은 그리드형(3열), 사진 크게 보기형, 이름만 한 줄형. 사진은 작은 그림으로 보이고, 칸을 누르면 작업 메뉴가 뜸 | `ListStyle`, `WorkAdapter`, `RowThumbnails` |
+| 새 기능 | 내용으로 이름 짓기에서 Claude 선택. 설정 → 내용으로 이름 짓기 → 사용할 AI. 키·동의·사용량은 서비스마다 따로 | `ClaudeTitles`, `AiProvider` |
 
 ## v1.6.0에서 바뀐 것
 | 영역 | 변경 | 파일 |
@@ -29,18 +36,23 @@ v1.6.0부터는 본인의 Gemini API 키로 사진 내용을 보고 이름을 �
 - 직접 넣은 이름과 AI가 이미 지은 이름은 보내지 않습니다. 숫자뿐인 이름(`20240101_123456`)은 지은 제목 뒤에 그대로 붙여 이름이 겹치지 않게 합니다.
 - 사용 한도(429)에 걸리면 35초 기다렸다가 한 번 더 시도하고, 그래도 안 되면 멈춥니다. 다시 누르면 남은 사진만 보냅니다.
 - 모델 이름은 `gemini-flash-latest`로 고정입니다(`GeminiTitles.MODEL`).
+- Claude는 Messages API(`anthropic-version: 2026-10-21`)로 `claude-opus-5-5`를 부릅니다. 짧은 제목 하나라 `effort: low`, 답은 JSON 스키마로 받고, 안전 분류기가 거절하면 서버가 다른 모델로 다시 돌리도록(`fallbacks: "default"`) 했습니다. 그래도 거절되면 그 사진만 "직접 입력"으로 남깁니다.
+- 안드로이드 6(API 23)까지 지원해야 해서 공식 Java SDK 대신 `HttpURLConnection`으로 직접 부릅니다. 크레딧 부족(400 "credit balance")과 키 오류(401·403)는 남은 사진을 보내지 않고 멈춥니다.
+- Claude 키는 Claude Console(platform.claude.com) → API Keys에서 만듭니다. 요금은 그 계정에 청구됩니다.
 
 ## 빌드·시험
 ```
 export ANDROID_HOME=/opt/android-sdk
-./gradlew :app:testDebugUnitTest   # 단위 시험 81개
+./gradlew :app:testDebugUnitTest   # 단위 시험 107개
 ./gradlew :app:assembleDebug
 ```
 단위 시험은 안드로이드 없이 도는 부분(`FilenameRules`, `KoreanTitle`, `TitleDictionary`, `TitleMemory`,
-`GeminiTitles`의 요청·응답·오류 해석, `RenameHistory`, `PhotoSample`의 크기 계산, 어떤 사진을 AI로 보낼지)을 다룹니다.
+`GeminiTitles`·`ClaudeTitles`의 요청·응답·오류 해석, `Palette`의 모드 선택과 글자 대비, `ListStyle`의 칸 나누기, `RenameHistory`, `PhotoSample`의 크기 계산, 어떤 사진을 AI로 보낼지)을 다룹니다.
 API 수준 문제는 `./gradlew :app:lintDebug`로 확인합니다(NewApi 0건).
 
 ## 확인하지 못한 것
 - 실제 기기·에뮬레이터 실행: 화면(대화상자), 미디어 이름 변경, 되돌리기 흐름은 컴파일과 코드 검토로만 확인했습니다.
+- 다크모드·새 목록 모양의 실제 화면: 에뮬레이터가 없어 보지 못했습니다.
+- 실제 Claude 호출: 잘못된 키로 보내 401이 오는 것만 확인했고, 사진을 보내 제목을 받는 것은 확인하지 못했습니다.
 - 실제 Gemini 호출: 키가 없어 요청·응답 형식은 문서 기준으로 만들고 단위 시험으로만 확인했습니다.
 - 파일 선택기로 고른 파일(갤러리·앨범 사진이 아닌 것)의 되돌리기는 앱이 그 파일에 접근할 권한을 아직 가지고 있을 때만 됩니다.

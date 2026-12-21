@@ -27,7 +27,6 @@ import java.util.Locale;
 
 final class SettingsDialog {
     private static final String[] SAVE = {"원본 이름 수정", "사본 저장"};
-    private static final String[] STYLES = {"카드형", "간단 목록형", "변경 전후 비교형"};
     private static final String[] ENGINES = {"google", "hy-mt2", "hy-mt3"};
     private static final int NOTIFICATION_REQUEST = 801;
 
@@ -35,11 +34,11 @@ final class SettingsDialog {
 
     static void show(MainActivity owner, RenameSession session) {
         int save = session.prefs.getBoolean("copy", false) ? 1 : 0;
-        int style = session.prefs.getInt("list_style", 0);
+        int style = ListStyle.from(session.prefs.getInt("list_style", 0)).ordinal();
         boolean clear = session.prefs.getBoolean("auto_clear", true);
         List<String> settings = new ArrayList<>(Arrays.asList(
                 "기본 저장 방식 · " + SAVE[save],
-                "목록 모양 · " + STYLES[style],
+                "목록 모양 · " + ListStyle.values()[style].label,
                 "완료 항목 자동 정리 · " + (clear ? "켜짐" : "꺼짐"),
                 "번역 모델 · " + modelLabel(session.engine()),
                 "원본 언어 · " + displayLanguage(session.language()),
@@ -65,7 +64,7 @@ final class SettingsDialog {
                             });
                             break;
                         case 1:
-                            choose(owner, "목록 모양", STYLES, style, selected -> {
+                            choose(owner, "목록 모양", ListStyle.labels(), style, selected -> {
                                 session.prefs.edit().putInt("list_style", selected).apply();
                                 session.changed();
                             });

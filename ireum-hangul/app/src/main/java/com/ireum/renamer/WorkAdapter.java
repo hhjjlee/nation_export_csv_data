@@ -7,6 +7,7 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.net.Uri;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -15,6 +16,8 @@ import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.ScrollView;
@@ -37,8 +40,9 @@ final class WorkAdapter extends BaseAdapter {
     private final RenameSession session;
     private List<Row> rows = Collections.emptyList();
     private Map<Row, String> conflicts = Collections.emptyMap();
-    private int style;
+    private ListStyle style = ListStyle.CARD;
     private boolean copyMode;
+    private RowThumbnails thumbnails;
 
     WorkAdapter(MainActivity owner, RenameSession session) {
         this.owner = owner;
@@ -55,27 +59,258 @@ final class WorkAdapter extends BaseAdapter {
     void update(List<Row> rows, Map<Row, String> conflicts) {
         this.rows = rows;
         this.conflicts = conflicts;
-        int preferred = session.prefs.getInt("list_style", CARD);
-        style = preferred == COMPACT || preferred == COMPARE ? preferred : CARD;
+        style = ListStyle.from(session.prefs.getInt("list_style", CARD));
         copyMode = session.prefs.getBoolean("copy", false);
         notifyDataSetChanged();
     }
 
-    @Override public int getCount() { return rows.size(); }
-    @Override public Row getItem(int position) { return rows.get(position); }
+    /** 그리드형은 한 줄에 여러 파일이 들어가므로 목록 칸 수는 줄 수다. */
+    @Override public int getCount() { return style.lineCount(rows.size()); }
+    @Override public Row getItem(int position) { return rows.get(style.firstIndex(position)); }
     @Override public long getItemId(int position) { return position; }
-    @Override public int getViewTypeCount() { return 3; }
-    @Override public int getItemViewType(int position) { return style; }
+    @Override public int getViewTypeCount() { return ListStyle.values().length; }
+    @Override public int getItemViewType(int position) { return style.ordinal(); }
 
     @Override
     public View getView(int position, View recycled, ViewGroup parent) {
-        FileView view = recycled instanceof FileView ? (FileView) recycled : new FileView(style);
+        if (style.pictures) {
+            TileLine view = recycled instanceof TileLine && ((TileLine) recycled).style == style
+                    ? (TileLine) recycled : new TileLine(style);
+            view.bind(position);
+            return view;
+        }
+        if (style == ListStyle.NAMES) {
+            NameLine view = recycled instanceof NameLine ? (NameLine) recycled : new NameLine();
+            view.bind(getItem(position));
+            return view;
+        }
+        FileView view = recycled instanceof FileView && ((FileView) recycled).layout == style.ordinal()
+                ? (FileView) recycled : new FileView(style.ordinal());
         view.bind(getItem(position));
         return view;
     }
 
+    /** 화면을 닫을 때 그림 읽기를 멈춘다. */
+    void close() {
+        if (thumbnails != null) thumbnails.close();
+        thumbnails = null;
+    }
+
+    private RowThumbnails thumbnails() {
+        if (thumbnails == null) thumbnails = new RowThumbnails(owner.getContentResolver(), dp(240));
+        return thumbnails;
+    }
+
+    /** 파일 하나의 상태 글과 색, 보여 줄 오류. */
+    private final class Status {
+        final String label;
+        final int color;
+        final String error;
+        final boolean copyOnly;
+
+        Status(Row row) {
+            boolean canEdit = row.canEdit();
+            String next = row.done ? row.document.name : row.proposedName();
+            String problem = copyMode || row.done ? null : conflicts.get(row);
+            if (problem == null) problem = row.error;
+            if (problem == null && !canEdit && !row.done) problem = row.document.error;
+            error = problem;
+            copyOnly = canEdit && !row.supportsRename();
+            if (row.done) {
+                label = row.savedCopy ? "사본 저장 완료" : "이름 수정 완료";
+                color = GREEN;
+            } else if (!canEdit || problem != null) {
+                label = "확인 필요";
+                color = RED;
+            } else if (next == null) {
+                label = "번역 대기";
+                color = MUTED;
+            } else if (copyOnly || copyMode) {
+                label = "사본 저장 대기";
+                color = BLUE;
+            } else {
+                label = row.hasChange() ? "적용 대기" : "이름 유지";
+                color = row.hasChange() ? BLUE : MUTED;
+            }
+        }
+    }
+
+    private static String shownName(Row row) {
+        String next = row.done ? row.document.name : row.proposedName();
+        if (next != null) return next;
+        return row.originalName == null ? "이름을 읽을 수 없는 파일" : row.originalName;
+    }
+
+    /** 그리드·사진형의 한 줄. 파일 칸을 [style.columns]개 나란히 둔다. */
+    private final class TileLine extends LinearLayout {
+        final ListStyle style;
+        private final Tile[] tiles;
+
+        TileLine(ListStyle style) {
+            super(owner);
+            this.style = style;
+            setOrientation(HORIZONTAL);
+            setBaselineAligned(false);
+            setPadding(0, 0, 0, dp(8));
+            tiles = new Tile[style.columns];
+            for (int i = 0; i < tiles.length; i++) {
+                tiles[i] = new Tile(style);
+                LayoutParams params = new LayoutParams(0, -2, 1);
+                if (i > 0) params.leftMargin = dp(8);
+                addView(tiles[i], params);
+            }
+        }
+
+        void bind(int line) {
+            int first = style.firstIndex(line);
+            int count = style.itemsOnLine(line, rows.size());
+            for (int i = 0; i < tiles.length; i++) {
+                if (i < count) {
+                    tiles[i].setVisibility(VISIBLE);
+                    tiles[i].bind(rows.get(first + i));
+                } else {
+                    tiles[i].setVisibility(INVISIBLE);
+                    tiles[i].unbind();
+                }
+            }
+        }
+    }
+
+    /** 사진이 위에, 새 이름이 아래에 있는 파일 칸. 누르면 작업 메뉴가 뜬다. */
+    private final class Tile extends LinearLayout {
+        private final ImageView image = new ImageView(owner);
+        private final TextView kind = text(15, MUTED, true);
+        private final TextView status;
+        private final TextView name;
+        private final TextView before;
+        private final ListStyle style;
+        private Row row;
+
+        Tile(ListStyle style) {
+            super(owner);
+            this.style = style;
+            boolean small = style == ListStyle.SMALL_GRID;
+            setOrientation(VERTICAL);
+            setBackground(surface(colors.card, 14, true));
+            int inset = dp(small ? 5 : 7);
+            setPadding(inset, inset, inset, dp(small ? 6 : 9));
+            // 사진 칸의 높이는 폭에 맞춘다(그리드는 정사각형, 사진형은 8:5).
+            FrameLayout picture = new FrameLayout(owner) {
+                @Override protected void onMeasure(int width, int height) {
+                    int side = MeasureSpec.getSize(width);
+                    int tall = style == ListStyle.PHOTO ? side * 5 / 8 : side;
+                    super.onMeasure(width, MeasureSpec.makeMeasureSpec(tall, MeasureSpec.EXACTLY));
+                }
+            };
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setBackground(surface(colors.thumb, 10, false));
+            image.setClipToOutline(true);
+            image.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            picture.addView(image, new FrameLayout.LayoutParams(-1, -1));
+            kind.setGravity(Gravity.CENTER);
+            picture.addView(kind, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+            addView(picture, new LayoutParams(-1, -2));
+            status = text(small ? 10 : 11, BLUE, true);
+            append(this, status, small ? 4 : 6);
+            name = text(small ? 12 : style == ListStyle.PHOTO ? 15 : 13, INK, true);
+            name.setMaxLines(small ? 2 : 3);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            append(this, name, 1);
+            before = text(small ? 10 : 11, MUTED, false);
+            before.setSingleLine(true);
+            before.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            append(this, before, 1);
+            setMinimumHeight(dp(48));
+            setFocusable(true);
+            setClickable(true);
+            setOnClickListener(view -> {
+                if (row != null) showActions(view, row);
+            });
+        }
+
+        void bind(Row current) {
+            row = current;
+            Status state = new Status(row);
+            status.setText(state.label);
+            status.setTextColor(state.color);
+            String shown = shownName(row);
+            name.setText(shown);
+            String original = row.originalName == null ? "" : row.originalName;
+            boolean changed = !original.isEmpty() && !original.equals(shown);
+            before.setText(state.error != null ? state.error : changed ? "원래 · " + original : "");
+            before.setTextColor(state.error != null ? RED : MUTED);
+            before.setVisibility(before.getText().length() == 0 ? GONE : VISIBLE);
+            setContentDescription(shown + ", " + state.label + (changed ? ", 원래 이름 " + original : "")
+                    + ", 눌러서 작업 메뉴 열기");
+            if (GeminiTitles.isPhoto(row.originalName)) {
+                kind.setVisibility(GONE);
+                Uri primary = row.mediaUri != null ? row.mediaUri : row.document.uri;
+                thumbnails().show(image, primary, row.document.uri);
+            } else {
+                thumbnails().clear(image);
+                String extension = row.extension();
+                kind.setText(extension == null || extension.isEmpty() ? "파일" : extension.toUpperCase(java.util.Locale.ROOT));
+                kind.setVisibility(VISIBLE);
+            }
+        }
+
+        void unbind() {
+            row = null;
+            if (thumbnails != null) thumbnails.clear(image);
+        }
+    }
+
+    /** 새 이름 한 줄과 상태 점만 보이는 가장 촘촘한 모양. */
+    private final class NameLine extends LinearLayout {
+        private final View dot = new View(owner);
+        private final TextView name = text(14, INK, false);
+        private final TextView status = text(11, MUTED, true);
+        private Row row;
+
+        NameLine() {
+            super(owner);
+            setOrientation(VERTICAL);
+            LinearLayout content = line();
+            content.setGravity(Gravity.CENTER_VERTICAL);
+            content.setMinimumHeight(dp(48));
+            content.setPadding(dp(10), 0, dp(10), 0);
+            content.addView(dot, new LayoutParams(dp(8), dp(8)));
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            LayoutParams middle = new LayoutParams(0, -2, 1);
+            middle.leftMargin = dp(10);
+            middle.rightMargin = dp(8);
+            content.addView(name, middle);
+            content.addView(status);
+            content.setBackgroundColor(colors.card);
+            addView(content, new LayoutParams(-1, -2));
+            View divider = new View(owner);
+            divider.setBackgroundColor(LINE);
+            addView(divider, new LayoutParams(-1, dp(1)));
+            setFocusable(true);
+            setClickable(true);
+            setOnClickListener(view -> {
+                if (row != null) showActions(view, row);
+            });
+        }
+
+        void bind(Row current) {
+            row = current;
+            Status state = new Status(row);
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor(state.color);
+            dot.setBackground(circle);
+            String shown = shownName(row);
+            name.setText(shown);
+            status.setText(state.label);
+            status.setTextColor(state.color);
+            setContentDescription(shown + ", " + state.label + ", 눌러서 작업 메뉴 열기");
+        }
+    }
+
     private final class FileView extends LinearLayout {
-        private final int layout;
+        final int layout;
         private final TextView status;
         private final TextView original;
         private final TextView newLabel;

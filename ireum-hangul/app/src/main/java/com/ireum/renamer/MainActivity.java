@@ -383,6 +383,11 @@ public final class MainActivity extends Activity {
                 }).show();
     }
 
+    @Override protected void onDestroy() {
+        if (adapter != null) adapter.close();
+        super.onDestroy();
+    }
+
     private void launchConsent() {
         PendingIntent intent = session.request;
         session.request = null;
