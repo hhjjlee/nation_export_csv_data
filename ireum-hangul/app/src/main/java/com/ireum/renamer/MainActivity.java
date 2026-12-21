@@ -40,8 +40,8 @@ import java.util.Set;
 
 public final class MainActivity extends Activity {
     private static final int FILES = 10, ALBUM = 11, GALLERY = 12, FOLDER = 13, WRITE = 14;
-    private static final int BLUE = 0xff334ddb, PAPER = 0xfff5f4ef, INK = 0xff182334;
-    private static final int PALE = 0xffe6eaff, MUTED = 0xff535d70, WHITE = Color.WHITE;
+    private Palette.Colors colors = Palette.DAY;
+    private int BLUE, PAPER, INK, PALE, MUTED, CARD, ON_BLUE;
     private final Runnable update = this::render;
     private RenameSession session;
     private RenameApplication app;
@@ -56,6 +56,14 @@ public final class MainActivity extends Activity {
     private boolean resumed;
 
     @Override protected void onCreate(Bundle saved) {
+        colors = Palette.apply(this);
+        BLUE = colors.accent;
+        PAPER = colors.page;
+        INK = colors.ink;
+        PALE = colors.pale;
+        MUTED = colors.muted;
+        CARD = colors.card;
+        ON_BLUE = colors.onAccent;
         super.onCreate(saved);
         app = (RenameApplication) getApplication();
         session = app.session();
@@ -89,7 +97,7 @@ public final class MainActivity extends Activity {
             WindowInsetsController bars = getWindow().getInsetsController();
             int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                     | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            if (bars != null) bars.setSystemBarsAppearance(mask, mask);
+            if (bars != null) bars.setSystemBarsAppearance(colors.dark ? 0 : mask, mask);
             root.setOnApplyWindowInsetsListener((view, insets) -> {
                 android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
                         | WindowInsets.Type.displayCutout());
@@ -170,7 +178,7 @@ public final class MainActivity extends Activity {
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         settings = action("설정", BLUE, PAPER, () -> SettingsDialog.show(this, session));
         bar.addView(settings);
-        Button help = action("?", INK, WHITE, this::help);
+        Button help = action("?", INK, CARD, this::help);
         help.setTextSize(19);
         help.setContentDescription("도움말");
         bar.addView(help, new LinearLayout.LayoutParams(dp(48), dp(48)));
@@ -186,9 +194,9 @@ public final class MainActivity extends Activity {
         append(hero, label("사진과 파일을 골라 한 번에 바꿔요.", 14, MUTED, false), 8);
         append(header, hero, 6);
         sources = line();
-        equal(sources, action("사진 앨범", WHITE, BLUE, this::album));
-        equal(sources, action("갤러리", BLUE, WHITE, this::gallery));
-        equal(sources, action("파일 선택", BLUE, WHITE, this::pickFiles));
+        equal(sources, action("사진 앨범", ON_BLUE, BLUE, this::album));
+        equal(sources, action("갤러리", BLUE, CARD, this::gallery));
+        equal(sources, action("파일 선택", BLUE, CARD, this::pickFiles));
         append(header, sources, 12);
         tools = line();
         language = action("", BLUE, PALE, () -> SettingsDialog.language(this, session, null));
@@ -221,7 +229,7 @@ public final class MainActivity extends Activity {
         empty = label("사진 앨범에서 날짜별로 고르거나\n갤러리에서 직접 선택하세요.", 15, MUTED, false);
         empty.setGravity(Gravity.CENTER);
         empty.setLineSpacing(dp(4), 1);
-        empty.setBackground(surface(WHITE, 18));
+        empty.setBackground(surface(CARD, 18));
         pad(empty, 14, 30, 14, 30);
         append(header, empty, 4);
         return header;
@@ -239,9 +247,9 @@ public final class MainActivity extends Activity {
         translate = action("", BLUE, PALE, null);
         append(root, translate, 6);
         controls = line();
-        primary = action("", WHITE, BLUE, null);
-        other = action("", BLUE, WHITE, null);
-        stop = action("작업 중지", INK, WHITE, session::stop);
+        primary = action("", ON_BLUE, BLUE, null);
+        other = action("", BLUE, CARD, null);
+        stop = action("작업 중지", INK, CARD, session::stop);
         equal(controls, primary);
         equal(controls, other);
         equal(controls, stop);
@@ -515,11 +523,11 @@ public final class MainActivity extends Activity {
         button.setMinimumWidth(0);
         button.setMinHeight(dp(48));
         button.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled}, new int[0]},
-                new int[]{0xff989cab, color}));
+                new int[]{colors.disabledText, color}));
         button.setTextSize(14);
         button.setTypeface(Typeface.DEFAULT_BOLD);
         button.setStateListAnimator(null);
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22334ddb), surface(fill, 14), null));
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(colors.ripple), surface(fill, 14), null));
         pad(button, 7, 6, 7, 6);
         if (task == null) button.setText(text);
         else bind(button, text, task);

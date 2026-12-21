@@ -36,12 +36,8 @@ import java.util.concurrent.Executors;
 
 public final class AlbumActivity extends Activity {
     private static final int ACCESS = 11;
-    private static final int PAGE = 0xfff5f4ef;
-    private static final int BLUE = 0xff334ddb;
-    private static final int INK = 0xff182334;
-    private static final int MUTED = 0xff586176;
-    private static final int LINE = 0xffdfe1e7;
-    private static final int PALE = 0xffe7ebff;
+    private Palette.Colors colors = Palette.DAY;
+    private int PAGE, BLUE, INK, MUTED, LINE, PALE;
 
     private static final class State {
         AlbumLibrary library;
@@ -71,6 +67,13 @@ public final class AlbumActivity extends Activity {
     private TextView done;
 
     @Override protected void onCreate(Bundle saved) {
+        colors = Palette.apply(this);
+        PAGE = colors.page;
+        BLUE = colors.accent;
+        INK = colors.ink;
+        MUTED = colors.muted;
+        LINE = colors.line;
+        PALE = colors.pale;
         super.onCreate(saved);
         Object retained = getLastNonConfigurationInstance();
         state = retained instanceof State ? (State) retained : new State();
@@ -87,7 +90,7 @@ public final class AlbumActivity extends Activity {
             if (bars != null) {
                 int dark = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                         | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                bars.setSystemBarsAppearance(dark, dark);
+                bars.setSystemBarsAppearance(colors.dark ? 0 : dark, dark);
             }
         }
         if (canRead()) {
@@ -288,7 +291,7 @@ public final class AlbumActivity extends Activity {
         LinearLayout choices = group(false);
         choices.setPadding(dp(16), dp(3), dp(16), dp(6));
         modes = group(false);
-        modes.setBackground(surface(0xffe6e6e3, 14, 0));
+        modes.setBackground(surface(colors.track, 14, 0));
         modes.setPadding(dp(3), dp(3), dp(3), dp(3));
         for (Mode option : Mode.values()) {
             TextView tab = action(option.label, () -> {
@@ -352,7 +355,7 @@ public final class AlbumActivity extends Activity {
             TextView tab = (TextView) modes.getChildAt(index);
             boolean current = index == mode.ordinal();
             tab.setSelected(current);
-            tab.setBackground(current ? surface(Color.WHITE, 11, 0) : null);
+            tab.setBackground(current ? surface(colors.card, 11, 0) : null);
             tab.setTextColor(current ? BLUE : MUTED);
         }
     }
@@ -409,8 +412,8 @@ public final class AlbumActivity extends Activity {
             TextView chip = (TextView) chips.getChildAt(index);
             boolean current = state.library.albums.get(index) == state.album;
             chip.setSelected(current);
-            chip.setTextColor(current ? Color.WHITE : INK);
-            chip.setBackground(surface(current ? BLUE : Color.WHITE, 14, current ? BLUE : LINE));
+            chip.setTextColor(current ? colors.onAccent : INK);
+            chip.setBackground(surface(current ? BLUE : colors.card, 14, current ? BLUE : LINE));
             if (current) {
                 chip.post(() -> albums.smoothScrollTo(Math.max(0, chip.getLeft() - dp(16)), 0));
             }
@@ -424,8 +427,8 @@ public final class AlbumActivity extends Activity {
         boolean enabled = !state.selected.isEmpty();
         done.setEnabled(enabled);
         done.setText(enabled ? state.selected.size() + "장 작업 목록에 추가" : "사진을 선택하세요");
-        done.setBackground(surface(enabled ? BLUE : 0xffe5e7ec, 16, 0));
-        done.setTextColor(enabled ? Color.WHITE : MUTED);
+        done.setBackground(surface(enabled ? BLUE : colors.disabled, 16, 0));
+        done.setTextColor(enabled ? colors.onAccent : MUTED);
     }
 
     private void submit() {

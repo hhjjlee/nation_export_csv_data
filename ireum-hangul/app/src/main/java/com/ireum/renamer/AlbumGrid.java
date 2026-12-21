@@ -36,9 +36,8 @@ final class AlbumGrid extends ListView {
         Mode(String label) { this.label = label; }
     }
 
-    private static final int INK = 0xff182334;
-    private static final int MUTED = 0xff586176;
-    private static final int BLUE = 0xff334ddb;
+    private final Palette.Colors colors;
+    private final int INK, MUTED, BLUE;
     private final AlbumThumbnails thumbnails;
     private final Set<Photo> selected;
     private final Runnable selectionChanged;
@@ -60,6 +59,10 @@ final class AlbumGrid extends ListView {
 
     AlbumGrid(Context context, Set<Photo> selected, Runnable selectionChanged) {
         super(context);
+        colors = Palette.of(context);
+        INK = colors.ink;
+        MUTED = colors.muted;
+        BLUE = colors.accent;
         this.selected = selected;
         this.selectionChanged = selectionChanged;
         thumbnails = new AlbumThumbnails(context.getContentResolver(), dp(130));
@@ -373,7 +376,7 @@ final class AlbumGrid extends ListView {
             setGravity(Gravity.CENTER_VERTICAL);
             setPadding(dp(4), dp(4), dp(4), dp(6));
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            image.setBackground(round(0xffe5e7ed, 11));
+            image.setBackground(round(colors.thumb, 11));
             image.setClipToOutline(true);
             title.setMaxLines(mode == Mode.DETAILS ? 2 : 1);
             title.setEllipsize(mode == Mode.DETAILS ? TextUtils.TruncateAt.END : TextUtils.TruncateAt.MIDDLE);
@@ -441,11 +444,11 @@ final class AlbumGrid extends ListView {
             boolean first = anchor == index;
             setSelected(marked);
             setContentDescription(photo.name + (first ? ", 범위 시작" : marked ? ", 선택됨" : ", 선택 안 됨"));
-            setBackground(marked || first ? round(0xffe2e8ff, 13) : null);
+            setBackground(marked || first ? round(colors.marked, 13) : null);
             check.setText(first ? "1" : marked ? "✓" : "");
-            int clear = mode == Mode.THUMBNAIL ? 0x50000000 : Color.WHITE;
+            int clear = mode == Mode.THUMBNAIL ? 0x50000000 : colors.card;
             GradientDrawable badge = round(marked || first ? BLUE : clear, 18);
-            badge.setStroke(dp(2), mode == Mode.THUMBNAIL || marked || first ? Color.WHITE : 0xffbfc5d4);
+            badge.setStroke(dp(2), mode == Mode.THUMBNAIL || marked || first ? Color.WHITE : colors.badgeLine);
             check.setBackground(badge);
         }
     }

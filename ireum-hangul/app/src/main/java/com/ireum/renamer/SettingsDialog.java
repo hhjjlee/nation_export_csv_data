@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -47,7 +48,8 @@ final class SettingsDialog {
                 "내 규칙",
                 "수정한 번역 기억",
                 "내용으로 이름 짓기 · Gemini 키 " + (session.hasGeminiKey() ? "있음" : "없음"),
-                "이름 바꾼 기록·되돌리기"));
+                "이름 바꾼 기록·되돌리기",
+                "화면 테마 · " + Palette.LABELS[themeIndex(owner)]));
         if (Build.VERSION.SDK_INT >= 33 && !owner.getSystemService(NotificationManager.class)
                 .areNotificationsEnabled()) {
             settings.add("백그라운드 작업 알림 켜기");
@@ -98,12 +100,22 @@ final class SettingsDialog {
                             HistoryDialog.show(owner, session);
                             break;
                         case 11:
+                            choose(owner, "화면 테마", Palette.LABELS, themeIndex(owner), selected -> {
+                                Palette.setMode(owner, Palette.MODES[selected]);
+                                owner.recreate();
+                            });
+                            break;
+                        case 12:
                             enableNotifications(owner, session);
                             break;
                     }
                 })
                 .setNegativeButton("닫기", null)
                 .show();
+    }
+
+    private static int themeIndex(Context context) {
+        return Arrays.asList(Palette.MODES).indexOf(Palette.mode(context));
     }
 
     private interface Choice {

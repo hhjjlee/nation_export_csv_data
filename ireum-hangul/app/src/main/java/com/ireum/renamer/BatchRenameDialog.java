@@ -75,7 +75,7 @@ final class BatchRenameDialog {
         body.addView(baseName, new LinearLayout.LayoutParams(-1, -2));
 
         error = new TextView(activity);
-        error.setTextColor(0xFFA43B31);
+        error.setTextColor(Palette.of(activity).red);
         error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         error.setVisibility(View.GONE);
         body.addView(error);

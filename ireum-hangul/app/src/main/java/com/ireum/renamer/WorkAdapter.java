@@ -30,12 +30,8 @@ final class WorkAdapter extends BaseAdapter {
     private static final int CARD = 0;
     private static final int COMPACT = 1;
     private static final int COMPARE = 2;
-    private static final int INK = 0xFF182334;
-    private static final int MUTED = 0xFF535D70;
-    private static final int BLUE = 0xFF334DDB;
-    private static final int RED = 0xFFA43B31;
-    private static final int GREEN = 0xFF247051;
-    private static final int LINE = 0xFFE1E3DE;
+    private final Palette.Colors colors;
+    private final int INK, MUTED, BLUE, RED, GREEN, LINE;
 
     private final MainActivity owner;
     private final RenameSession session;
@@ -47,6 +43,13 @@ final class WorkAdapter extends BaseAdapter {
     WorkAdapter(MainActivity owner, RenameSession session) {
         this.owner = owner;
         this.session = session;
+        colors = Palette.of(owner);
+        INK = colors.ink;
+        MUTED = colors.muted;
+        BLUE = colors.accent;
+        RED = colors.red;
+        GREEN = colors.green;
+        LINE = colors.line;
     }
 
     void update(List<Row> rows, Map<Row, String> conflicts) {
@@ -95,7 +98,7 @@ final class WorkAdapter extends BaseAdapter {
             boolean sideBySide = compare && owner.getResources().getConfiguration().screenWidthDp >= 350
                     && owner.getResources().getConfiguration().fontScale <= 1.25f;
             LinearLayout card = column();
-            card.setBackground(surface(0xFFFFFFFF, compact ? 0 : 16, !compact));
+            card.setBackground(surface(colors.card, compact ? 0 : 16, !compact));
             int inset = dp(compact ? 10 : 14);
             card.setPadding(inset, dp(compact ? 5 : 8), dp(8), dp(compact ? 5 : 8));
             addView(card, new LayoutParams(-1, -2));
@@ -144,14 +147,14 @@ final class WorkAdapter extends BaseAdapter {
             source.setText("Google 번역 제공");
             append(after, source, 3);
             if (!compact) {
-                panel(after, 0xFFEEF1FF);
+                panel(after, colors.soft);
             }
             if (compare) {
                 LinearLayout pair = sideBySide ? line() : column();
                 pair.setGravity(Gravity.TOP);
                 pair.setBaselineAligned(false);
                 LinearLayout before = column();
-                panel(before, 0xFFF5F4EF);
+                panel(before, colors.before);
                 TextView title = text(11, MUTED, true);
                 title.setText("변경 전");
                 before.addView(title);
