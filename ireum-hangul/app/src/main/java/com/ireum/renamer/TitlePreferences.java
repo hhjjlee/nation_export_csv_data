@@ -19,8 +19,11 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 
 final class TitlePreferences {
@@ -34,11 +37,31 @@ final class TitlePreferences {
 
     private final SharedPreferences settings;
     private final SharedPreferences corrections;
+    private final TitleMemory memory;
     private volatile List<Rule> rules;
 
     TitlePreferences(Context context) {
         settings = context.getSharedPreferences("title_rules", Context.MODE_PRIVATE);
         corrections = context.getSharedPreferences("corrections", Context.MODE_PRIVATE);
+        memory = new TitleMemory(new TitleMemory.Store() {
+            @Override public String get(String key) {
+                return corrections.getString(key, null);
+            }
+
+            @Override public void put(String key, String value) {
+                corrections.edit().putString(key, value).apply();
+            }
+
+            @Override public Map<String, String> all() {
+                Map<String, String> copy = new HashMap<>();
+                for (Map.Entry<String, ?> item : corrections.getAll().entrySet()) {
+                    if (item.getValue() instanceof String) {
+                        copy.put(item.getKey(), (String) item.getValue());
+                    }
+                }
+                return copy;
+            }
+        });
         rules = loadRules(settings.getString(LIST_KEY, "[]"));
     }
 
@@ -81,43 +104,37 @@ final class TitlePreferences {
     }
 
     String recall(String originalStem, String languageTag) {
-        return corrections.getString(memoryKey(originalStem, languageTag), null);
+        return memory.recall(originalStem, languageTag);
     }
 
     void remember(String originalStem, String languageTag, String correctedStem) {
-        if (FilenameRules.validationError(correctedStem, "") == null) {
-            corrections.edit().putString(memoryKey(originalStem, languageTag), correctedStem).apply();
-        }
-    }
-
-    private static String memoryKey(String originalStem, String languageTag) {
-        String language = languageTag == null ? "" : languageTag.toLowerCase(Locale.ROOT);
-        return language + "\n" + originalStem;
+        memory.remember(originalStem, languageTag, correctedStem);
     }
 
     void showCorrections(Activity activity, Runnable changed) {
-        List<String> keys = new ArrayList<>(corrections.getAll().keySet());
-        Collections.sort(keys);
+        TitleMemory.Entry[] found = memory.entries();
+        List<TitleMemory.Entry> entries = new ArrayList<>(Arrays.asList(found));
+        Collections.sort(entries, (left, right) -> left.key.compareTo(right.key));
         AlertDialog.Builder dialog = new AlertDialog.Builder(activity)
-                .setTitle("수정한 번역 기억")
-                .setNegativeButton("닫기", null);
-        if (keys.isEmpty()) {
-            dialog.setMessage("이름 수정에서 수정본 기억을 선택한 뒤 파일을 저장하면 같은 제목과 언어에 해당 이름을 사용해요.");
+                .setTitle("내 사전·수정한 번역")
+                .setNegativeButton("닫기", null)
+                .setPositiveButton("추가", (ignored, button) -> addEntry(activity, changed));
+        if (entries.isEmpty()) {
+            dialog.setMessage("자주 쓰는 제목의 한글 이름을 직접 넣거나, 이름 수정에서 수정본 기억을 선택하고 저장하면 다음에 같은 제목에 그 이름을 써요. 번호·날짜가 붙은 파일도 제목이 같으면 적용돼요.");
         } else {
-            String[] titles = new String[keys.size()];
-            for (int index = 0; index < keys.size(); index++) {
-                String key = keys.get(index);
-                int separator = key.indexOf('\n');
-                String tag = separator <= 0 ? "자동 감지" : Locale.forLanguageTag(key.substring(0, separator))
-                        .getDisplayName(Locale.KOREAN);
-                titles[index] = tag + " · " + key.substring(separator + 1) + "\n→ " + corrections.getString(key, "");
+            String[] titles = new String[entries.size()];
+            for (int index = 0; index < entries.size(); index++) {
+                TitleMemory.Entry entry = entries.get(index);
+                String language = entry.language.isEmpty() ? "모든 언어"
+                        : Locale.forLanguageTag(entry.language).getDisplayName(Locale.KOREAN);
+                titles[index] = language + " · " + entry.original + "\n→ " + entry.korean;
             }
             dialog.setItems(titles, (ignored, index) -> new AlertDialog.Builder(activity)
                     .setTitle("기억한 번역을 삭제할까요?")
                     .setMessage(titles[index])
                     .setNegativeButton("취소", null)
                     .setPositiveButton("삭제", (confirm, button) -> {
-                        corrections.edit().remove(keys.get(index)).apply();
+                        corrections.edit().remove(entries.get(index).key).apply();
                         changed.run();
                         showCorrections(activity, changed);
                     }).show());
@@ -129,6 +146,42 @@ final class TitlePreferences {
                         changed.run();
                     }).show());
         }
+        dialog.show();
+    }
+
+    private void addEntry(Activity activity, Runnable changed) {
+        LinearLayout body = new LinearLayout(activity);
+        body.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (20 * activity.getResources().getDisplayMetrics().density);
+        body.setPadding(pad, pad / 2, pad, 0);
+        EditText original = new EditText(activity);
+        original.setHint("원문 제목 (예: Grandma House)");
+        original.setSingleLine(true);
+        EditText korean = new EditText(activity);
+        korean.setHint("한글 이름 (예: 외갓집)");
+        korean.setSingleLine(true);
+        body.addView(original);
+        body.addView(korean);
+        AlertDialog dialog = new AlertDialog.Builder(activity)
+                .setTitle("내 사전에 추가")
+                .setView(body)
+                .setNegativeButton("취소", (ignored, button) -> showCorrections(activity, changed))
+                .setPositiveButton("추가", null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String from = original.getText().toString().trim();
+            String to = korean.getText().toString().trim();
+            String error = from.isEmpty() ? "원문 제목을 입력하세요." : FilenameRules.validationError(to, "");
+            if (error != null) {
+                original.setError(from.isEmpty() ? error : null);
+                korean.setError(from.isEmpty() ? null : error);
+                return;
+            }
+            memory.add(from, to);
+            changed.run();
+            dialog.dismiss();
+            showCorrections(activity, changed);
+        }));
         dialog.show();
     }
 

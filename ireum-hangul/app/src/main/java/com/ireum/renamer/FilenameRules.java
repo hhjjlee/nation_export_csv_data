@@ -10,11 +10,22 @@ final class FilenameRules {
     private static final String[] COMPOUND = {
             ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tar.lz", ".nii.gz"
     };
+    private static final int MAX_EXTENSION = 16;
+    /**
+     * 기기·메신저가 만드는 이름: 글자 뒤에 번호나 식별자만 이어진다(DSC00123, IMG-20240101-WA0001, IMG_E1234).
+     * 번호가 글자에 바로 붙은 이름도 글자만 번역하도록 나눈다. 뒤에 설명이 붙은 이름(IMG_1234_해변)은 해당하지 않는다.
+     */
+    private static final String TAIL = "(?:[ _.\\-](?:[A-Za-z]{1,3}\\d+|\\d+|\\(\\d+\\)))*";
+    private static final Pattern DEVICE = Pattern.compile("(?i)(?:(IMG)([ _\\-]?)(E?\\d{3,}" + TAIL + ")"
+            + "|(VID|PXL|MVIMG|PANO|BURST|DSCN|DSCF|DSC|IMAG|GOPR|PICT|MOV|MVI|DJI)([ _\\-]?)(\\d{3,}" + TAIL + ")"
+            + "|(P)()(\\d{6,}" + TAIL + "))");
     private static final Pattern RESERVED = Pattern.compile("[\\p{Cc}\\\\/:*?\"<>|]");
     private static final Pattern SPACE = Pattern.compile("[\\s\\p{Z}]+");
     private static final Pattern SEPARATORS = Pattern.compile("[_.]+|(?<=\\p{L})-+(?=\\p{L})");
     private static final Pattern CAMEL = Pattern.compile("(?<=\\p{Ll})(?=\\p{Lu})|(?<=[A-Z])(?=[A-Z][a-z])");
     private static final String NUMBER = "(?:\\d+(?:[.\\-]\\d+)*|\\(\\d+\\)|\\[\\d+\\])";
+    private static final Pattern WHATSAPP = Pattern.compile("(?i)(WhatsApp (?:Image|Video|Audio|Document|PTT))"
+            + "( \\d{4}-\\d{2}-\\d{2} at \\d{1,2}[.:]\\d{2}[.:]\\d{2}(?: ?(?:AM|PM))?(?: \\(\\d+\\))?)");
     private static final Pattern LEADING = Pattern.compile("^(?:" + NUMBER + "[ _\\-]+)+");
     private static final Pattern TRAILING = Pattern.compile("(?:[ _\\-]+" + NUMBER + ")+$|\\(\\d+\\)$");
 
@@ -35,7 +46,25 @@ final class FilenameRules {
                 return name.substring(name.length() - compound.length());
             }
         }
-        return name.substring(dot);
+        String tail = name.substring(dot);
+        return looksLikeExtension(tail) ? tail : "";
+    }
+
+    /**
+     * 마지막 마침표 뒤가 확장자처럼 보이는지. 확장자 없는 이름("Dr. Kim notes")의 마침표 뒤를 확장자로 보면
+     * 그 부분이 번역에서 빠진 채 그대로 붙어 버린다. 확장자에는 공백이 없고 길지 않다.
+     */
+    private static boolean looksLikeExtension(String tail) {
+        if (tail.length() > MAX_EXTENSION + 1) {
+            return false;
+        }
+        for (int i = 1; i < tail.length(); i++) {
+            char c = tail.charAt(i);
+            if (Character.isWhitespace(c) || Character.isSpaceChar(c)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     static String stem(String name) {
@@ -69,6 +98,16 @@ final class FilenameRules {
         return compact(CAMEL.matcher(spaced).replaceAll(" "));
     }
 
+    /** 번역하지 않고 그대로 두는 앞쪽 번호·날짜. */
+    static String prefixOf(String stem) {
+        return new Parts(stem).prefix;
+    }
+
+    /** 번역하지 않고 그대로 두는 뒤쪽 번호·날짜. */
+    static String suffixOf(String stem) {
+        return new Parts(stem).suffix;
+    }
+
     static String translatedStem(String originalStem, String translated) {
         if (translated == null) {
             throw new IllegalArgumentException("번역 결과가 비어 있어요.");
@@ -93,6 +132,22 @@ final class FilenameRules {
         final String suffix;
 
         Parts(String stem) {
+            Matcher device = DEVICE.matcher(stem);
+            if (device.matches()) {
+                int group = device.group(1) != null ? 1 : device.group(4) != null ? 4 : 7;
+                String separator = device.group(group + 1);
+                prefix = "";
+                text = device.group(group);
+                suffix = (separator.isEmpty() ? "_" : separator) + device.group(group + 2);
+                return;
+            }
+            Matcher chat = WHATSAPP.matcher(stem);
+            if (chat.matches()) {
+                prefix = "";
+                text = chat.group(1);
+                suffix = chat.group(2);
+                return;
+            }
             Matcher head = LEADING.matcher(stem);
             int start = head.find() ? head.end() : 0;
             Matcher tail = TRAILING.matcher(stem);

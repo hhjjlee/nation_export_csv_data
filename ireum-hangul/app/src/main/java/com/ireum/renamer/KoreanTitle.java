@@ -37,53 +37,9 @@ final class KoreanTitle {
         return prefix + result + suffix;
     }
 
+    /** 사전에 있는 이름이면 그 한글 이름, 없으면 null(번역기에 맡긴다). */
     String curated(String tag) {
-        String title = words.toLowerCase(Locale.ROOT);
-        if (tag == null || tag.equals("en")) {
-            switch (title) {
-                case "img":
-                case "photo":
-                case "image": return "사진";
-                case "photos": return "사진 모음";
-                case "vid":
-                case "video": return "동영상";
-                case "screenshot":
-                case "screen shot": return "화면 캡처";
-                case "screen recording": return "화면 녹화";
-                case "voice recording": return "음성 녹음";
-                case "summer vacation": return "여름휴가";
-                case "family vacation": return "가족 여행";
-                case "family photo": return "가족사진";
-                case "family photos": return "가족사진 모음";
-                case "vacation photos": return "여행 사진";
-                case "travel diary": return "여행 일기";
-                case "meeting notes": 
-                case "meeting minutes": return "회의록";
-                case "weekly report": return "주간 보고서";
-                case "monthly report": return "월간 보고서";
-                case "annual report": return "연간 보고서";
-                case "quarterly stock inventory report": return "분기별 재고 현황 보고서";
-                case "project proposal": return "프로젝트 제안서";
-                case "business plan": return "사업 계획서";
-                case "user guide": return "사용 안내서";
-                case "invoice": return "청구서";
-                case "receipt": return "영수증";
-                case "ana de armas": return "아나 데 아르마스";
-            }
-        }
-        switch (title) {
-            case "スクリーンショット":
-            case "屏幕截图":
-            case "螢幕截圖": return "화면 캡처";
-            case "夏休み":
-            case "vacaciones de verano":
-            case "vacances d'été": return "여름휴가";
-            case "家族旅行":
-            case "家庭旅行": return "가족 여행";
-            case "会議議事録":
-            case "会议纪要": return "회의록";
-            default: return null;
-        }
+        return TitleDictionary.lookup(words, tag);
     }
 
     static String refine(String translated) {
@@ -93,11 +49,15 @@ final class KoreanTitle {
                 || (text.startsWith("“") && text.endsWith("”")))) {
             text = text.substring(1, text.length() - 1).trim();
         }
+        text = text.replace('（', '(').replace('）', ')').replace("，", ", ")
+                .replace('［', '[').replace('］', ']').replaceAll("[。．]+$", "")
+                .replaceAll("[\\s\\p{Z}]+", " ").trim();
         return text.replaceAll(" +([,.)\\]])", "$1")
                 .replaceAll("([(\\[]) +", "$1")
                 .replaceAll("([가-힣]) (을|를|의|에서|으로|에게|은|는)(?= |$)", "$1$2")
                 .replace("스크린 샷", "화면 캡처")
                 .replace("스크린샷", "화면 캡처")
+                .replace("캡쳐", "캡처")
                 .replace("여름 휴가", "여름휴가")
                 .replace("가족 사진", "가족사진");
     }
