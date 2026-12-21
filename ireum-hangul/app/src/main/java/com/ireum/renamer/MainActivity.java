@@ -116,6 +116,7 @@ public final class MainActivity extends Activity {
         session.listener = update;
         lastActivity = null;
         render();
+        FolderWatch.schedule(this);
     }
 
     @Override protected void onPause() {
@@ -141,11 +142,32 @@ public final class MainActivity extends Activity {
     }
 
     private void receiveShare(Intent intent) {
+        if (FolderWatch.ACTION_OPEN.equals(intent.getAction())) {
+            openWatchedPhotos();
+            return;
+        }
         if (Intent.ACTION_SEND.equals(intent.getAction()) || Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction()))
-            collect(intent);
+            collect(intent, AutoNaming.isAutoShare(intent.getComponent() == null ? null
+                    : intent.getComponent().getClassName()));
     }
 
-    private void collect(Intent intent) {
+    /** 폴더 자동 정리 알림을 눌렀을 때: 새 사진을 목록에 올리고 바로 이름을 짓는다. */
+    private void openWatchedPhotos() {
+        new Thread(() -> {
+            List<Uri> photos = FolderWatch.newPhotos(this);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (photos.isEmpty()) {
+                    toast("새 사진이 없어요.");
+                    return;
+                }
+                FolderWatch.markSeen(this);
+                session.select(photos, Collections.emptyMap(), true);
+            });
+        }, "folder-watch-open").start();
+    }
+
+    private void collect(Intent intent, boolean autoName) {
         Set<Uri> items = new LinkedHashSet<>();
         if (intent.getData() != null) items.add(intent.getData());
         ClipData clip = intent.getClipData();
@@ -164,7 +186,7 @@ public final class MainActivity extends Activity {
         }
         items.remove(null);
         if (items.isEmpty()) toast("선택한 파일을 불러올 수 없어요.");
-        else session.select(items, Collections.emptyMap());
+        else session.select(items, Collections.emptyMap(), autoName);
     }
 
     private View toolbar() {
@@ -480,7 +502,7 @@ public final class MainActivity extends Activity {
             if (result == RESULT_FIRST_USER) gallery();
             else if (result == RESULT_OK) app.importAlbumSelection();
         } else if ((code == FILES || code == GALLERY) && result == RESULT_OK && data != null) {
-            collect(data);
+            collect(data, false);
         }
     }
 

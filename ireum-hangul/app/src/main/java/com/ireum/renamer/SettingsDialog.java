@@ -48,7 +48,8 @@ final class SettingsDialog {
                 "수정한 번역 기억",
                 "내용으로 이름 짓기 · " + session.aiProvider().label + (session.hasAiKey() ? "" : " (키 없음)"),
                 "이름 바꾼 기록·되돌리기",
-                "화면 테마 · " + Palette.LABELS[themeIndex(owner)]));
+                "화면 테마 · " + Palette.LABELS[themeIndex(owner)],
+                "폴더 자동 정리 · " + (FolderWatch.enabled(owner) ? FolderWatch.folders(owner).size() + "개 폴더" : "꺼짐")));
         if (Build.VERSION.SDK_INT >= 33 && !owner.getSystemService(NotificationManager.class)
                 .areNotificationsEnabled()) {
             settings.add("백그라운드 작업 알림 켜기");
@@ -105,12 +106,101 @@ final class SettingsDialog {
                             });
                             break;
                         case 12:
+                            folderWatch(owner, session);
+                            break;
+                        case 13:
                             enableNotifications(owner, session);
                             break;
                     }
                 })
                 .setNegativeButton("닫기", null)
                 .show();
+    }
+
+    private static final int PHOTOS_REQUEST = 802;
+
+    /** 폴더 자동 정리: 지켜볼 사진 폴더를 고른다. 새 사진이 생기면 알림으로 알려 준다. */
+    private static void folderWatch(MainActivity owner, RenameSession session) {
+        if (!FolderWatch.supported(Build.VERSION.SDK_INT)) {
+            new AlertDialog.Builder(owner).setTitle("폴더 자동 정리")
+                    .setMessage("안드로이드 7 이상에서 쓸 수 있어요.").setPositiveButton("확인", null).show();
+            return;
+        }
+        if (!FolderWatch.canRead(owner)) {
+            String permission = Build.VERSION.SDK_INT >= 33 ? Manifest.permission.READ_MEDIA_IMAGES
+                    : Manifest.permission.READ_EXTERNAL_STORAGE;
+            boolean asked = session.prefs.getBoolean("asked_photos_watch", false);
+            if (asked && !owner.shouldShowRequestPermissionRationale(permission)) {
+                new AlertDialog.Builder(owner).setTitle("사진 접근 권한이 필요해요")
+                        .setMessage("새 사진을 알아채려면 사진 전체에 접근할 수 있어야 해요. 앱 정보 → 권한 → 사진에서 '항상 모두 허용'을 골라 주세요.")
+                        .setNegativeButton("취소", null)
+                        .setPositiveButton("설정 열기", (dialog, which) -> {
+                            try {
+                                owner.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.fromParts("package", owner.getPackageName(), null)));
+                            } catch (ActivityNotFoundException ignored) {
+                                owner.toastText("설정을 열 수 없어요.");
+                            }
+                        }).show();
+            } else {
+                session.prefs.edit().putBoolean("asked_photos_watch", true).apply();
+                owner.toastText("사진 접근을 허용한 뒤 다시 눌러 주세요.");
+                owner.requestPermissions(new String[]{permission}, PHOTOS_REQUEST);
+            }
+            return;
+        }
+        new Thread(() -> {
+            List<FolderWatch.Folder> folders;
+            try {
+                folders = FolderWatch.list(owner.getContentResolver());
+            } catch (RuntimeException e) {
+                folders = new ArrayList<>();
+            }
+            List<FolderWatch.Folder> found = folders;
+            owner.runOnUiThread(() -> {
+                if (owner.isFinishing() || owner.isDestroyed()) return;
+                if (found.isEmpty()) {
+                    owner.toastText("사진이 있는 폴더를 찾지 못했어요.");
+                    return;
+                }
+                java.util.Set<String> chosen = FolderWatch.enabled(owner)
+                        ? FolderWatch.folders(owner) : new java.util.HashSet<>();
+                String[] labels = new String[found.size()];
+                boolean[] checked = new boolean[found.size()];
+                for (int i = 0; i < found.size(); i++) {
+                    FolderWatch.Folder folder = found.get(i);
+                    labels[i] = folder.name + " · " + folder.count + "장";
+                    checked[i] = chosen.contains(folder.id);
+                }
+                AlertDialog.Builder builder = new AlertDialog.Builder(owner)
+                        .setTitle("지켜볼 폴더")
+                        .setMultiChoiceItems(labels, checked, (dialog, index, on) -> checked[index] = on)
+                        .setNegativeButton("취소", null)
+                        .setPositiveButton("저장", (dialog, which) -> {
+                            java.util.Set<String> picked = new java.util.HashSet<>();
+                            for (int i = 0; i < checked.length; i++) if (checked[i]) picked.add(found.get(i).id);
+                            if (picked.isEmpty()) {
+                                FolderWatch.disable(owner);
+                                owner.toastText("폴더 자동 정리를 껐어요.");
+                            } else {
+                                FolderWatch.enable(owner, picked);
+                                owner.toastText("새 사진이 생기면 알림으로 알려 드려요.");
+                                if (Build.VERSION.SDK_INT >= 33 && owner.checkSelfPermission(
+                                        Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                    enableNotifications(owner, session);
+                                }
+                            }
+                            session.changed();
+                        });
+                if (FolderWatch.enabled(owner)) {
+                    builder.setNeutralButton("끄기", (dialog, which) -> {
+                        FolderWatch.disable(owner);
+                        session.changed();
+                    });
+                }
+                builder.show();
+            });
+        }, "folder-list").start();
     }
 
     private static int themeIndex(Context context) {

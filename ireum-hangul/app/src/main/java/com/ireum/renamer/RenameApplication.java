@@ -18,6 +18,11 @@ public final class RenameApplication extends Application {
     private List<Uri> albumSelection = Collections.emptyList();
     private Map<Uri, String> albumNames = Collections.emptyMap();
 
+    @Override public void onCreate() {
+        super.onCreate();
+        FolderWatch.schedule(this);
+    }
+
     RenameSession session() {
         if (session == null) {
             session = new RenameSession(this);

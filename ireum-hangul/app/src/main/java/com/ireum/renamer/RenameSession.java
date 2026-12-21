@@ -93,6 +93,9 @@ final class RenameSession {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Set<Uri> queued = new LinkedHashSet<>();
     private final Map<Uri, String> queuedNames = new HashMap<>();
+    private boolean queuedAuto;
+    /** 지금 작업이 끝나면 이어서 할 일(바로 이름 짓기: 받기 → AI → 번역). 중지하면 버린다. */
+    private Runnable followUp;
     private final Set<Uri> recent = new LinkedHashSet<>();
     private CancellationSignal cancellation;
     private boolean timedOut;
@@ -149,6 +152,7 @@ final class RenameSession {
     }
 
     private void finish(String message) {
+        boolean cancelled = cancellation != null && cancellation.isCanceled();
         activity = null;
         notice = timedOut ? "안드로이드의 백그라운드 작업 시간이 끝났어요. 남은 파일을 확인하세요." : message;
         cancellation = null;
@@ -156,12 +160,18 @@ final class RenameSession {
         request = null;
         permissionEnd = 0;
         changed();
+        Runnable next = followUp;
+        followUp = null;
         if (!queued.isEmpty()) {
             List<Uri> items = new ArrayList<>(queued);
             Map<Uri, String> names = new HashMap<>(queuedNames);
+            boolean auto = queuedAuto;
             queued.clear();
             queuedNames.clear();
-            select(items, names);
+            queuedAuto = false;
+            select(items, names, auto);
+        } else if (next != null && !cancelled && !timedOut) {
+            main.post(next);
         }
     }
 
@@ -175,10 +185,16 @@ final class RenameSession {
     }
 
     void select(Collection<Uri> uris, Map<Uri, String> knownNames) {
+        select(uris, knownNames, false);
+    }
+
+    /** [autoName]이면 받은 뒤 바로 이름을 짓는다(AI가 준비됐으면 사진은 AI로, 나머지는 번역). 적용은 사용자가 한다. */
+    void select(Collection<Uri> uris, Map<Uri, String> knownNames, boolean autoName) {
         if (uris.isEmpty()) return;
         if (activity != null) {
             queued.addAll(uris);
             queuedNames.putAll(knownNames);
+            queuedAuto |= autoName;
             return;
         }
         Set<Uri> unique = new LinkedHashSet<>(uris);
@@ -201,11 +217,12 @@ final class RenameSession {
                         ? MediaRenames.resolve(context, uri) : null;
                 loaded.add(new Row(entry, media));
             }
-            main.post(() -> merge(loaded));
+            main.post(() -> merge(loaded, autoName));
         });
     }
 
-    private void merge(List<Row> loaded) {
+    private void merge(List<Row> loaded, boolean autoName) {
+        List<Row> received = new ArrayList<>();
         Map<Uri, Row> existing = new HashMap<>();
         for (Row row : rows) {
             existing.put(row.document.uri, row);
@@ -219,6 +236,7 @@ final class RenameSession {
             if (previous == null || previous.done) {
                 if (previous != null) rows.remove(previous);
                 rows.add(incoming);
+                received.add(incoming);
                 existing.put(incoming.document.uri, incoming);
                 if (incoming.mediaUri != null) existing.put(incoming.mediaUri, incoming);
             } else if (incoming.originalName != null) {
@@ -232,8 +250,10 @@ final class RenameSession {
                 previous.mediaUri = incoming.mediaUri;
                 previous.error = null;
                 previous.preferCopy = false;
+                received.add(previous);
             }
         }
+        if (autoName && undoPlan == null && !received.isEmpty()) followUp = () -> autoName(received);
         if (undoPlan != null) {
             finish(applyUndoPlan(loaded));
             return;
@@ -531,6 +551,26 @@ final class RenameSession {
             if (row.wantsContentName()) targets.add(row);
         }
         return targets;
+    }
+
+    /** 바로 이름 짓기. 사진을 보내는 데 동의한 적이 있는 AI만 쓰고, 처음이면 번역만 한다. */
+    private void autoName(List<Row> received) {
+        List<Row> current = new ArrayList<>();
+        for (Row row : received) if (rows.contains(row)) current.add(row);
+        AiProvider provider = aiProvider();
+        List<Row> photos = AutoNaming.aiTargets(current, hasAiKey(provider) && aiConsent());
+        Runnable translateRest = () -> {
+            List<Row> waiting = new ArrayList<>();
+            for (Row row : AutoNaming.translateTargets(current)) if (rows.contains(row)) waiting.add(row);
+            if (!waiting.isEmpty()) translate(waiting, language());
+        };
+        if (photos.isEmpty()) {
+            translateRest.run();
+            return;
+        }
+        nameByContent(photos, provider);
+        if (activity == Activity.NAMING) followUp = translateRest;
+        else translateRest.run();
     }
 
     /** 사진 내용을 보고 한국어 제목을 짓는다. 줄인 사진이 고른 AI 서비스(Google 또는 Anthropic)로 전송된다. */

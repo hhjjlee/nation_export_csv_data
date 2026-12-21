@@ -9,6 +9,12 @@ v1.6.0부터는 본인의 Gemini API 키로, v1.7.0부터는 Claude API 키로�
 압축 파일에 들어 있던 `gradle-wrapper.jar`는 같은 저장소의 `photo-renamer/gradle/wrapper/gradle-wrapper.jar`로 바꿨습니다
 (`gradle-wrapper.properties`에 고정된 SHA-256 검증은 그대로입니다).
 
+## v1.8.0에서 바뀐 것
+| 영역 | 변경 | 파일 |
+|---|---|---|
+| 연동 | 공유 창에 "바로 이름 짓기"(별도 항목). 받은 파일을 목록에 올린 뒤 이어서 이름을 지음: 사진은 고른 AI(그 서비스로 보내는 데 한 번 동의한 경우만), 나머지와 AI가 못 지은 것은 번역. 적용은 미리보기 확인 후 | `AutoNaming`, `RenameSession.select(…, autoName)`, `AndroidManifest.xml`(activity-alias) |
+| 연동 | 폴더 자동 정리: 설정에서 지켜볼 사진 폴더를 고르면, 새 사진이 생길 때 "새 사진 N장" 알림. 누르면 그 사진들로 바로 이름 짓기. 사진 보관함이 바뀔 때 깨어나는 작업(JobScheduler)이라 앱을 열어 두지 않아도 되고, 휴대폰을 다시 켜도 이어짐. 한 번에 최대 200장 | `FolderWatch`, `FolderWatchJob`, `FolderWatchBoot` |
+
 ## v1.7.0에서 바뀐 것
 | 영역 | 변경 | 파일 |
 |---|---|---|
@@ -43,7 +49,7 @@ v1.6.0부터는 본인의 Gemini API 키로, v1.7.0부터는 Claude API 키로�
 ## 빌드·시험
 ```
 export ANDROID_HOME=/opt/android-sdk
-./gradlew :app:testDebugUnitTest   # 단위 시험 107개
+./gradlew :app:testDebugUnitTest   # 단위 시험 115개
 ./gradlew :app:assembleDebug
 ```
 단위 시험은 안드로이드 없이 도는 부분(`FilenameRules`, `KoreanTitle`, `TitleDictionary`, `TitleMemory`,
@@ -53,6 +59,7 @@ API 수준 문제는 `./gradlew :app:lintDebug`로 확인합니다(NewApi 0건).
 ## 확인하지 못한 것
 - 실제 기기·에뮬레이터 실행: 화면(대화상자), 미디어 이름 변경, 되돌리기 흐름은 컴파일과 코드 검토로만 확인했습니다.
 - 다크모드·새 목록 모양의 실제 화면: 에뮬레이터가 없어 보지 못했습니다.
+- 공유 창의 "바로 이름 짓기"와 폴더 자동 정리 알림: 실제 기기에서 확인하지 못했습니다. 제조사 절전 설정에 따라 알림이 늦게 올 수 있습니다.
 - 실제 Claude 호출: 잘못된 키로 보내 401이 오는 것만 확인했고, 사진을 보내 제목을 받는 것은 확인하지 못했습니다.
 - 실제 Gemini 호출: 키가 없어 요청·응답 형식은 문서 기준으로 만들고 단위 시험으로만 확인했습니다.
 - 파일 선택기로 고른 파일(갤러리·앨범 사진이 아닌 것)의 되돌리기는 앱이 그 파일에 접근할 권한을 아직 가지고 있을 때만 됩니다.

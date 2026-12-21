@@ -83,8 +83,8 @@ jobs:
     permissions:
       contents: write
     env:
-      TAG: ireum-hangul-v1.7.0
-      ASSET: ireum-hangul-album-1.7.0-debug.apk
+      TAG: ireum-hangul-v1.8.0
+      ASSET: ireum-hangul-album-1.8.0-debug.apk
     steps:
       - uses: actions/checkout@v4
 
@@ -99,10 +99,10 @@ jobs:
         run: |
           mv out/ireum-hangul-album-debug.apk "$ASSET"
           cat > notes.md <<'NOTES'
-          안드로이드용 **이름한글 앨범** v1.7.0 시험판(디버그 빌드)입니다. 사진·파일 이름을 한글로 바꿔 줍니다.
+          안드로이드용 **이름한글 앨범** v1.8.0 시험판(디버그 빌드)입니다. 사진·파일 이름을 한글로 바꿔 줍니다.
 
           ### 받는 법
-          휴대폰에서 아래 **ireum-hangul-album-1.7.0-debug.apk**를 눌러 받고 설치합니다.
+          휴대폰에서 아래 **ireum-hangul-album-1.8.0-debug.apk**를 눌러 받고 설치합니다.
           "출처를 알 수 없는 앱" 설치를 허용해야 합니다. 안드로이드 6 이상에서 동작합니다.
 
           ### 설치가 거부될 때
@@ -110,12 +110,18 @@ jobs:
           서버의 시험용 키가 새로 만들어진 뒤에는 덮어쓸 수 없습니다.
           그때는 기존 앱을 지우고 설치하세요(지우면 앱 설정과 저장된 번역 기억이 사라집니다).
 
+          ### v1.8.0에서 달라진 것
+          - 다른 앱 연동: 공유 창에 "바로 이름 짓기"가 따로 뜸. 누르면 받은 사진을 바로 번역·AI로 이름 지어 미리보기를 보여 줌
+            (AI는 한 번이라도 그 서비스로 보내는 데 동의한 뒤에만 자동으로 씀)
+          - 폴더 자동 정리: 설정에서 카메라·스크린샷 같은 폴더를 고르면 새 사진이 생길 때 알림. 누르면 바로 이름 짓기
+            (안드로이드 7 이상, 이름 적용은 확인한 뒤)
+
           ### v1.7.0에서 달라진 것
           - 다크모드: 설정 → 화면 테마(시스템 설정 따르기 / 밝게 / 어둡게)
           - 목록 모양 4가지 추가: 그리드형(2열), 작은 그리드형(3열), 사진 크게 보기형, 이름만 한 줄형
           - 내용으로 이름 짓기에서 Gemini 대신 Claude(Anthropic)도 선택 가능(본인의 Claude API 키 필요)
 
-          v1.6.0을 설치했다면 지우지 않고 그 위에 설치하면 됩니다.
+          v1.6.0 이후 버전을 설치했다면 지우지 않고 그 위에 설치하면 됩니다.
 
           ### v1.6.0에서 달라진 것
           - 번역 사전 24개 → 304개, 카메라·메신저 기본 이름(DSC00123, WhatsApp Image …) 처리
@@ -130,7 +136,7 @@ jobs:
           else
             gh release create "$TAG" "$ASSET" \
               --target "$GITHUB_SHA" \
-              --title "이름한글 앨범 v1.7.0 (안드로이드 시험판)" \
+              --title "이름한글 앨범 v1.8.0 (안드로이드 시험판)" \
               --notes-file notes.md \
               --prerelease
           fi
