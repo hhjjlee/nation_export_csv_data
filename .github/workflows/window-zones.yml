@@ -38,7 +38,9 @@ jobs:
           mkdir -p dist/program dist/test
           cp target/x86_64-pc-windows-msvc/release/window-zones.exe "dist/program/창맞춤.exe"
           cp README.md "dist/program/사용설명서.txt"
-          find target/x86_64-pc-windows-msvc/release -name 'windows_drag*.exe' | tee /dev/stderr | head -1 | xargs -I{} cp {} dist/test/drag.exe
+          # cargo 버전에 따라 놓이는 폴더가 달라서 이름으로 찾는다.
+          find target/x86_64-pc-windows-msvc/release -name 'windows_drag*.exe' -exec cp {} dist/test/drag.exe \;
+          test -s dist/test/drag.exe
           ls -lR dist
 
       - uses: actions/upload-artifact@v4
