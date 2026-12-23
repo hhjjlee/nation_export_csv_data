@@ -20,7 +20,10 @@ mod windows {
     use std::sync::mpsc;
     use std::thread::sleep;
     use std::time::{Duration, Instant};
+    use window_zones::core::config::Config;
     use window_zones::core::geometry::Rect;
+    use window_zones::core::joint::{self, moved, rescale};
+    use window_zones::core::layout::Axis;
     use windows_sys::Win32::Foundation::*;
     use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
     use windows_sys::Win32::Graphics::Gdi::*;
@@ -383,6 +386,38 @@ mod windows {
         }
     }
 
+    fn center(r: Rect) -> (i32, i32) {
+        ((r.left + r.right) / 2, (r.top + r.bottom) / 2)
+    }
+
+    /// Shift를 누른 채 창을 끌어 `want` 한가운데에 놓는다.
+    fn carry(w: &Window, want: Rect) {
+        key(VK_SHIFT, true);
+        press(w.grip());
+        glide(w.grip(), center(want));
+        release();
+        key(VK_SHIFT, false);
+        wait_for(2500, || w.visible().near(&want, 2));
+    }
+
+    /// 그 자리에서 마우스를 받는 창이 조절 막대인지
+    fn on_handle((x, y): (i32, i32)) -> bool {
+        unsafe {
+            let mut class = [0u16; 64];
+            let n = GetClassNameW(WindowFromPoint(POINT { x, y }), class.as_mut_ptr(), 64);
+            String::from_utf16_lossy(&class[..n as usize]).starts_with("WindowZones.Handle")
+        }
+    }
+
+    fn pixel((x, y): (i32, i32)) -> u32 {
+        unsafe {
+            let dc = GetDC(null_mut());
+            let color = GetPixel(dc, x, y);
+            ReleaseDC(null_mut(), dc);
+            color
+        }
+    }
+
     struct Report {
         failed: u32,
     }
@@ -408,9 +443,82 @@ mod windows {
         }
     }
 
+    /// 맞춰 둔 두 창 사이의 조절 막대. 두 창 모두 이미 제자리에 있어야 한다.
+    fn resize_pair(t: &mut Report, app: &App, place: &str, (a, ra): (&Window, Rect), (b, rb): (&Window, Rect)) {
+        let j = joint::find(&[ra, rb], 64).pop().expect("맞닿은 두 창");
+        let columns = j.axis == Axis::Columns;
+        let spot = center(j.strip);
+        let along = |p: (i32, i32), d: i32| if columns { (p.0 + d, p.1) } else { (p.0, p.1 + d) };
+        let saved = || std::fs::read_to_string(app.data.join("설정.json")).unwrap_or_default();
+        let before = saved();
+
+        move_to(ra.left + 60, ra.top + 60);
+        let there = wait_for(2000, || on_handle(spot));
+        t.check(&format!("{place}: 두 창 사이에 막대가 놓임"), there, format!("{:?}", j.strip));
+        ms(150);
+        let plain = pixel(spot);
+        move_to(spot.0, spot.1);
+        let lit = wait_for(1000, || pixel(spot) != plain);
+        shoot(&format!("막대_{place}"));
+        t.check(&format!("{place}: 마우스를 대면 막대가 보임"), lit, format!("{plain:06x} → {:06x}", pixel(spot)));
+        move_to(ra.left + 60, ra.top + 60);
+        let gone = wait_for(1000, || pixel(spot) == plain);
+        t.check(&format!("{place}: 마우스를 치우면 막대가 사라짐"), gone, String::new());
+
+        let (na, nb) = (moved(j.axis, true, ra, 120), moved(j.axis, false, rb, 120));
+        press(spot);
+        glide(spot, along(spot, 120));
+        let live = wait_for(1000, || a.visible().near(&na, 2) && b.visible().near(&nb, 2));
+        shoot(&format!("막대끄는중_{place}"));
+        t.check(&format!("{place}: 끄는 동안 두 창이 따라 움직임"), live, format!("{:?} {:?}", a.visible(), b.visible()));
+        release();
+        t.lands(&format!("{place}: 놓은 뒤 앞 창"), a, na);
+        t.lands(&format!("{place}: 놓은 뒤 뒤 창"), b, nb);
+        t.check(&format!("{place}: 저장된 배치는 그대로"), saved() == before, String::new());
+
+        let spot = along(spot, 120);
+        t.check(&format!("{place}: 막대가 새 경계로 옮겨 감"), wait_for(2000, || on_handle(spot)), String::new());
+        press(spot);
+        glide(spot, along(spot, -200));
+        key(VK_ESCAPE, true);
+        key(VK_ESCAPE, false);
+        ms(150);
+        release();
+        t.lands(&format!("{place}: 끌다가 Esc를 누르면 앞 창 제자리"), a, na);
+        t.lands(&format!("{place}: 끌다가 Esc를 누르면 뒤 창 제자리"), b, nb);
+
+        wait_for(2000, || on_handle(spot));
+        press(spot);
+        glide(spot, along(spot, -120));
+        release();
+        t.lands(&format!("{place}: 되돌려 끌기 앞 창"), a, ra);
+        t.lands(&format!("{place}: 되돌려 끌기 뒤 창"), b, rb);
+    }
+
+    /// 이동 알림과 창 움직임을 흉내 내어 Shift로 끌어 놓은 것처럼 한다.
+    fn pretend(w: &Window, want: Rect, shot: &str) {
+        use windows_sys::Win32::UI::Accessibility::NotifyWinEvent;
+        let (r, from, to) = (w.rect(), w.grip(), center(want));
+        key(VK_SHIFT, true);
+        move_to(from.0, from.1);
+        unsafe { NotifyWinEvent(EVENT_SYSTEM_MOVESIZESTART, w.0, OBJID_WINDOW, 0) };
+        for n in 1..=8 {
+            let (dx, dy) = ((to.0 - from.0) * n / 8, (to.1 - from.1) * n / 8);
+            move_to(from.0 + dx, from.1 + dy);
+            let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+            unsafe { SetWindowPos(w.0, null_mut(), r.left + dx, r.top + dy, 0, 0, flags) };
+            // Wine은 실제 키보드와 맞춘다며 보낸 Shift를 지워서 계속 다시 누른다.
+            key(VK_SHIFT, true);
+        }
+        ms(80);
+        key(VK_SHIFT, true);
+        shoot(shot);
+        unsafe { NotifyWinEvent(EVENT_SYSTEM_MOVESIZEEND, w.0, OBJID_WINDOW, 0) };
+        key(VK_SHIFT, false);
+    }
+
     /// 마우스로 창을 끌 수 없는 환경(Wine)에서 이동 알림과 창 움직임을 흉내 내어 모니터 사이 이동을 확인한다.
     fn simulated(work: Rect, scale: f32) -> u32 {
-        use windows_sys::Win32::UI::Accessibility::NotifyWinEvent;
         let mut t = Report { failed: 0 };
         let mut areas = vec![(work, scale)];
         areas.extend(other_monitors());
@@ -421,24 +529,7 @@ mod windows {
             for (i, &(area, s)) in areas.iter().enumerate() {
                 let (first, second) = halves(area, s);
                 for (k, want) in [first, second].into_iter().enumerate() {
-                    let (r, from) = (w.rect(), w.grip());
-                    let to = ((want.left + want.right) / 2, (want.top + want.bottom) / 2);
-                    key(VK_SHIFT, true);
-                    move_to(from.0, from.1);
-                    unsafe { NotifyWinEvent(EVENT_SYSTEM_MOVESIZESTART, w.0, OBJID_WINDOW, 0) };
-                    for n in 1..=8 {
-                        let (dx, dy) = ((to.0 - from.0) * n / 8, (to.1 - from.1) * n / 8);
-                        move_to(from.0 + dx, from.1 + dy);
-                        let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
-                        unsafe { SetWindowPos(w.0, null_mut(), r.left + dx, r.top + dy, 0, 0, flags) };
-                        // Wine은 실제 키보드와 맞춘다며 보낸 Shift를 지워서 계속 다시 누른다.
-                        key(VK_SHIFT, true);
-                    }
-                    ms(80);
-                    key(VK_SHIFT, true);
-                    shoot(&format!("모니터{}_{}", i + 1, k + 1));
-                    unsafe { NotifyWinEvent(EVENT_SYSTEM_MOVESIZEEND, w.0, OBJID_WINDOW, 0) };
-                    key(VK_SHIFT, false);
+                    pretend(&w, want, &format!("모니터{}_{}", i + 1, k + 1));
                     let before = t.failed;
                     t.lands(&format!("{}바퀴: 모니터 {}의 영역 {}", round + 1, i + 1, k + 1), &w, want);
                     if t.failed > before {
@@ -446,6 +537,15 @@ mod windows {
                     }
                 }
             }
+        }
+        let v = Window::new(WS_OVERLAPPEDWINDOW, Rect::new(work.left + 200, work.top + 80, work.left + 700, work.top + 380));
+        for (i, &(area, s)) in areas.iter().enumerate() {
+            let (first, second) = halves(area, s);
+            for (w, want) in [(&w, first), (&v, second)] {
+                pretend(w, want, "막대준비");
+                t.lands(&format!("모니터 {}에 두 창 맞추기", i + 1), w, want);
+            }
+            resize_pair(&mut t, &app, &format!("모니터 {}", i + 1), (&w, first), (&v, second));
         }
         drop(app);
         t.failed
@@ -646,7 +746,6 @@ mod windows {
         for (i, (area, s)) in others.into_iter().enumerate() {
             let w = Window::new(WS_OVERLAPPEDWINDOW, home);
             let (first, second) = halves(area, s);
-            let center = |r: Rect| ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
             for (name, want) in [("첫", first), ("둘째", second), ("첫", first)] {
                 key(VK_SHIFT, true);
                 press(w.grip());
@@ -683,6 +782,91 @@ mod windows {
                 }
             }
             t.check("빠르게 40번 연속 옮기기", missed == 0, format!("빗나감 {missed}번"));
+        }
+
+        {
+            let a = Window::new(WS_OVERLAPPEDWINDOW, home);
+            let b = Window::new(WS_OVERLAPPEDWINDOW, home);
+            carry(&a, left);
+            carry(&b, right);
+            resize_pair(&mut t, &app, "좌우", (&a, left), (&b, right));
+
+            // 앱이 허용하는 최소 크기에서 멈추고, 두 창은 겹치지도 벌어지지도 않는다.
+            let spot = center(Rect { left: left.right, right: right.left, ..left });
+            let gap = right.left - left.right;
+            wait_for(2000, || on_handle(spot));
+            press(spot);
+            glide(spot, (work.left + 5, spot.1));
+            release();
+            ms(700);
+            let (va, vb) = (a.visible(), b.visible());
+            let ok = va.width() >= 130 && va.width() < 400 && (vb.left - va.right - gap).abs() <= 2 && vb.right == right.right;
+            t.check("끝까지 끌면 최소 크기에서 멈춤", ok, format!("{va:?} {vb:?}"));
+
+            let spot = (va.right + gap / 2, spot.1);
+            wait_for(2000, || on_handle(spot));
+            press(spot);
+            let goal = left.right + 150;
+            glide(spot, (spot.0 + goal - va.right, spot.1));
+            release();
+            let (na, nb) = (Rect { right: goal, ..left }, Rect { left: goal + gap, ..right });
+            t.lands("최소 크기에서 다시 넓히기", &a, na);
+            t.lands("함께 줄어든 옆 창", &b, nb);
+            let spot = (goal + gap / 2, spot.1);
+
+            // 다음에 Shift로 놓는 창은 원래 크기의 영역으로 간다.
+            {
+                let c = Window::new(WS_OVERLAPPEDWINDOW, home);
+                carry(&c, right);
+                t.lands("조절한 뒤 새로 놓은 창은 원래 영역 크기", &c, right);
+            }
+
+            // 막대 자리를 덮은 다른 창의 클릭을 가로채면 안 된다.
+            {
+                let cover = Window::new(WS_OVERLAPPEDWINDOW, Rect::new(spot.0 - 250, spot.1 - 150, spot.0 + 250, spot.1 + 150));
+                ms(400);
+                let under = unsafe { GetAncestor(WindowFromPoint(POINT { x: spot.0, y: spot.1 }), GA_ROOT) };
+                t.check("위를 덮은 창은 막대보다 앞", under == cover.0, describe(under));
+            }
+            t.check("덮은 창을 닫으면 막대가 다시 닿음", wait_for(2500, || on_handle(spot)), String::new());
+
+            unsafe { ShowWindowAsync(b.0, SW_MINIMIZE) };
+            t.check("한 창을 최소화하면 막대도 치움", wait_for(2500, || !on_handle(spot)), String::new());
+            unsafe { ShowWindowAsync(b.0, SW_RESTORE) };
+            t.check("창을 다시 열면 막대도 돌아옴", wait_for(3000, || on_handle(spot)), String::new());
+            unsafe { ShowWindowAsync(b.0, SW_MAXIMIZE) };
+            ms(800);
+            move_to(spot.0, spot.1);
+            t.check("최대화한 창 위에는 막대가 없음", wait_for(2000, || !on_handle(spot)), String::new());
+            unsafe { ShowWindowAsync(b.0, SW_RESTORE) };
+            t.check("최대화를 풀면 막대도 돌아옴", wait_for(4000, || on_handle(spot)), String::new());
+
+            // 화면 크기가 바뀌었다 돌아와도 조절한 비율을 지킨다.
+            let full = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+            let sizes = [(1280, 720), (1280, 800), (1920, 1080)];
+            if sizes.into_iter().any(|(x, y)| (x as i32, y as i32) != full && set_resolution(Some((x, y)))) {
+                ms(800);
+                let now = work_area();
+                t.lands_within(4000, "해상도를 바꿔도 조절한 비율 유지", &a, rescale(na, work, now));
+                set_resolution(None);
+                ms(800);
+                t.lands_within(4000, "해상도를 되돌리면 앞 창 제자리", &a, na);
+                t.lands_within(4000, "해상도를 되돌리면 뒤 창 제자리", &b, nb);
+            }
+
+            t.check("쉬기 전 막대가 있음", wait_for(2500, || on_handle(spot)), String::new());
+            move_to(work.left + 60, work.top + 200);
+            ms(500);
+            let before = app.usage();
+            ms(4000);
+            let cpu = app.usage().0 - before.0;
+            t.check("막대가 있어도 쉬는 동안 CPU를 쓰지 않음", cpu < 1.0, format!("4초 동안 {cpu:.1}ms"));
+
+            // 알림 없이 창이 옮겨졌으면, 마우스가 닿는 순간 막대가 비켜 준다.
+            unsafe { SetWindowPos(b.0, null_mut(), home.left, home.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+            ms(200);
+            move_to(spot.0, spot.1);
+            t.check("창이 옮겨졌으면 막대가 비켜 줌", wait_for(1000, || !on_handle(spot)), String::new());
         }
 
         let before = app.usage();
@@ -743,6 +927,38 @@ mod windows {
         ms(500);
         let m = app.usage();
         println!("메모리: 작업 집합 {}KB, 전용 {}KB (편집 창을 닫은 뒤)", m.1, m.2);
+
+        // 방금 만든 배치(세 칸, 한 칸은 위아래로 나눔)를 창 네 개로 채우고 모든 경계를 끌어 본다.
+        let config: Config = serde_json::from_str(&saved()).unwrap();
+        let mut now = config.monitors[0].layout.zones(work, (config.gap as f32 * scale).round() as i32);
+        let all: Vec<Window> = now.iter().map(|_| Window::new(WS_OVERLAPPEDWINDOW, home)).collect();
+        for (w, want) in all.iter().zip(&now) {
+            carry(w, *want);
+        }
+        let mut axes = Vec::new();
+        for i in 0..joint::find(&now, 64).len() {
+            let j = joint::find(&now, 64).remove(i);
+            // 여러 창이 만나는 모서리를 피해 잡는다.
+            let r = now[j.before[0]];
+            let (spot, to) = match j.axis {
+                Axis::Columns => ((center(j.strip).0, r.top + 60), (center(j.strip).0 + 40, r.top + 60)),
+                Axis::Rows => ((r.left + 60, center(j.strip).1), (r.left + 60, center(j.strip).1 + 40)),
+            };
+            let there = wait_for(3000, || on_handle(spot));
+            press(spot);
+            glide(spot, to);
+            release();
+            j.before.iter().for_each(|&k| now[k] = moved(j.axis, true, now[k], 40));
+            j.after.iter().for_each(|&k| now[k] = moved(j.axis, false, now[k], 40));
+            let fit = || all.iter().zip(&now).all(|(w, r)| w.visible().near(r, 2));
+            let ok = there && wait_for(2500, fit);
+            shoot(&format!("네칸_{i}"));
+            let real: Vec<Rect> = all.iter().map(|w| w.visible()).collect();
+            t.check(&format!("네 칸의 {:?} 경계 {}: 맞닿은 창만 함께", j.axis, i + 1), ok, format!("목표 {now:?} 실제 {real:?}"));
+            axes.push(j.axis);
+        }
+        t.check("좌우·위아래 경계를 모두 시험함", axes.contains(&Axis::Columns) && axes.contains(&Axis::Rows), format!("{axes:?}"));
+        drop(all);
         drop(app);
 
         println!("\n실패 {}건", t.failed);

@@ -1,4 +1,5 @@
 //! 프로그램 전체 상태와 메시지 처리.
+use super::handles::{away, in_place, Edge, Handles, Member};
 use super::monitors::{self, Monitor};
 use super::overlay::Overlay;
 use super::place::{fits, Placer};
@@ -7,29 +8,40 @@ use super::startup::{self, ARG_HIDDEN, ARG_TAKEOVER};
 use super::tray::{self, Command};
 use super::util::{data_dir, log, module, trace, wide, APP_NAME};
 use super::{editor, monitors::keys};
-use crate::core::config::Config;
+use crate::core::config::{Config, MAX_GAP};
+use crate::core::geometry::Rect;
+use crate::core::joint::{self, rescale};
 use crate::core::layout::{presets, rect_of};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::OnceLock;
 use std::time::Instant;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, VK_ESCAPE};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub const TRAY_ID: u32 = 1;
 pub const MSG_TRAY: u32 = WM_APP + 1;
 const MSG_MOVE_START: u32 = WM_APP + 2;
 const MSG_MOVE_END: u32 = WM_APP + 3;
+const MSG_STACK: u32 = WM_APP + 4;
 
 const TIMER_DRAG: usize = 1;
 const TIMER_PLACE: usize = 2;
 const TIMER_DISPLAY: usize = 3;
 const TIMER_TRAY: usize = 4;
+const TIMER_HANDLES: usize = 5;
+const TIMER_RESIZE: usize = 6;
+const HOTKEY_ESCAPE: i32 = 1;
+
+/// 맞춰 둔 창이 둘 이상일 때만 창 전환 알림에 반응한다.
+static PAIRED: AtomicBool = AtomicBool::new(false);
 
 const CLASS: &str = "WindowZones.Main";
 
@@ -38,7 +50,9 @@ struct Tracked {
     process: u32,
     monitor: String,
     zones: Vec<usize>,
-    target: crate::core::geometry::Rect,
+    target: Rect,
+    /// 조절 막대로 바꾼 크기와 그때의 작업 영역. 저장된 배치와 달라도 화면이 바뀌면 같은 비율로 되돌린다.
+    custom: Option<(Rect, Rect)>,
 }
 
 struct App {
@@ -49,6 +63,7 @@ struct App {
     overlay: Overlay,
     session: Option<Session>,
     placer: Placer,
+    handles: Handles,
     tracked: HashMap<isize, Tracked>,
     paused: bool,
     warned_admin: bool,
@@ -102,6 +117,8 @@ impl App {
 
     fn move_started(&mut self, hwnd: HWND) {
         self.end_session();
+        self.finish_resize(true);
+        self.handles.clear();
         if self.paused {
             return;
         }
@@ -126,14 +143,18 @@ impl App {
             Some(s) if s.alive() => s.update(&mut self.overlay),
             _ => {
                 self.end_session();
+                self.refresh_handles_soon();
             }
         }
     }
 
     fn move_ended(&mut self, hwnd: HWND) {
         self.stop_timer(TIMER_DRAG);
-        // 사용자가 직접 옮겼으므로 예전 자리는 잊는다.
-        self.tracked.remove(&(hwnd as isize));
+        self.refresh_handles_soon();
+        // 사용자가 직접 옮겼으면 예전 자리는 잊는다. Esc로 취소해 그대로면 남겨 둔다.
+        if self.tracked.get(&(hwnd as isize)).is_some_and(|t| !fits(hwnd, t.target)) {
+            self.tracked.remove(&(hwnd as isize));
+        }
         let Some(session) = self.session.take() else { return };
         if session.hwnd != hwnd {
             self.overlay.hide();
@@ -148,12 +169,13 @@ impl App {
                 monitor: target.monitor.key.id,
                 zones: target.selection.zones,
                 target: target.selection.rect,
+                custom: None,
             },
         );
         self.place(hwnd, target.selection.rect);
     }
 
-    fn place(&mut self, hwnd: HWND, target: crate::core::geometry::Rect) {
+    fn place(&mut self, hwnd: HWND, target: Rect) {
         self.placer.add(hwnd, target);
         self.run_placer();
         self.timer(TIMER_PLACE, 20);
@@ -170,12 +192,74 @@ impl App {
         }
         if self.placer.is_idle() {
             self.stop_timer(TIMER_PLACE);
+            self.refresh_handles_soon();
+        }
+    }
+
+    fn refresh_handles_soon(&self) {
+        self.timer(TIMER_HANDLES, 50);
+    }
+
+    /// 지금 맞춰져 있는 창들 사이에 조절 막대를 놓는다.
+    fn refresh_handles(&mut self) {
+        self.stop_timer(TIMER_HANDLES);
+        if self.handles.dragging() || !self.placer.is_idle() {
+            return; // 끝나면 다시 불린다.
+        }
+        self.tracked.retain(|&h, t| process_of(h as HWND) == t.process);
+        let on = self.config.handles && !self.paused && self.session.is_none();
+        PAIRED.store(on && self.tracked.len() >= 2, Relaxed);
+        if !on || self.tracked.len() < 2 {
+            self.handles.clear();
+            return;
+        }
+        let mut edges = Vec::new();
+        for m in &self.monitors {
+            let mut here: Vec<(HWND, Rect)> = self
+                .tracked
+                .iter()
+                .filter(|(&h, t)| t.monitor == m.key.id && in_place(h as HWND, t.target))
+                .map(|(&h, t)| (h as HWND, t.target))
+                .collect();
+            here.sort_by_key(|w| w.0 as isize);
+            let rects: Vec<Rect> = here.iter().map(|w| w.1).collect();
+            for j in joint::find(&rects, m.px(MAX_GAP)) {
+                let member = |before: bool| move |&i: &usize| (i, before);
+                let members = j.before.iter().map(member(true)).chain(j.after.iter().map(member(false)));
+                let members = members.map(|(i, before)| Member { hwnd: here[i].0, rect: here[i].1, before }).collect();
+                edges.push(Edge { axis: j.axis, strip: j.strip, members, scale: m.scale });
+            }
+        }
+        self.handles.set(edges);
+        // 최대화를 푸는 것은 알림이 오지 않아서, 그런 창이 있는 동안만 가끔 확인한다.
+        // SAFETY: 잘못된 창이면 0.
+        if self.tracked.keys().any(|&h| unsafe { IsZoomed(h as HWND) } != 0) {
+            self.timer(TIMER_HANDLES, 1500);
+        }
+    }
+
+    fn finish_resize(&mut self, keep: bool) {
+        if !self.handles.dragging() {
+            return;
+        }
+        self.stop_timer(TIMER_RESIZE);
+        // SAFETY: 등록하지 않았으면 실패만 돌려준다.
+        unsafe { UnregisterHotKey(self.hwnd, HOTKEY_ESCAPE) };
+        for (hwnd, rect) in self.handles.finish(keep) {
+            if let Some(t) = self.tracked.get_mut(&(hwnd as isize)) {
+                if t.target != rect {
+                    t.target = rect;
+                    t.custom = self.monitors.iter().find(|m| m.key.id == t.monitor).map(|m| (rect, m.work));
+                }
+            }
+            self.place(hwnd, rect);
         }
     }
 
     /// 화면 구성이 바뀐 뒤, 맞춰 두었던 창을 제자리로 돌려놓는다.
     fn displays_changed(&mut self) {
         self.stop_timer(TIMER_DISPLAY);
+        self.refresh_handles_soon();
         let now = monitors::all();
         if now == self.monitors || now.is_empty() {
             return;
@@ -190,14 +274,14 @@ impl App {
             let hwnd = h as HWND;
             // 연결이 끊긴 모니터의 창은 다시 연결될 때까지 기억만 해 둔다.
             let Some(m) = self.monitors.iter().find(|m| m.key.id == t.monitor) else { continue };
-            // SAFETY: 잘못된 창이면 0.
-            let folded = unsafe { IsZoomed(hwnd) != 0 || IsIconic(hwnd) != 0 };
+            let folded = away(hwnd);
             // 작업 표시줄만 바뀐 것이라면, 아직 그 자리에 있던 창만 따라 움직인다.
             if folded || arranged(hwnd) || (same_screens && !fits(hwnd, t.target)) {
                 continue;
             }
             let zones = self.config.layout(&m.key, &connected).zones(m.work, m.px(self.config.gap));
-            if let Some(rect) = rect_of(&zones, &t.zones) {
+            let custom = t.custom.map(|(rect, work)| rescale(rect, work, m.work));
+            if let Some(rect) = custom.or_else(|| rect_of(&zones, &t.zones)) {
                 t.target = rect;
                 moves.push((hwnd, rect));
             }
@@ -216,6 +300,7 @@ impl App {
             }
         }
         self.config = config;
+        self.refresh_handles_soon();
         match self.config.save(&self.path) {
             Ok(()) => true,
             Err(e) => {
@@ -251,8 +336,9 @@ fn open_menu(hwnd: HWND) {
     let items: Vec<_> =
         monitors.iter().enumerate().map(|(i, m)| (monitor_name(i, m), config.layout(&m.key, &connected))).collect();
     let paused = with(|a| a.paused).unwrap_or(false);
+    let handles = config.handles;
     // 메뉴가 떠 있는 동안에도 메시지가 돌기 때문에 상태를 잡지 않은 채로 부른다.
-    match tray::menu(hwnd, &items, paused) {
+    match tray::menu(hwnd, &items, handles, paused) {
         Some(Command::Edit) => editor::open(),
         Some(Command::Preset { monitor, preset }) => {
             if let (Some(m), Some((_, node))) = (monitors.get(monitor), presets().into_iter().nth(preset)) {
@@ -262,10 +348,15 @@ fn open_menu(hwnd: HWND) {
                 editor::reload();
             }
         }
+        Some(Command::Handles) => {
+            store(Config { handles: !handles, ..config });
+            editor::reload();
+        }
         Some(Command::Pause) => {
             let paused = with(|a| {
                 a.paused = !a.paused;
                 a.end_session();
+                a.refresh_handles();
                 a.paused
             });
             tray::add(hwnd, paused.unwrap_or(false));
@@ -289,6 +380,40 @@ fn open_menu(hwnd: HWND) {
     }
 }
 
+/// 막대에 마우스가 닿았다. 창이 이미 다른 데로 갔다면 막대를 바로 치워 아래 창을 쓸 수 있게 한다.
+pub fn handle_hover(hwnd: HWND) {
+    with(|a| {
+        if !a.handles.hover(hwnd) {
+            a.refresh_handles();
+        }
+    });
+}
+
+pub fn handle_leave(hwnd: HWND) {
+    with(|a| a.handles.leave(hwnd));
+}
+
+pub fn handle_grab(hwnd: HWND) {
+    with(|a| {
+        if a.handles.grab(hwnd) {
+            a.timer(TIMER_RESIZE, 15);
+            // 끄는 동안의 Esc는 앞에 있는 앱이 아니라 여기서 받는다.
+            // SAFETY: 끝날 때 해제한다.
+            unsafe { RegisterHotKey(a.hwnd, HOTKEY_ESCAPE, 0, VK_ESCAPE as u32) };
+        } else {
+            a.refresh_handles();
+        }
+    });
+}
+
+pub fn handle_release() {
+    with(|a| {
+        // 마지막 순간의 마우스 위치까지 반영한다.
+        a.handles.follow();
+        a.finish_resize(true);
+    });
+}
+
 fn message_id(name: &str) -> u32 {
     // SAFETY: 같은 이름이면 같은 번호를 돌려준다.
     unsafe { RegisterWindowMessageW(wide(name).as_ptr()) }
@@ -304,12 +429,18 @@ fn msg_taskbar() -> u32 {
     *ID.get_or_init(|| message_id("TaskbarCreated"))
 }
 
-/// 창 이동의 시작과 끝만 알려 준다. 여기서는 큐에 넣기만 한다.
-unsafe extern "system" fn on_move(_: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _: u32, time: u32) {
+/// 창 이동의 시작과 끝, 창 전환을 알려 준다. 여기서는 큐에 넣기만 한다.
+unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _: u32, time: u32) {
     if object != OBJID_WINDOW || child != 0 {
         return;
     }
-    let message = if event == EVENT_SYSTEM_MOVESIZESTART { MSG_MOVE_START } else { MSG_MOVE_END };
+    let message = match event {
+        EVENT_SYSTEM_MOVESIZESTART => MSG_MOVE_START,
+        EVENT_SYSTEM_MOVESIZEEND => MSG_MOVE_END,
+        // 창 전환이나 최소화. 막대의 앞뒤 순서를 다시 맞춘다.
+        _ if PAIRED.load(Relaxed) => MSG_STACK,
+        _ => return,
+    };
     trace(|| format!("알림 {event}: 발생 {time}"));
     PostMessageW(FindWindowW(wide(CLASS).as_ptr(), null()), message, hwnd as usize, 0);
 }
@@ -322,6 +453,12 @@ unsafe extern "system" fn main_proc(hwnd: HWND, message: u32, wparam: WPARAM, lp
         MSG_MOVE_END => {
             with(|a| a.move_ended(wparam as HWND));
         }
+        MSG_STACK => {
+            SetTimer(hwnd, TIMER_HANDLES, 30, None);
+        }
+        WM_HOTKEY => {
+            with(|a| a.finish_resize(false));
+        }
         MSG_TRAY => match lparam as u32 {
             WM_LBUTTONUP => editor::open(),
             WM_RBUTTONUP => open_menu(hwnd),
@@ -333,6 +470,16 @@ unsafe extern "system" fn main_proc(hwnd: HWND, message: u32, wparam: WPARAM, lp
             }
             TIMER_PLACE => {
                 with(|a| a.run_placer());
+            }
+            TIMER_HANDLES => {
+                with(|a| a.refresh_handles());
+            }
+            TIMER_RESIZE => {
+                with(|a| {
+                    if !a.handles.follow() {
+                        a.finish_resize(true);
+                    }
+                });
             }
             TIMER_DISPLAY => {
                 with(|a| a.displays_changed());
@@ -438,6 +585,7 @@ pub fn run() {
             overlay: Overlay::new(),
             session: None,
             placer: Placer::default(),
+            handles: Handles::default(),
             tracked: HashMap::new(),
             paused: false,
             warned_admin: false,
@@ -452,18 +600,15 @@ pub fn run() {
     }
 
     // SAFETY: 콜백은 이 스레드의 메시지 루프에서만 불린다.
-    let hook = unsafe {
-        SetWinEventHook(
-            EVENT_SYSTEM_MOVESIZESTART,
-            EVENT_SYSTEM_MOVESIZEEND,
-            null_mut(),
-            Some(on_move),
-            0,
-            0,
-            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
-        )
-    };
-    if hook.is_null() {
+    let hooks = [
+        (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
+        (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+        (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+    ]
+    .map(|(first, last)| unsafe {
+        SetWinEventHook(first, last, null_mut(), Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)
+    });
+    if hooks[0].is_null() {
         log("창 이동 알림을 등록하지 못함");
         tray::alert(null_mut(), "창 이동 알림을 등록하지 못해 시작할 수 없습니다.");
         return;
@@ -490,7 +635,9 @@ pub fn run() {
             TranslateMessage(&m);
             DispatchMessageW(&m);
         }
-        UnhookWinEvent(hook);
+        for hook in hooks {
+            UnhookWinEvent(hook);
+        }
         ReleaseMutex(mutex);
         CloseHandle(mutex);
     }

@@ -38,12 +38,14 @@ pub struct Saved {
 pub struct Config {
     /// 영역 사이 간격(배율 100% 기준 픽셀).
     pub gap: i32,
+    /// 맞춰 둔 창 사이에 조절 막대를 둘지
+    pub handles: bool,
     pub monitors: Vec<Saved>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { gap: 8, monitors: Vec::new() }
+        Self { gap: 8, handles: true, monitors: Vec::new() }
     }
 }
 
@@ -155,7 +157,7 @@ mod tests {
 
         // 잘못된 값은 그 항목만 버린다.
         fs::write(&path, r#"{"gap":999,"monitors":[{"monitor":{"id":"x","width":1,"height":1},"layout":{"split":{"axis":"rows","parts":[]}}}]}"#).unwrap();
-        assert_eq!(Config::load(&path), Some(Config { gap: MAX_GAP, monitors: vec![] }));
+        assert_eq!(Config::load(&path), Some(Config { gap: MAX_GAP, ..Default::default() }));
         fs::remove_dir_all(dir).unwrap();
     }
 }

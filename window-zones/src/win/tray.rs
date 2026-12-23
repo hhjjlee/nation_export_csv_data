@@ -11,6 +11,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 pub enum Command {
     Edit,
     Preset { monitor: usize, preset: usize },
+    Handles,
     Pause,
     Autostart,
     Admin,
@@ -22,6 +23,7 @@ const PAUSE: usize = 2;
 const AUTOSTART: usize = 3;
 const ADMIN: usize = 4;
 const QUIT: usize = 5;
+const HANDLES: usize = 6;
 const PRESET: usize = 1000;
 
 fn data(hwnd: HWND) -> NOTIFYICONDATAW {
@@ -71,7 +73,7 @@ pub fn notify(hwnd: HWND, title: &str, text: &str) {
 }
 
 /// 메뉴를 띄우고 고른 항목을 돌려준다. `monitors`는 (이름, 지금 배치).
-pub fn menu(hwnd: HWND, monitors: &[(String, Node)], paused: bool) -> Option<Command> {
+pub fn menu(hwnd: HWND, monitors: &[(String, Node)], handles: bool, paused: bool) -> Option<Command> {
     let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
     // SAFETY: 메뉴는 끝에서 해제하고, 하위 메뉴는 함께 해제된다.
     let id = unsafe {
@@ -88,6 +90,7 @@ pub fn menu(hwnd: HWND, monitors: &[(String, Node)], paused: bool) -> Option<Com
             add(menu, MF_POPUP, sub as usize, name);
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        add(menu, check(handles), HANDLES, "창 사이 조절 막대");
         add(menu, check(paused), PAUSE, "잠시 멈춤");
         add(menu, check(startup::autostart()), AUTOSTART, "윈도우를 켤 때 자동 실행");
         if startup::is_admin() {
@@ -109,6 +112,7 @@ pub fn menu(hwnd: HWND, monitors: &[(String, Node)], paused: bool) -> Option<Com
     };
     Some(match id {
         EDIT => Command::Edit,
+        HANDLES => Command::Handles,
         PAUSE => Command::Pause,
         AUTOSTART => Command::Autostart,
         ADMIN => Command::Admin,

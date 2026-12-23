@@ -2,4 +2,5 @@
 pub mod config;
 pub mod drag;
 pub mod geometry;
+pub mod joint;
 pub mod layout;
