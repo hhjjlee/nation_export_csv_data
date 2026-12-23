@@ -40,3 +40,15 @@ data class ConvertTask(
         fun decode(text: String): ConvertTask = json.decodeFromString(serializer(), text)
     }
 }
+
+/** 변환을 몇 개까지 함께 할지와, 다음에 시작할 것 고르기. */
+object ConvertPlan {
+    const val MAX = 3
+    const val DEFAULT = 2
+
+    fun clamp(limit: Int) = limit.coerceIn(1, MAX)
+
+    /** 빈 자리만큼, 맡긴 순서대로. [running]: 지금 돌고 있는 번호(취소돼 멈추는 중인 것도 자리를 차지한다). */
+    fun next(tasks: List<ConvertTask>, running: Set<Long>, limit: Int): List<ConvertTask> =
+        tasks.filter { it.id !in running }.take((clamp(limit) - running.size).coerceAtLeast(0))
+}

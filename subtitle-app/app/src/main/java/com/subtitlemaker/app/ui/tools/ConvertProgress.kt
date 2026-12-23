@@ -52,19 +52,27 @@ fun ConvertBanner(onOpen: () -> Unit) {
     val tasks by queue.tasks.collectAsStateWithLifecycle()
     val progress by queue.progress.collectAsStateWithLifecycle()
     val detail by queue.detail.collectAsStateWithLifecycle()
-    val current = tasks.firstOrNull { it.id == progress?.first } ?: tasks.firstOrNull() ?: return
+    if (tasks.isEmpty()) return
+    val running = tasks.filter { it.id in progress }
+    val shown = running.ifEmpty { tasks.take(1) }
+    val waiting = tasks.size - running.size
     Card(onClick = onOpen, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(ConvertNotifications.title(current), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (tasks.size > 1) Text("대기 ${tasks.size - 1}개", style = MaterialTheme.typography.labelSmall)
+            if (running.size > 1 || waiting > 0) {
+                Text(
+                    (if (running.size > 1) "${running.size}개를 함께 변환하는 중" else "변환 중") + if (waiting > 0 && running.isNotEmpty()) " · 대기 ${waiting}개" else "",
+                    style = MaterialTheme.typography.labelMedium,
+                )
             }
-            val p = progress?.takeIf { it.first == current.id }?.second
-            if (p != null) ConvertProgressLines(p, detail) else Text("기다리는 중", style = MaterialTheme.typography.labelSmall)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("눌러서 도구 화면 열기", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
-                TextButton(onClick = { queue.cancel(current.id) }) { Text("취소") }
+            shown.forEach { t ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(ConvertNotifications.title(t), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { queue.cancel(t.id) }) { Text("취소") }
+                }
+                val p = progress[t.id]
+                if (p != null) ConvertProgressLines(p, detail[t.id]) else Text("기다리는 중", style = MaterialTheme.typography.labelSmall)
             }
+            Text("눌러서 도구 화면 열기", style = MaterialTheme.typography.labelSmall)
         }
     }
 }

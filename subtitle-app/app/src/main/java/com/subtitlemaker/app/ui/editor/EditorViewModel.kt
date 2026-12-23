@@ -142,7 +142,7 @@ class EditorViewModel(private val app: App, val jobId: Long) : ViewModel() {
         if (!needs) return@combine null
         val ready = PlayableCopies.existing(jobId) != null
         val task = tasks.firstOrNull { it.kind == ConvertKind.PLAYABLE && it.jobId == jobId }
-        PlayableState(ready, task != null, progress?.takeIf { task != null && it.first == task.id }?.second)
+        PlayableState(ready, task != null, task?.let { progress[it.id] })
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     fun makePlayable() {

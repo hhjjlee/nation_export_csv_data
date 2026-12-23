@@ -32,6 +32,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -47,10 +48,28 @@ class ConvertQueue(private val context: Context) {
 
     val tasks = MutableStateFlow(load())
 
-    /** 지금 하는 것(번호, 진행 0~1). */
-    val progress = MutableStateFlow<Pair<Long, Float>?>(null)
-    /** 지금 하는 것의 자세한 상태(단계·구간·속도·남은 시간). */
-    val detail = MutableStateFlow<ConvertDetail?>(null)
+    /** 지금 돌고 있는 것들: 번호 → 진행(0~1). 여러 개를 함께 할 수 있다. */
+    val progress = MutableStateFlow<Map<Long, Float>>(emptyMap())
+    /** 돌고 있는 것마다 자세한 상태(단계·구간·속도·남은 시간). */
+    val detail = MutableStateFlow<Map<Long, ConvertDetail>>(emptyMap())
+
+    private val prefs = context.getSharedPreferences("convert", Context.MODE_PRIVATE)
+    /** 함께 변환할 수(1~[ConvertPlan.MAX]). 바꾸면 돌고 있는 대기열에도 바로 반영된다. */
+    val parallel = MutableStateFlow(ConvertPlan.clamp(prefs.getInt("parallel", ConvertPlan.DEFAULT)))
+
+    fun setParallel(n: Int) {
+        val v = ConvertPlan.clamp(n)
+        parallel.value = v
+        prefs.edit().putInt("parallel", v).apply()
+    }
+
+    internal fun setProgress(id: Long, p: Float) = progress.update { it + (id to p) }
+    internal fun setDetail(id: Long, d: ConvertDetail) = detail.update { it + (id to d) }
+    internal fun clearRun(id: Long) {
+        progress.update { it - id }
+        detail.update { it - id }
+    }
+
     val results = MutableStateFlow<List<ConvertResult>>(emptyList())
     val events = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
@@ -116,43 +135,48 @@ class ConvertWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     override suspend fun doWork(): Result {
         val queue = applicationContext.app.converts
         try {
-            while (true) {
-                val task = queue.tasks.value.firstOrNull() ?: break
-                make(queue, task)
+            try {
+                setForeground(ConvertNotifications.foreground(applicationContext, "변환 준비 중", 0f, 0))
+            } catch (_: IllegalStateException) {
+                // 백그라운드에서는 포그라운드 시작이 막힐 수 있다. 그래도 한다.
+            }
+            coroutineScope {
+                val notify = launch {
+                    while (true) {
+                        delay(1000)
+                        ConvertNotifications.update(applicationContext, queue.tasks.value, queue.progress.value, queue.detail.value)
+                    }
+                }
+                // 설정한 수만큼 함께 돌린다. 하나가 끝나면 다음 것을 그 자리에 넣는다.
+                val running = HashMap<Long, kotlinx.coroutines.Job>()
+                while (true) {
+                    running.entries.removeAll { !it.value.isActive }
+                    ConvertPlan.next(queue.tasks.value, running.keys, queue.parallel.value).forEach { t ->
+                        queue.setProgress(t.id, 0f)
+                        running[t.id] = launch { make(queue, t) }
+                    }
+                    if (running.isEmpty()) break
+                    delay(300)
+                }
+                notify.cancel()
             }
         } finally {
-            queue.progress.value = null
+            queue.progress.value = emptyMap()
+            queue.detail.value = emptyMap()
             ConvertNotifications.clear(applicationContext)
         }
         return Result.success()
     }
 
     private suspend fun make(queue: ConvertQueue, task: ConvertTask) {
-        val title = ConvertNotifications.title(task)
-        queue.progress.value = task.id to 0f
-        try {
-            setForeground(ConvertNotifications.foreground(applicationContext, title, 0f, queue.tasks.value.size - 1))
-        } catch (_: IllegalStateException) {
-            // 백그라운드에서는 포그라운드 시작이 막힐 수 있다. 그래도 한다.
-        }
-        val outcome = coroutineScope {
-            val notify = launch {
-                queue.progress.collect { p ->
-                    if (p?.first == task.id) ConvertNotifications.update(applicationContext, title, p.second, queue.tasks.value.size - 1, queue.detail.value)
-                    delay(1000)
-                }
+        val outcome = try {
+            runCancellable(cancelled = { queue.tasks.first { list -> list.none { it.id == task.id } } }) {
+                run(task) { p -> queue.setProgress(task.id, p) }
             }
-            try {
-                runCancellable(cancelled = { queue.tasks.first { list -> list.none { it.id == task.id } } }) {
-                    run(task) { p -> queue.progress.value = task.id to p }
-                }
-            } finally {
-                notify.cancel()
-            }
+        } finally {
+            queue.cancel(task.id)
+            queue.clearRun(task.id)
         }
-        queue.cancel(task.id)
-        queue.progress.value = null
-        queue.detail.value = null
         val result = when (outcome) {
             is ExportOutcome.Done -> ConvertResult(task, outcome.value?.first, outcome.value?.second, null)
             is ExportOutcome.Failed -> ConvertResult(task, null, null, outcome.message)
@@ -186,10 +210,10 @@ class ConvertWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         fun elapsed() = System.currentTimeMillis() - started
         try {
             if (uri.scheme != "file") {
-                queue.detail.value = ConvertDetail(ConvertStage.COPY)
+                queue.setDetail(task.id, ConvertDetail(ConvertStage.COPY))
                 withContext(Dispatchers.IO) {
                     copyIn(uri, local) { p ->
-                        queue.detail.value = ConvertDetail(ConvertStage.COPY, elapsedMs = elapsed())
+                        queue.setDetail(task.id, ConvertDetail(ConvertStage.COPY, elapsedMs = elapsed()))
                         onProgress(p)
                     }
                 }
@@ -201,9 +225,9 @@ class ConvertWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 ConvertKind.AUDIO -> {
                     if (info.audio == null) throw IOException("이 파일에는 소리가 없어요.")
                     val f = task.audio ?: AudioFormat.MP3
-                    queue.detail.value = ConvertDetail(ConvertStage.CONVERT, durationUs = info.durationUs, elapsedMs = elapsed())
+                    queue.setDetail(task.id, ConvertDetail(ConvertStage.CONVERT, durationUs = info.durationUs, elapsedMs = elapsed()))
                     runner.convertAudio(local, out, info, f, task.fast, onProgress)
-                    queue.detail.value = ConvertDetail(ConvertStage.SAVE, elapsedMs = elapsed())
+                    queue.setDetail(task.id, ConvertDetail(ConvertStage.SAVE, elapsedMs = elapsed()))
                     withContext(Dispatchers.IO) { MediaSaver.save(ctx, out, outName, f.mime, MediaSaver.Kind.AUDIO) } to f.mime
                 }
                 else -> {
@@ -214,9 +238,9 @@ class ConvertWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                     val from = if (w > 0 && h > 0) "$w×$h" else null
                     val to = target?.let { "${it.first}×${it.second}" } ?: from
                     runner.convertVideo(local, out, info, VideoOptions(c, task.fast, up), { enc, n, all, snap ->
-                        queue.detail.value = ConvertDetail(ConvertStage.CONVERT, enc, n, all, info.durationUs, snap, elapsed(), info.video?.fps ?: 0.0, from, to)
+                        queue.setDetail(task.id, ConvertDetail(ConvertStage.CONVERT, enc, n, all, info.durationUs, snap, elapsed(), info.video?.fps ?: 0.0, from, to))
                     }, onProgress)
-                    queue.detail.value = ConvertDetail(ConvertStage.SAVE, elapsedMs = elapsed())
+                    queue.setDetail(task.id, ConvertDetail(ConvertStage.SAVE, elapsedMs = elapsed()))
                     withContext(Dispatchers.IO) { MediaSaver.save(ctx, out, outName, c.mime, MediaSaver.Kind.VIDEO) } to c.mime
                 }
             }
@@ -262,7 +286,7 @@ object ConvertNotifications {
         ConvertKind.VIDEO -> "${(t.container ?: VideoContainer.MP4).ext.uppercase()}로 바꾸는 중"
     } + " · " + t.name
 
-    private fun build(context: Context, title: String, progress: Float, waiting: Int, detail: ConvertDetail? = null): Notification {
+    private fun build(context: Context, title: String, progress: Float, waiting: Int, detail: ConvertDetail? = null, extra: List<String> = emptyList()): Notification {
         val percent = (progress * 100).toInt().coerceIn(0, 100)
         val open = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
             PendingIntent.getActivity(context, ID, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -273,7 +297,7 @@ object ConvertNotifications {
             .setContentTitle(title)
             .setContentText(line)
             // 알림을 펼치면 구간·속도·남은 시간까지 보인다.
-            .apply { if (detail != null) setStyle(NotificationCompat.BigTextStyle().bigText((listOf(line) + detail.lines()).joinToString("\n"))) }
+            .apply { if (detail != null || extra.isNotEmpty()) setStyle(NotificationCompat.BigTextStyle().bigText((listOf(line) + detail?.lines().orEmpty() + extra).joinToString("\n"))) }
             .setProgress(100, percent, percent == 0)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -290,9 +314,21 @@ object ConvertNotifications {
         }
     }
 
-    fun update(context: Context, title: String, progress: Float, waiting: Int, detail: ConvertDetail? = null) {
+    /** 돌고 있는 것이 하나면 그것을 자세히, 여러 개면 평균 진행과 하나씩 한 줄로. */
+    fun update(context: Context, tasks: List<ConvertTask>, progress: Map<Long, Float>, details: Map<Long, ConvertDetail>) {
         if (!canNotify(context)) return
-        context.getSystemService(NotificationManager::class.java).notify(ID, build(context, title, progress, waiting, detail))
+        val running = tasks.filter { it.id in progress }
+        val first = running.firstOrNull() ?: return
+        val waiting = tasks.size - running.size
+        val n = if (running.size == 1) build(context, title(first), progress[first.id] ?: 0f, waiting, details[first.id])
+        else {
+            val average = running.map { progress[it.id] ?: 0f }.average().toFloat()
+            val lines = running.map { t ->
+                "${((progress[t.id] ?: 0f) * 100).toInt()}% · ${title(t)}" + (details[t.id]?.short()?.let { " · $it" } ?: "")
+            }
+            build(context, "동영상 ${running.size}개를 함께 변환하는 중", average, waiting, null, lines)
+        }
+        context.getSystemService(NotificationManager::class.java).notify(ID, n)
     }
 
     fun clear(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(ID)

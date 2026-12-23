@@ -77,6 +77,7 @@ fun ToolsScreen(onBack: () -> Unit, onOpenJobRename: () -> Unit, onOpenFolderRen
     val tasks by queue.tasks.collectAsStateWithLifecycle()
     val progress by queue.progress.collectAsStateWithLifecycle()
     val detail by queue.detail.collectAsStateWithLifecycle()
+    val parallel by queue.parallel.collectAsStateWithLifecycle()
     val results by queue.results.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -154,16 +155,27 @@ fun ToolsScreen(onBack: () -> Unit, onOpenJobRename: () -> Unit, onOpenFolderRen
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (tasks.isNotEmpty() || results.isNotEmpty()) {
+            run {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("변환 대기열", style = MaterialTheme.typography.titleSmall)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("함께 변환할 수", style = MaterialTheme.typography.bodySmall)
+                            Chips((1..com.subtitlemaker.app.convert.ConvertPlan.MAX).toList(), parallel, { "${it}개" }) { queue.setParallel(it) }
+                        }
+                        if (parallel > 1) {
+                            Text(
+                                "여러 개를 함께 하면 하나하나는 느려지고 휴대폰이 뜨거워질 수 있어요. 하드웨어 인코더가 모자라면 일부는 소프트웨어로 넘어가요(4K는 1~2개 추천).",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         tasks.forEach { t ->
-                            val p = progress?.takeIf { it.first == t.id }?.second
+                            val p = progress[t.id]
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(ConvertNotifications.title(t), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    if (p != null) ConvertProgressLines(p, detail)
+                                    if (p != null) ConvertProgressLines(p, detail[t.id])
                                     else Text("기다리는 중", style = MaterialTheme.typography.labelSmall)
                                 }
                                 TextButton(onClick = { queue.cancel(t.id) }) { Text("취소") }
