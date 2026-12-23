@@ -52,6 +52,13 @@ impl Overlay {
         Self { hwnd, shown: None }
     }
 
+    /// 처음 끌 때 늦게 나타나지 않도록 그리기 기능을 미리 불러 둔다.
+    pub fn warm_up(&self) {
+        if let Some(s) = Surface::new(8, 8) {
+            s.canvas().round(Rect::new(1, 1, 7, 7), 2.0, Some(argb(255, 0)), Some((1.0, argb(255, 0))));
+        }
+    }
+
     pub fn show(&mut self, monitor: &Monitor, zones: &[Rect], selection: &Selection) {
         if let Some(s) = &self.shown {
             if s.area == monitor.work && s.zones == zones && s.selected == selection.zones {

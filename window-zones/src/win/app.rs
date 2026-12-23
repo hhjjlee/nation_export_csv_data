@@ -477,6 +477,8 @@ pub fn run() {
         editor::open();
     }
 
+    with(|a| a.overlay.warm_up());
+
     // SAFETY: 표준 메시지 루프.
     unsafe {
         let mut m = MSG::default();

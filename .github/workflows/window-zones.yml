@@ -70,6 +70,12 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/download-artifact@v4
+      # 이 장비는 처음 로그인한 상태라 Microsoft 계정 안내가 전체 화면으로 떠서 마우스를 가로막는다.
+      - name: 첫 로그인 안내 닫기
+        run: |
+          Get-Process WWAHost -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 3
+          exit 0
       - name: 끌기 시험
         run: |
           (Get-CimInstance Win32_OperatingSystem).Caption

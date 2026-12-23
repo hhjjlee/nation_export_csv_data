@@ -363,8 +363,31 @@ mod windows {
 
         {
             let w = Window::new(WS_OVERLAPPEDWINDOW, home);
-            t.check("시험 환경: 마우스가 시험 창에 닿음", reachable(&w), String::new());
+            if !reachable(&w) {
+                println!("[실패] 시험 환경: 다른 창이 시험 창을 덮고 있어 마우스가 닿지 않음");
+                std::process::exit(2);
+            }
         }
+
+        // 막 켠 직후의 첫 끌기는 화면 표시가 늦을 수 있다. 그때도 놓은 자리로 가야 한다.
+        let mut missed = 0;
+        for i in 0..6 {
+            let app = App::start(&["--hidden"]);
+            let w = Window::new(WS_OVERLAPPEDWINDOW, home);
+            let (to, want) = if i % 2 == 0 { (in_right, right) } else { (in_left, left) };
+            let from = w.grip();
+            key(VK_SHIFT, true);
+            press(from);
+            for k in 1..=5 {
+                move_to(from.0 + (to.0 - from.0) * k / 5, from.1 + (to.1 - from.1) * k / 5);
+                ms(8);
+            }
+            release();
+            key(VK_SHIFT, false);
+            missed += !wait_for(1500, || w.visible().near(&want, 2)) as u32;
+            drop(app);
+        }
+        t.check("켠 직후 첫 끌기 6번", missed == 0, format!("빗나감 {missed}번"));
 
         let app = App::start(&["--hidden"]);
 
@@ -519,6 +542,15 @@ mod windows {
         unsafe { SetForegroundWindow(editor) };
         ms(500);
         shoot("편집창");
+        // 둥근 단추의 모서리 바깥은 배경이어야 한다.
+        let corner = unsafe {
+            let dc = GetDC(editor);
+            let at = |x: f32, y: f32| GetPixel(dc, (x * scale) as i32, (y * scale) as i32);
+            let pair = (at(24.0, 20.0), at(10.0, 10.0));
+            ReleaseDC(editor, dc);
+            pair
+        };
+        t.check("단추 모서리가 매끈함", corner.0 == corner.1, format!("{:06x} {:06x}", corner.0, corner.1));
         let click = |x: i32, y: i32| {
             let mut p = POINT { x: (x as f32 * scale) as i32, y: (y as f32 * scale) as i32 };
             unsafe { ClientToScreen(editor, &mut p) };
