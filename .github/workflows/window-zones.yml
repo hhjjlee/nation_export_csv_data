@@ -1,0 +1,92 @@
+name: 창맞춤 (Windows 11)
+
+on:
+  push:
+    paths:
+      - "window-zones/**"
+      - ".github/workflows/window-zones.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: window-zones-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # 실행 파일에 런타임을 포함해 다른 설치물이 필요 없게 한다.
+  RUSTFLAGS: -C target-feature=+crt-static
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: window-zones
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 계산 시험
+        run: cargo test --lib --release --target x86_64-pc-windows-msvc
+
+      - name: 빌드
+        run: |
+          cargo build --release --target x86_64-pc-windows-msvc --bins --tests
+          mkdir -p dist/program dist/test
+          cp target/x86_64-pc-windows-msvc/release/window-zones.exe "dist/program/창맞춤.exe"
+          cp README.md "dist/program/사용설명서.txt"
+          cp $(ls -t target/x86_64-pc-windows-msvc/release/deps/windows_drag-*.exe | head -1) dist/test/drag.exe
+          ls -lR dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 창맞춤
+          path: window-zones/dist/program
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drag-test
+          path: window-zones/dist/test
+          if-no-files-found: error
+
+  # 빌드한 실행 파일을 그대로 가져와 진짜 창을 마우스로 끌어 본다.
+  drag:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        # windows-11-arm은 실제 Windows 11이며 x64 프로그램을 에뮬레이션으로 돌린다.
+        os: [windows-11-arm, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@v4
+      - name: 끌기 시험
+        run: |
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          $env:ZONES_EXE = (Get-ChildItem -Recurse -Filter *.exe | Where-Object { $_.Name -ne 'drag.exe' }).FullName
+          $env:ZONES_SHOTS = "$PWD\shots"
+          & (Get-ChildItem -Recurse -Filter drag.exe).FullName
+          exit $LASTEXITCODE
+      - name: 화면 사진 변환
+        if: always()
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem shots\*.bmp | ForEach-Object {
+            $i = [Drawing.Image]::FromFile($_.FullName)
+            $i.Save([IO.Path]::ChangeExtension($_.FullName, 'png'), [Drawing.Imaging.ImageFormat]::Png)
+            $i.Dispose(); Remove-Item $_
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.os }}
+          path: shots
+          if-no-files-found: ignore

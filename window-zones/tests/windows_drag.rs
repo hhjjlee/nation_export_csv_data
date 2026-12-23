@@ -1,0 +1,519 @@
+//! 진짜 창을 진짜 마우스 입력으로 끌어 보는 시험. Windows에서만 돈다.
+//!
+//! 프로그램을 따로 띄우고, 시험용 창을 끌어 놓은 뒤 창의 실제 위치를 잰다.
+//! `ZONES_EXE`로 시험할 실행 파일을, `ZONES_SHOTS`로 화면 사진을 남길 폴더를 정할 수 있다.
+
+#[cfg(not(windows))]
+fn main() {}
+
+#[cfg(windows)]
+fn main() {
+    windows::main();
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::path::PathBuf;
+    use std::process::{Child, Command};
+    use std::ptr::{null, null_mut};
+    use std::sync::atomic::{AtomicI32, Ordering::SeqCst};
+    use std::sync::mpsc;
+    use std::thread::sleep;
+    use std::time::{Duration, Instant};
+    use window_zones::core::geometry::Rect;
+    use windows_sys::Win32::Foundation::*;
+    use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+    use windows_sys::Win32::Graphics::Gdi::*;
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::ProcessStatus::*;
+    use windows_sys::Win32::System::Threading::*;
+    use windows_sys::Win32::UI::HiDpi::*;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain([0]).collect()
+    }
+
+    fn ms(n: u64) {
+        sleep(Duration::from_millis(n));
+    }
+
+    /// 0보다 크면, 그 횟수만큼 창 크기를 뒤늦게 되돌리는 못된 앱 흉내를 낸다.
+    static STUBBORN: AtomicI32 = AtomicI32::new(0);
+
+    unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        match m {
+            WM_WINDOWPOSCHANGED if STUBBORN.load(SeqCst) > 0 && !KeyState::held() => {
+                SetTimer(h, 7, 25, None);
+            }
+            WM_TIMER if w == 7 => {
+                KillTimer(h, 7);
+                if STUBBORN.fetch_sub(1, SeqCst) > 0 {
+                    SetWindowPos(h, null_mut(), 0, 0, 500, 400, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                return 0;
+            }
+            _ => {}
+        }
+        DefWindowProcW(h, m, w, l)
+    }
+
+    struct KeyState;
+    impl KeyState {
+        fn held() -> bool {
+            unsafe { GetAsyncKeyState(VK_LBUTTON as i32) < 0 }
+        }
+    }
+
+    /// 자기 스레드에서 메시지를 처리하는 시험용 창
+    struct Window(HWND);
+
+    impl Window {
+        fn new(style: u32, r: Rect) -> Self {
+            let (tx, rx) = mpsc::channel::<usize>();
+            std::thread::spawn(move || unsafe {
+                let class = wide("ZonesTestWindow");
+                let wc = WNDCLASSW {
+                    lpfnWndProc: Some(proc),
+                    hInstance: GetModuleHandleW(null()),
+                    lpszClassName: class.as_ptr(),
+                    hbrBackground: (COLOR_WINDOW + 1) as usize as HBRUSH,
+                    hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+                    ..Default::default()
+                };
+                RegisterClassW(&wc);
+                let h = CreateWindowExW(
+                    WS_EX_TOPMOST,
+                    class.as_ptr(),
+                    wide("시험 창").as_ptr(),
+                    style | WS_VISIBLE,
+                    r.left,
+                    r.top,
+                    r.width(),
+                    r.height(),
+                    null_mut(),
+                    null_mut(),
+                    GetModuleHandleW(null()),
+                    null(),
+                );
+                tx.send(h as usize).unwrap();
+                let mut m = MSG::default();
+                while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
+                    DispatchMessageW(&m);
+                }
+            });
+            let h = Window(rx.recv().unwrap() as HWND);
+            unsafe { SetForegroundWindow(h.0) };
+            ms(250);
+            h
+        }
+
+        fn rect(&self) -> Rect {
+            unsafe {
+                let mut r = RECT::default();
+                GetWindowRect(self.0, &mut r);
+                Rect::new(r.left, r.top, r.right, r.bottom)
+            }
+        }
+
+        fn visible(&self) -> Rect {
+            unsafe {
+                let mut r = RECT::default();
+                let hr = DwmGetWindowAttribute(self.0, DWMWA_EXTENDED_FRAME_BOUNDS as u32, &mut r as *mut _ as *mut _, 16);
+                if hr != 0 || r.right <= r.left {
+                    return self.rect();
+                }
+                Rect::new(r.left, r.top, r.right, r.bottom)
+            }
+        }
+
+        /// 제목 표시줄에서 잡을 곳
+        fn grip(&self) -> (i32, i32) {
+            let v = self.visible();
+            (v.left + 120, v.top + 14)
+        }
+    }
+
+    impl Drop for Window {
+        fn drop(&mut self) {
+            unsafe { PostMessageW(self.0, WM_CLOSE, 0, 0) };
+            ms(150);
+        }
+    }
+
+    fn send(input: INPUT) {
+        assert_eq!(unsafe { SendInput(1, &input, size_of::<INPUT>() as i32) }, 1, "입력을 보내지 못함");
+    }
+
+    fn key(vk: u16, down: bool) {
+        let flags = if down { 0 } else { KEYEVENTF_KEYUP };
+        send(INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+        });
+        ms(30);
+    }
+
+    fn mouse(flags: u32, dx: i32, dy: i32) {
+        send(INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 { mi: MOUSEINPUT { dx, dy, mouseData: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+        });
+    }
+
+    fn move_to(x: i32, y: i32) {
+        unsafe {
+            let (l, t) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
+            let (w, h) = (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+            let n = |v: i32, s: i32, len: i32| (((v - s) as i64 * 65536 + 32768) / len as i64) as i32;
+            mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, n(x, l, w), n(y, t, h));
+        }
+    }
+
+    fn press((x, y): (i32, i32)) {
+        move_to(x, y);
+        ms(60);
+        mouse(MOUSEEVENTF_LEFTDOWN, 0, 0);
+        ms(60);
+    }
+
+    fn glide((x0, y0): (i32, i32), (x1, y1): (i32, i32)) {
+        for i in 1..=12 {
+            move_to(x0 + (x1 - x0) * i / 12, y0 + (y1 - y0) * i / 12);
+            ms(15);
+        }
+        ms(60);
+    }
+
+    fn release() {
+        mouse(MOUSEEVENTF_LEFTUP, 0, 0);
+    }
+
+    fn wait_for(limit: u64, mut f: impl FnMut() -> bool) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(limit) {
+            if f() {
+                return true;
+            }
+            ms(20);
+        }
+        f()
+    }
+
+    fn shoot(name: &str) {
+        let Some(dir) = std::env::var_os("ZONES_SHOTS") else { return };
+        std::fs::create_dir_all(&dir).unwrap();
+        unsafe {
+            let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            let screen = GetDC(null_mut());
+            let dc = CreateCompatibleDC(screen);
+            let bitmap = CreateCompatibleBitmap(screen, w, h);
+            SelectObject(dc, bitmap as _);
+            BitBlt(dc, 0, 0, w, h, screen, 0, 0, SRCCOPY | CAPTUREBLT);
+            let mut info = BITMAPINFO::default();
+            info.bmiHeader = BITMAPINFOHEADER {
+                biSize: 40,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            };
+            let mut bits = vec![0u8; (w * h * 4) as usize];
+            GetDIBits(dc, bitmap, 0, h as u32, bits.as_mut_ptr() as *mut _, &mut info, DIB_RGB_COLORS);
+            DeleteDC(dc);
+            DeleteObject(bitmap as _);
+            ReleaseDC(null_mut(), screen);
+            let mut out = b"BM".to_vec();
+            out.extend((54 + bits.len() as u32).to_le_bytes());
+            out.extend([0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0]);
+            out.extend(w.to_le_bytes());
+            out.extend((-h).to_le_bytes());
+            out.extend([1, 0, 32, 0]);
+            out.extend([0u8; 24]);
+            out.extend(bits);
+            std::fs::write(PathBuf::from(dir).join(format!("{name}.bmp")), out).unwrap();
+        }
+    }
+
+    struct App {
+        child: Child,
+        data: PathBuf,
+    }
+
+    impl App {
+        fn start(args: &[&str]) -> Self {
+            let exe = std::env::var("ZONES_EXE").unwrap_or(env!("CARGO_BIN_EXE_window-zones").into());
+            let data = std::env::temp_dir().join(format!("zones-test-{}", std::process::id()));
+            let child = Command::new(exe).args(args).env("WINDOW_ZONES_DATA", &data).spawn().unwrap();
+            let class = wide("WindowZones.Main");
+            assert!(wait_for(8000, || unsafe { !FindWindowW(class.as_ptr(), null()).is_null() }), "시작되지 않음");
+            ms(500);
+            App { child, data }
+        }
+
+        fn usage(&self) -> (f64, usize, usize) {
+            use std::os::windows::io::AsRawHandle;
+            let h = self.child.as_raw_handle() as HANDLE;
+            unsafe {
+                let mut t = [FILETIME::default(); 4];
+                let [a, b, k, u] = &mut t;
+                GetProcessTimes(h, a, b, k, u);
+                let n = |f: &FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
+                let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
+                GetProcessMemoryInfo(h, &mut m as *mut _ as *mut _, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32);
+                ((n(k) + n(u)) as f64 / 10_000.0, m.WorkingSetSize / 1024, m.PrivateUsage / 1024)
+            }
+        }
+    }
+
+    impl Drop for App {
+        fn drop(&mut self) {
+            unsafe {
+                PostMessageW(FindWindowW(wide("WindowZones.Main").as_ptr(), null()), WM_CLOSE, 0, 0);
+            }
+            if !wait_for(3000, || matches!(self.child.try_wait(), Ok(Some(_)))) {
+                let _ = self.child.kill();
+            }
+            if let Ok(log) = std::fs::read_to_string(self.data.join("기록.txt")) {
+                println!("--- 프로그램 기록\n{log}---");
+            }
+            let _ = std::fs::remove_dir_all(&self.data);
+        }
+    }
+
+    fn work_area() -> Rect {
+        let mut r = RECT::default();
+        unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r as *mut _ as *mut _, 0) };
+        Rect::new(r.left, r.top, r.right, r.bottom)
+    }
+
+    struct Report {
+        failed: u32,
+    }
+
+    impl Report {
+        fn check(&mut self, name: &str, ok: bool, detail: String) {
+            println!("[{}] {name}  {detail}", if ok { "통과" } else { "실패" });
+            self.failed += !ok as u32;
+        }
+
+        /// 창이 `want`에 자리 잡고 그대로 머무는지
+        fn lands(&mut self, name: &str, w: &Window, want: Rect) {
+            let start = Instant::now();
+            let ok = wait_for(2500, || w.visible().near(&want, 2));
+            let took = start.elapsed().as_millis();
+            ms(350);
+            let now = w.visible();
+            self.check(name, ok && now.near(&want, 2), format!("목표 {want:?} 실제 {now:?} ({took}ms)"));
+        }
+    }
+
+    pub fn main() {
+        unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let mut t = Report { failed: 0 };
+        let work = work_area();
+        let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
+        let gap = (8.0 * scale).round() as i32;
+        println!("작업 영역 {work:?}, 배율 {scale}, 모니터 {}대", unsafe { GetSystemMetrics(SM_CMONITORS) });
+
+        // 화면을 반으로 나눈 기본 배치에서 기대하는 자리
+        let mid = work.left + (work.width() + 1) / 2;
+        let left = Rect::new(work.left + gap, work.top + gap, mid - gap / 2, work.bottom - gap);
+        let right = Rect::new(mid + gap - gap / 2, work.top + gap, work.right - gap, work.bottom - gap);
+        let in_left = (work.left + work.width() / 4, work.top + work.height() / 2);
+        let in_right = (work.left + work.width() * 3 / 4, work.top + work.height() / 2);
+        let home = Rect::new(work.left + 200, work.top + 80, work.left + 700, work.top + 380);
+
+        let app = App::start(&["--hidden"]);
+
+        {
+            let w = Window::new(WS_OVERLAPPEDWINDOW, home);
+            key(VK_SHIFT, true);
+            press(w.grip());
+            glide(w.grip(), in_right);
+            shoot("끄는중");
+            release();
+            key(VK_SHIFT, false);
+            t.lands("Shift 누르고 끌기: 오른쪽 영역", &w, right);
+
+            press(w.grip());
+            glide(w.grip(), (in_left.0, in_left.1 - 60));
+            key(VK_SHIFT, true);
+            ms(60);
+            release();
+            key(VK_SHIFT, false);
+            t.lands("끌다가 Shift 누르기: 왼쪽 영역", &w, left);
+
+            let size = (w.rect().width(), w.rect().height());
+            press(w.grip());
+            glide(w.grip(), in_right);
+            release();
+            ms(500);
+            let r = w.rect();
+            let free = (r.width(), r.height()) == size && !w.visible().near(&right, 2);
+            t.check("Shift 없이 끌면 그대로", free, format!("{r:?}"));
+        }
+        {
+            let w = Window::new(WS_OVERLAPPEDWINDOW, home);
+            key(VK_SHIFT, true);
+            press(w.grip());
+            glide(w.grip(), (mid, in_left.1));
+            shoot("두영역합치기");
+            release();
+            key(VK_SHIFT, false);
+            t.lands("경계에 놓기: 두 영역 합치기", &w, left.union(&right));
+        }
+        {
+            let w = Window::new(WS_OVERLAPPEDWINDOW, home);
+            let v = w.visible();
+            let edge = (v.right - 1, (v.top + v.bottom) / 2);
+            key(VK_SHIFT, true);
+            press(edge);
+            glide(edge, (edge.0 + 150, edge.1));
+            release();
+            key(VK_SHIFT, false);
+            ms(500);
+            let n = w.visible();
+            let ok = n.left == v.left && n.top == v.top && n.right > v.right + 50 && n.bottom == v.bottom;
+            t.check("테두리로 크기만 바꿀 때는 끼어들지 않음", ok, format!("{v:?} → {n:?}"));
+        }
+        {
+            let w = Window::new(WS_OVERLAPPEDWINDOW, home);
+            let before = w.rect();
+            key(VK_SHIFT, true);
+            press(w.grip());
+            glide(w.grip(), in_right);
+            key(VK_ESCAPE, true);
+            key(VK_ESCAPE, false);
+            ms(150);
+            release();
+            key(VK_SHIFT, false);
+            ms(500);
+            t.check("Esc로 취소하면 제자리", w.rect() == before, format!("{before:?} → {:?}", w.rect()));
+        }
+        {
+            let w = Window::new(WS_OVERLAPPEDWINDOW, home);
+            unsafe { ShowWindowAsync(w.0, SW_MAXIMIZE) };
+            ms(600);
+            let grip = (work.left + work.width() / 3, work.top + 12);
+            key(VK_SHIFT, true);
+            press(grip);
+            glide(grip, in_left);
+            release();
+            key(VK_SHIFT, false);
+            t.lands("최대화된 창을 끌어내려 놓기", &w, left);
+        }
+        {
+            let w = Window::new(WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, home);
+            let (vw, vh) = (w.visible().width(), w.visible().height());
+            key(VK_SHIFT, true);
+            press(w.grip());
+            glide(w.grip(), in_right);
+            release();
+            key(VK_SHIFT, false);
+            let x = right.left + (right.width() - vw) / 2;
+            let y = right.top + (right.height() - vh) / 2;
+            t.lands("크기가 고정된 창은 가운데로", &w, Rect::new(x, y, x + vw, y + vh));
+        }
+        {
+            let w = Window::new(WS_OVERLAPPEDWINDOW, home);
+            key(VK_SHIFT, true);
+            press(w.grip());
+            glide(w.grip(), in_left);
+            STUBBORN.store(2, SeqCst);
+            release();
+            key(VK_SHIFT, false);
+            ms(600);
+            STUBBORN.store(0, SeqCst);
+            t.lands("앱이 크기를 되돌려도 다시 맞춤", &w, left);
+
+            // 작업 표시줄이 커진 것처럼 작업 영역을 줄였다가 되돌린다.
+            let mut smaller = RECT { left: work.left, top: work.top, right: work.right, bottom: work.bottom - 100 };
+            unsafe { SystemParametersInfoW(SPI_SETWORKAREA, 0, &mut smaller as *mut _ as *mut _, SPIF_SENDCHANGE) };
+            if work_area() != work {
+                let want = Rect::new(left.left, left.top, left.right, left.bottom - 100);
+                t.lands("작업 영역이 바뀌면 따라 맞춤", &w, want);
+            } else {
+                println!("[건너뜀] 작업 영역을 바꿀 수 없는 환경");
+            }
+            let mut back = RECT { left: work.left, top: work.top, right: work.right, bottom: work.bottom };
+            unsafe { SystemParametersInfoW(SPI_SETWORKAREA, 0, &mut back as *mut _ as *mut _, SPIF_SENDCHANGE) };
+            ms(1800);
+        }
+        {
+            // 여러 번 빠르게 옮겨도 매번 맞는지
+            let w = Window::new(WS_OVERLAPPEDWINDOW, home);
+            let mut missed = 0;
+            for i in 0..12 {
+                let (to, want) = if i % 2 == 0 { (in_right, right) } else { (in_left, left) };
+                key(VK_SHIFT, true);
+                press(w.grip());
+                let from = w.grip();
+                for k in 1..=4 {
+                    move_to(from.0 + (to.0 - from.0) * k / 4, from.1 + (to.1 - from.1) * k / 4);
+                    ms(8);
+                }
+                release();
+                key(VK_SHIFT, false);
+                missed += !wait_for(1500, || w.visible().near(&want, 2)) as u32;
+            }
+            t.check("빠르게 12번 연속 옮기기", missed == 0, format!("빗나감 {missed}번"));
+        }
+
+        let before = app.usage();
+        ms(5000);
+        let after = app.usage();
+        let cpu = after.0 - before.0;
+        t.check("쉬는 동안 CPU를 쓰지 않음", cpu < 1.0, format!("5초 동안 {cpu:.1}ms"));
+        println!("메모리: 작업 집합 {}KB, 전용 {}KB (편집 창을 열기 전)", after.1, after.2);
+        drop(app);
+
+        // 편집 창: 눌러 보고 결과가 저장되는지 확인한다.
+        let app = App::start(&[]);
+        let class = wide("WindowZones.Editor");
+        let find = || unsafe { FindWindowW(class.as_ptr(), null()) };
+        t.check("그냥 실행하면 편집 창이 열림", wait_for(3000, || !find().is_null()), String::new());
+        let editor = find();
+        unsafe { SetForegroundWindow(editor) };
+        ms(500);
+        shoot("편집창");
+        let click = |x: i32, y: i32| {
+            let mut p = POINT { x: (x as f32 * scale) as i32, y: (y as f32 * scale) as i32 };
+            unsafe { ClientToScreen(editor, &mut p) };
+            press((p.x, p.y));
+            release();
+            ms(200);
+        };
+        let saved = || std::fs::read_to_string(app.data.join("설정.json")).unwrap_or_default();
+        let zones = |s: &str| s.matches("\"zone\"").count();
+        click(182, 140); // 3등분
+        t.check("준비된 배치 고르기", zones(&saved()) == 3, saved().len().to_string());
+        click(470, 496); // 위아래로 나누기
+        t.check("영역 나누기", zones(&saved()) == 4, saved().len().to_string());
+        click(610, 496); // 지우기
+        t.check("영역 지우기", zones(&saved()) == 3, saved().len().to_string());
+        click(720, 496); // 되돌리기
+        t.check("되돌리기", zones(&saved()) == 4, saved().len().to_string());
+        click(210, 496); // 간격 +
+        t.check("간격 늘리기", saved().contains("\"gap\": 10"), String::new());
+        shoot("편집창_수정후");
+        let again = Command::new(std::env::var("ZONES_EXE").unwrap_or(env!("CARGO_BIN_EXE_window-zones").into()))
+            .env("WINDOW_ZONES_DATA", &app.data)
+            .spawn()
+            .unwrap()
+            .wait();
+        t.check("두 번 실행해도 하나만 남음", again.is_ok_and(|s| s.success()) && find() == editor, String::new());
+        key(VK_ESCAPE, true);
+        key(VK_ESCAPE, false);
+        t.check("Esc로 편집 창 닫기", wait_for(1500, || find().is_null()), String::new());
+        ms(500);
+        let m = app.usage();
+        println!("메모리: 작업 집합 {}KB, 전용 {}KB (편집 창을 닫은 뒤)", m.1, m.2);
+        drop(app);
+
+        println!("\n실패 {}건", t.failed);
+        std::process::exit(if t.failed == 0 { 0 } else { 1 });
+    }
+}

@@ -1,0 +1,124 @@
+//! 시계 옆 아이콘과 메뉴.
+use super::app::{MSG_TRAY, TRAY_ID};
+use super::startup;
+use super::util::{module, wide, APP_NAME};
+use crate::core::layout::{presets, Node};
+use std::ptr::null;
+use windows_sys::Win32::Foundation::{HWND, POINT};
+use windows_sys::Win32::UI::Shell::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+pub enum Command {
+    Edit,
+    Preset { monitor: usize, preset: usize },
+    Pause,
+    Autostart,
+    Admin,
+    Quit,
+}
+
+const EDIT: usize = 1;
+const PAUSE: usize = 2;
+const AUTOSTART: usize = 3;
+const ADMIN: usize = 4;
+const QUIT: usize = 5;
+const PRESET: usize = 1000;
+
+fn data(hwnd: HWND) -> NOTIFYICONDATAW {
+    NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: hwnd, uID: TRAY_ID, ..Default::default() }
+}
+
+fn copy(to: &mut [u16], text: &str) {
+    let last = to.len() - 1;
+    for (t, c) in to[..last].iter_mut().zip(text.encode_utf16()) {
+        *t = c;
+    }
+}
+
+pub fn icon(size: i32) -> HICON {
+    // 문자열 자리에 번호를 넣는 윈도우의 약속. 실행 파일에 들어 있는 1번 아이콘을 가리킨다.
+    let id = std::ptr::without_provenance(1);
+    // SAFETY: 번호로 찾으므로 포인터를 읽지 않는다.
+    unsafe { LoadImageW(module(), id, IMAGE_ICON, size, size, LR_SHARED) as HICON }
+}
+
+/// 아이콘을 등록한다. 작업 표시줄이 아직 준비되지 않았으면 false.
+pub fn add(hwnd: HWND, paused: bool) -> bool {
+    let mut d = data(hwnd);
+    d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    d.uCallbackMessage = MSG_TRAY;
+    // SAFETY: 구조체는 호출 동안 살아 있다.
+    unsafe {
+        d.hIcon = icon(GetSystemMetrics(SM_CXSMICON));
+        copy(&mut d.szTip, &if paused { format!("{APP_NAME} (멈춤)") } else { format!("{APP_NAME} · Shift 누르고 창 끌기") });
+        Shell_NotifyIconW(NIM_MODIFY, &d) != 0 || Shell_NotifyIconW(NIM_ADD, &d) != 0
+    }
+}
+
+pub fn remove(hwnd: HWND) {
+    // SAFETY: 등록되지 않았으면 실패만 돌려준다.
+    unsafe { Shell_NotifyIconW(NIM_DELETE, &data(hwnd)) };
+}
+
+pub fn notify(hwnd: HWND, title: &str, text: &str) {
+    let mut d = data(hwnd);
+    d.uFlags = NIF_INFO;
+    d.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
+    copy(&mut d.szInfoTitle, title);
+    copy(&mut d.szInfo, text);
+    // SAFETY: 구조체는 호출 동안 살아 있다.
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
+}
+
+/// 메뉴를 띄우고 고른 항목을 돌려준다. `monitors`는 (이름, 지금 배치).
+pub fn menu(hwnd: HWND, monitors: &[(String, Node)], paused: bool) -> Option<Command> {
+    let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
+    // SAFETY: 메뉴는 끝에서 해제하고, 하위 메뉴는 함께 해제된다.
+    let id = unsafe {
+        let menu = CreatePopupMenu();
+        let add = |m: HMENU, flags: u32, id: usize, text: &str| AppendMenuW(m, MF_STRING | flags, id, wide(text).as_ptr());
+        add(menu, 0, EDIT, "영역 편집");
+        SetMenuDefaultItem(menu, EDIT as u32, 0);
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        for (m, (name, layout)) in monitors.iter().enumerate() {
+            let sub = CreatePopupMenu();
+            for (p, (label, node)) in presets().iter().enumerate() {
+                add(sub, check(node == layout), PRESET + m * 100 + p, label);
+            }
+            add(menu, MF_POPUP, sub as usize, name);
+        }
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        add(menu, check(paused), PAUSE, "잠시 멈춤");
+        add(menu, check(startup::autostart()), AUTOSTART, "윈도우를 켤 때 자동 실행");
+        if startup::is_admin() {
+            add(menu, MF_GRAYED, ADMIN, "관리자 권한으로 실행 중");
+        } else {
+            add(menu, 0, ADMIN, "관리자 권한으로 다시 시작");
+        }
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        add(menu, 0, QUIT, "끝내기");
+
+        let mut p = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut p);
+        // 이 두 줄이 없으면 바깥을 눌러도 메뉴가 닫히지 않는다.
+        SetForegroundWindow(hwnd);
+        let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, p.x, p.y, 0, hwnd, null());
+        PostMessageW(hwnd, WM_NULL, 0, 0);
+        DestroyMenu(menu);
+        id as usize
+    };
+    Some(match id {
+        EDIT => Command::Edit,
+        PAUSE => Command::Pause,
+        AUTOSTART => Command::Autostart,
+        ADMIN => Command::Admin,
+        QUIT => Command::Quit,
+        id if id >= PRESET => Command::Preset { monitor: (id - PRESET) / 100, preset: (id - PRESET) % 100 },
+        _ => return None,
+    })
+}
+
+pub fn alert(owner: HWND, text: &str) {
+    // SAFETY: 문자열은 호출이 끝날 때까지 살아 있다.
+    unsafe { MessageBoxW(owner, wide(text).as_ptr(), wide(APP_NAME).as_ptr(), MB_OK | MB_ICONINFORMATION) };
+}
