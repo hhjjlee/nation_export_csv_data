@@ -7,6 +7,9 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// 소리 꺼내기용 작은 FFmpeg(소리만). 저장소 밖(.ffmpeg-android, git에 넣지 않음)에 한 번 만들어 두고 다시 쓴다.
+val ffmpegDir = rootProject.layout.projectDirectory.dir(".ffmpeg-android")
+
 android {
     namespace = "com.subtitlemaker.app"
     compileSdk {
@@ -19,8 +22,10 @@ android {
         applicationId = "com.subtitlemaker.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 31
+        versionName = "1.0.30"
+        // 앱 이름(홈 화면·앱 안 제목): "동영상자막생성기-v" + 버전. 버전을 올리면 이름도 함께 바뀐다.
+        resValue("string", "app_name", "동영상자막생성기-v$versionName")
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -32,6 +37,15 @@ android {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
             version = "4.1.2"
+        }
+    }
+
+    defaultConfig {
+        externalNativeBuild {
+            cmake {
+                // 소리 꺼내기용 FFmpeg(buildFfmpeg 작업이 만든다).
+                arguments += "-DFFAUDIO_DIR=${ffmpegDir.asFile.absolutePath}"
+            }
         }
     }
 
@@ -55,6 +69,13 @@ android {
         }
     }
 
+    // ffmpeg 프로그램을 실행하려면 네이티브 라이브러리가 설치 때 파일로 풀려 있어야 한다.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -62,6 +83,8 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
+        resValues = true
     }
 
     packaging {
@@ -82,6 +105,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":core"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -111,3 +135,31 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
 }
+
+// FFmpeg 소스를 내려받아(SHA-256 확인) arm64 정적 라이브러리로 만든다. 이미 있으면 바로 끝난다.
+val buildFfmpeg by tasks.registering(Exec::class) {
+    val script = file("src/main/cpp/ffaudio/build-ffmpeg.sh")
+    val sdkDir = androidComponents.sdkComponents.sdkDirectory
+    val ndkVersion = android.ndkVersion
+    val out = ffmpegDir.dir("arm64-v8a").asFile
+    inputs.file(script)
+    inputs.file(file("src/main/cpp/ffaudio/ffbinder.c"))
+    outputs.dir(out)
+    executable = "bash"
+    doFirst {
+        args(script.absolutePath, sdkDir.get().asFile.resolve("ndk/$ndkVersion").absolutePath, out.absolutePath)
+    }
+}
+// FFmpeg 공유 라이브러리와 ffmpeg 프로그램(libffmpeg.so)을 앱의 네이티브 라이브러리로 넣는다.
+val ffmpegJniLibs = layout.buildDirectory.dir("generated/ffmpegJniLibs")
+val copyFfmpegLibs by tasks.registering(Sync::class) {
+    dependsOn(buildFfmpeg)
+    val src = ffmpegDir.dir("arm64-v8a").asFile
+    from(File(src, "lib")) { include("*.so") }
+    from(File(src, "bin/ffmpeg")) { rename { "libffmpeg.so" } }
+    into(ffmpegJniLibs.map { it.dir("arm64-v8a") })
+}
+android.sourceSets.getByName("main").jniLibs.directories.add(ffmpegJniLibs.get().asFile.absolutePath)
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach { dependsOn(copyFfmpegLibs) }
+tasks.matching { it.name.startsWith("configureCMake") || it.name.startsWith("buildCMake") || it.name.startsWith("generateJsonModel") }
+    .configureEach { dependsOn(buildFfmpeg) }
