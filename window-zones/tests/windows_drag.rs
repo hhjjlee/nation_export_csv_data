@@ -285,6 +285,39 @@ mod windows {
         }
     }
 
+    fn describe(h: HWND) -> String {
+        unsafe {
+            let (mut class, mut title, mut path, mut pid, mut size) = ([0u16; 128], [0u16; 128], [0u16; 260], 0, 260);
+            GetClassNameW(h, class.as_mut_ptr(), 128);
+            GetWindowTextW(h, title.as_mut_ptr(), 128);
+            GetWindowThreadProcessId(h, &mut pid);
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut size);
+            CloseHandle(process);
+            let mut r = RECT::default();
+            GetWindowRect(h, &mut r);
+            let s = |b: &[u16]| String::from_utf16_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())]);
+            let at = (r.left, r.top, r.right, r.bottom);
+            format!("{} '{}' {} {at:?}", s(&class), s(&title), s(&path))
+        }
+    }
+
+    /// 시험 창에 마우스가 닿는지 먼저 확인한다. 다른 창이 덮고 있으면 무엇인지 알려 준다.
+    fn reachable(w: &Window) -> bool {
+        let (x, y) = w.grip();
+        move_to(x, y);
+        ms(100);
+        unsafe {
+            let mut c = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut c);
+            let under = GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT);
+            println!("커서 목표 {:?} 실제 {:?}", (x, y), (c.x, c.y));
+            println!("커서 아래 창: {}", describe(under));
+            println!("맨 앞 창: {}", describe(GetForegroundWindow()));
+            under == w.0 && (c.x - x).abs() <= 1 && (c.y - y).abs() <= 1
+        }
+    }
+
     fn work_area() -> Rect {
         let mut r = RECT::default();
         unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r as *mut _ as *mut _, 0) };
@@ -327,6 +360,11 @@ mod windows {
         let in_left = (work.left + work.width() / 4, work.top + work.height() / 2);
         let in_right = (work.left + work.width() * 3 / 4, work.top + work.height() / 2);
         let home = Rect::new(work.left + 200, work.top + 80, work.left + 700, work.top + 380);
+
+        {
+            let w = Window::new(WS_OVERLAPPEDWINDOW, home);
+            t.check("시험 환경: 마우스가 시험 창에 닿음", reachable(&w), String::new());
+        }
 
         let app = App::start(&["--hidden"]);
 
