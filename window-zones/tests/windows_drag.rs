@@ -205,12 +205,13 @@ mod windows {
         let Some(dir) = std::env::var_os("ZONES_SHOTS") else { return };
         std::fs::create_dir_all(&dir).unwrap();
         unsafe {
-            let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            let (x, y) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
+            let (w, h) = (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
             let screen = GetDC(null_mut());
             let dc = CreateCompatibleDC(screen);
             let bitmap = CreateCompatibleBitmap(screen, w, h);
             SelectObject(dc, bitmap as _);
-            BitBlt(dc, 0, 0, w, h, screen, 0, 0, SRCCOPY | CAPTUREBLT);
+            BitBlt(dc, 0, 0, w, h, screen, x, y, SRCCOPY | CAPTUREBLT);
             let mut info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: 40,
@@ -251,6 +252,9 @@ mod windows {
             let child = Command::new(exe).args(args).env("WINDOW_ZONES_DATA", &data).env("WINDOW_ZONES_TRACE", "1").spawn().unwrap();
             let class = wide("WindowZones.Main");
             assert!(wait_for(8000, || unsafe { !FindWindowW(class.as_ptr(), null()).is_null() }), "시작되지 않음");
+            // 시작 작업을 마치고 메시지를 기다리기 시작할 때까지
+            use std::os::windows::io::AsRawHandle;
+            unsafe { WaitForInputIdle(child.as_raw_handle() as HANDLE, 8000) };
             ms(500);
             App { child, data }
         }
@@ -404,12 +408,59 @@ mod windows {
         }
     }
 
+    /// 마우스로 창을 끌 수 없는 환경(Wine)에서 이동 알림과 창 움직임을 흉내 내어 모니터 사이 이동을 확인한다.
+    fn simulated(work: Rect, scale: f32) -> u32 {
+        use windows_sys::Win32::UI::Accessibility::NotifyWinEvent;
+        let mut t = Report { failed: 0 };
+        let mut areas = vec![(work, scale)];
+        areas.extend(other_monitors());
+        println!("모니터별 작업 영역: {areas:?}");
+        let app = App::start(&["--hidden"]);
+        let w = Window::new(WS_OVERLAPPEDWINDOW, Rect::new(work.left + 200, work.top + 80, work.left + 700, work.top + 380));
+        for round in 0..2 {
+            for (i, &(area, s)) in areas.iter().enumerate() {
+                let (first, second) = halves(area, s);
+                for (k, want) in [first, second].into_iter().enumerate() {
+                    let (r, from) = (w.rect(), w.grip());
+                    let to = ((want.left + want.right) / 2, (want.top + want.bottom) / 2);
+                    key(VK_SHIFT, true);
+                    move_to(from.0, from.1);
+                    unsafe { NotifyWinEvent(EVENT_SYSTEM_MOVESIZESTART, w.0, OBJID_WINDOW, 0) };
+                    for n in 1..=8 {
+                        let (dx, dy) = ((to.0 - from.0) * n / 8, (to.1 - from.1) * n / 8);
+                        move_to(from.0 + dx, from.1 + dy);
+                        let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+                        unsafe { SetWindowPos(w.0, null_mut(), r.left + dx, r.top + dy, 0, 0, flags) };
+                        // Wine은 실제 키보드와 맞춘다며 보낸 Shift를 지워서 계속 다시 누른다.
+                        key(VK_SHIFT, true);
+                    }
+                    ms(80);
+                    key(VK_SHIFT, true);
+                    shoot(&format!("모니터{}_{}", i + 1, k + 1));
+                    unsafe { NotifyWinEvent(EVENT_SYSTEM_MOVESIZEEND, w.0, OBJID_WINDOW, 0) };
+                    key(VK_SHIFT, false);
+                    let before = t.failed;
+                    t.lands(&format!("{}바퀴: 모니터 {}의 영역 {}", round + 1, i + 1, k + 1), &w, want);
+                    if t.failed > before {
+                        app.explain(&w, want);
+                    }
+                }
+            }
+        }
+        drop(app);
+        t.failed
+    }
+
     pub fn main() {
         unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         let mut t = Report { failed: 0 };
         let work = work_area();
         let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
         println!("작업 영역 {work:?}, 배율 {scale}, 모니터 {}대", unsafe { GetSystemMetrics(SM_CMONITORS) });
+
+        if std::env::var_os("ZONES_SIMULATE").is_some() {
+            std::process::exit((simulated(work, scale) != 0) as i32);
+        }
 
         // 화면을 반으로 나눈 기본 배치에서 기대하는 자리
         let mid = work.left + (work.width() + 1) / 2;
@@ -465,10 +516,19 @@ mod windows {
 
         {
             let w = Window::new(WS_OVERLAPPEDWINDOW, home);
+            let spot = || unsafe {
+                let dc = GetDC(null_mut());
+                let color = GetPixel(dc, right.left + 30, right.bottom - 30);
+                ReleaseDC(null_mut(), dc);
+                color
+            };
+            let before = spot();
             key(VK_SHIFT, true);
             press(w.grip());
             glide(w.grip(), in_right);
             shoot("끄는중");
+            let during = spot();
+            t.check("끄는 동안 영역이 화면에 보임", before != during, format!("{before:06x} → {during:06x}"));
             release();
             key(VK_SHIFT, false);
             t.lands("Shift 누르고 끌기: 오른쪽 영역", &w, right);

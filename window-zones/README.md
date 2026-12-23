@@ -33,8 +33,10 @@
 
 ```
 cargo test --lib                                   # 영역 계산 (리눅스에서도 가능)
-cargo build --release                              # Windows
-cargo test --release --test windows_drag           # 진짜 마우스로 끌어 보는 시험 (실행 중 마우스를 만지지 마세요)
+./build.sh                                         # 리눅스에서 창맞춤.exe 만들기 (dist/program)
+cargo test --release --test windows_drag           # Windows에서 진짜 마우스로 끌어 보는 시험 (실행 중 마우스를 만지지 마세요)
 ```
+
+`ZONES_SIMULATE=1`을 주면 마우스 대신 흉내 낸 이동으로 여러 모니터 사이 이동만 시험합니다.
 
 설계는 `docs/superpowers/specs/2026-12-23-window-zones-design.md`에 있습니다.
