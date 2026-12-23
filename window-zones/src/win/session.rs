@@ -1,7 +1,7 @@
 //! 끌기 한 번의 상태.
 use super::monitors::{self, Monitor};
 use super::overlay::Overlay;
-use super::util::{cursor, key_down, window_rect};
+use super::util::{cursor, key_down, trace, window_rect};
 use crate::core::config::Config;
 use crate::core::drag::{classify, Motion};
 use crate::core::geometry::{Point, Rect};
@@ -33,8 +33,8 @@ pub struct Session {
     maximized: bool,
     motion: Option<Motion>,
     areas: Vec<Area>,
-    /// 마지막으로 영역을 화면에 보여 준 시각
-    shown_at: Option<Instant>,
+    /// Shift가 눌려 있는 것을 마지막으로 본 시각
+    shift_at: Option<Instant>,
 }
 
 /// 주로 쓰는 마우스 단추. 왼손잡이 설정이면 물리적으로는 오른쪽 단추다.
@@ -61,6 +61,9 @@ impl Session {
             }
             IsZoomed(hwnd) != 0
         };
+        // 빠르게 끌면 금세 달라지므로 다른 일보다 먼저 잰다.
+        let (start, start_cursor) = (window_rect(hwnd)?, cursor()?);
+        let shift_at = key_down(VK_SHIFT).then(Instant::now);
         let monitors = monitors::all();
         let connected = monitors::keys(&monitors);
         let areas = monitors
@@ -70,7 +73,7 @@ impl Session {
                 Area { zones: layout.zones(monitor.work, monitor.px(config.gap)), monitor }
             })
             .collect();
-        Some(Self { hwnd, start: window_rect(hwnd)?, start_cursor: cursor()?, maximized, motion: None, areas, shown_at: None })
+        Some(Self { hwnd, start, start_cursor, maximized, motion: None, areas, shift_at })
     }
 
     pub fn alive(&self) -> bool {
@@ -80,6 +83,9 @@ impl Session {
 
     /// 지금 상태에 맞춰 표시를 갱신한다.
     pub fn update(&mut self, overlay: &mut Overlay) {
+        if key_down(VK_SHIFT) {
+            self.shift_at = Some(Instant::now());
+        }
         if self.motion.is_none() {
             self.motion = window_rect(self.hwnd).and_then(|now| classify(self.start, now, self.maximized));
             if self.motion.is_none() && !drags_full_window() && cursor().is_some_and(|c| c != self.start_cursor) {
@@ -103,7 +109,8 @@ impl Session {
         let Some((i, selection)) = self.under_cursor() else { return };
         let area = &self.areas[i];
         overlay.show(&area.monitor, &area.zones, &selection);
-        self.shown_at = Some(Instant::now());
+        // 처음 그릴 때 오래 걸렸더라도 그사이 Shift를 뗀 것으로 보지 않는다.
+        self.shift_at = Some(Instant::now());
     }
 
     fn under_cursor(&self) -> Option<(usize, Selection)> {
@@ -116,8 +123,12 @@ impl Session {
     pub fn finish(mut self, overlay: &mut Overlay) -> Option<Target> {
         // 단추를 누른 채 끝났다면 Esc로 취소한 것이다.
         let cancelled = button_down();
-        let wanted = key_down(VK_SHIFT) || self.shown_at.is_some_and(|t| t.elapsed() <= RELEASE_GRACE);
+        let wanted = key_down(VK_SHIFT) || self.shift_at.is_some_and(|t| t.elapsed() <= RELEASE_GRACE);
         overlay.hide();
+        trace(|| {
+            let (ago, now) = (self.shift_at.map(|t| t.elapsed()), window_rect(self.hwnd));
+            format!("끝: 취소 {cancelled} Shift {wanted} ({ago:?} 전) {:?} 시작 {:?} 지금 {now:?}", self.motion, self.start)
+        });
         if cancelled || !wanted {
             return None;
         }

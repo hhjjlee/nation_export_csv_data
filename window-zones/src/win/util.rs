@@ -100,6 +100,15 @@ pub fn log(message: &str) {
     }
 }
 
+/// 자동 시험에서만 남기는 자세한 기록.
+pub fn trace(message: impl FnOnce() -> String) {
+    if std::env::var_os("WINDOW_ZONES_TRACE").is_some() {
+        // SAFETY: 인자가 없다.
+        let tick = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() };
+        log(&format!("[{tick}] {}", message()));
+    }
+}
+
 pub fn module() -> windows_sys::Win32::Foundation::HINSTANCE {
     // SAFETY: 이름이 없으면 자기 자신의 모듈을 돌려준다.
     unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(null()) }

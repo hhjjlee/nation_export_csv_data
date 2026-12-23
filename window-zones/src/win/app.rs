@@ -5,7 +5,7 @@ use super::place::{fits, Placer};
 use super::session::Session;
 use super::startup::{self, ARG_HIDDEN, ARG_TAKEOVER};
 use super::tray::{self, Command};
-use super::util::{data_dir, log, module, wide, APP_NAME};
+use super::util::{data_dir, log, module, trace, wide, APP_NAME};
 use super::{editor, monitors::keys};
 use crate::core::config::Config;
 use crate::core::layout::{presets, rect_of};
@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::OnceLock;
+use std::time::Instant;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
@@ -106,7 +107,9 @@ impl App {
         }
         // 이 창을 맞추던 중이었다면 사용자의 손을 따른다.
         self.placer.cancel(hwnd);
+        let clock = Instant::now();
         self.session = Session::begin(hwnd, &self.config);
+        trace(|| format!("시작: 준비에 {:?}", clock.elapsed()));
         if self.session.is_some() {
             self.timer(TIMER_DRAG, 15);
         }
@@ -302,11 +305,12 @@ fn msg_taskbar() -> u32 {
 }
 
 /// 창 이동의 시작과 끝만 알려 준다. 여기서는 큐에 넣기만 한다.
-unsafe extern "system" fn on_move(_: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _: u32, _: u32) {
+unsafe extern "system" fn on_move(_: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _: u32, time: u32) {
     if object != OBJID_WINDOW || child != 0 {
         return;
     }
     let message = if event == EVENT_SYSTEM_MOVESIZESTART { MSG_MOVE_START } else { MSG_MOVE_END };
+    trace(|| format!("알림 {event}: 발생 {time}"));
     PostMessageW(FindWindowW(wide(CLASS).as_ptr(), null()), message, hwnd as usize, 0);
 }
 

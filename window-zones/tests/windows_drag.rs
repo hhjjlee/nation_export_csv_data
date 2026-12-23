@@ -248,11 +248,21 @@ mod windows {
         fn start(args: &[&str]) -> Self {
             let exe = std::env::var("ZONES_EXE").unwrap_or(env!("CARGO_BIN_EXE_window-zones").into());
             let data = std::env::temp_dir().join(format!("zones-test-{}", std::process::id()));
-            let child = Command::new(exe).args(args).env("WINDOW_ZONES_DATA", &data).spawn().unwrap();
+            let child = Command::new(exe).args(args).env("WINDOW_ZONES_DATA", &data).env("WINDOW_ZONES_TRACE", "1").spawn().unwrap();
             let class = wide("WindowZones.Main");
             assert!(wait_for(8000, || unsafe { !FindWindowW(class.as_ptr(), null()).is_null() }), "시작되지 않음");
             ms(500);
             App { child, data }
+        }
+
+        /// 빗나갔을 때 프로그램이 남긴 기록의 끝부분을 보여 준다.
+        fn explain(&self, w: &Window, want: Rect) {
+            println!("맞추지 못함: 목표 {want:?} 실제 {:?}", w.visible());
+            let log = std::fs::read_to_string(self.data.join("기록.txt")).unwrap_or_default();
+            let lines: Vec<&str> = log.lines().collect();
+            for line in &lines[lines.len().saturating_sub(6)..] {
+                println!("    {line}");
+            }
         }
 
         fn usage(&self) -> (f64, usize, usize) {
@@ -277,9 +287,6 @@ mod windows {
             }
             if !wait_for(3000, || matches!(self.child.try_wait(), Ok(Some(_)))) {
                 let _ = self.child.kill();
-            }
-            if let Ok(log) = std::fs::read_to_string(self.data.join("기록.txt")) {
-                println!("--- 프로그램 기록\n{log}---");
             }
             let _ = std::fs::remove_dir_all(&self.data);
         }
@@ -446,7 +453,10 @@ mod windows {
             }
             release();
             key(VK_SHIFT, false);
-            missed += !wait_for(1500, || w.visible().near(&want, 2)) as u32;
+            if !wait_for(1500, || w.visible().near(&want, 2)) {
+                missed += 1;
+                app.explain(&w, want);
+            }
             drop(app);
         }
         t.check("켠 직후 첫 끌기 6번", missed == 0, format!("빗나감 {missed}번"));
@@ -596,7 +606,7 @@ mod windows {
             // 여러 번 빠르게 옮겨도 매번 맞는지
             let w = Window::new(WS_OVERLAPPEDWINDOW, home);
             let mut missed = 0;
-            for i in 0..12 {
+            for i in 0..40 {
                 let (to, want) = if i % 2 == 0 { (in_right, right) } else { (in_left, left) };
                 key(VK_SHIFT, true);
                 press(w.grip());
@@ -607,9 +617,12 @@ mod windows {
                 }
                 release();
                 key(VK_SHIFT, false);
-                missed += !wait_for(1500, || w.visible().near(&want, 2)) as u32;
+                if !wait_for(1500, || w.visible().near(&want, 2)) {
+                    missed += 1;
+                    app.explain(&w, want);
+                }
             }
-            t.check("빠르게 12번 연속 옮기기", missed == 0, format!("빗나감 {missed}번"));
+            t.check("빠르게 40번 연속 옮기기", missed == 0, format!("빗나감 {missed}번"));
         }
 
         let before = app.usage();
