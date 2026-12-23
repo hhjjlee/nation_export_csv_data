@@ -211,13 +211,15 @@ mod windows {
             let bitmap = CreateCompatibleBitmap(screen, w, h);
             SelectObject(dc, bitmap as _);
             BitBlt(dc, 0, 0, w, h, screen, 0, 0, SRCCOPY | CAPTUREBLT);
-            let mut info = BITMAPINFO::default();
-            info.bmiHeader = BITMAPINFOHEADER {
-                biSize: 40,
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
+            let mut info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: 40,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..Default::default()
+                },
                 ..Default::default()
             };
             let mut bits = vec![0u8; (w * h * 4) as usize];

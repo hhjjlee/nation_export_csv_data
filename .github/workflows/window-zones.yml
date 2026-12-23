@@ -38,7 +38,7 @@ jobs:
           mkdir -p dist/program dist/test
           cp target/x86_64-pc-windows-msvc/release/window-zones.exe "dist/program/창맞춤.exe"
           cp README.md "dist/program/사용설명서.txt"
-          cp $(ls -t target/x86_64-pc-windows-msvc/release/deps/windows_drag-*.exe | head -1) dist/test/drag.exe
+          find target/x86_64-pc-windows-msvc/release -name 'windows_drag*.exe' | tee /dev/stderr | head -1 | xargs -I{} cp {} dist/test/drag.exe
           ls -lR dist
 
       - uses: actions/upload-artifact@v4
