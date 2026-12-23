@@ -324,6 +324,54 @@ mod windows {
         Rect::new(r.left, r.top, r.right, r.bottom)
     }
 
+    /// 주 모니터를 뺀 나머지의 작업 영역과 배율
+    fn other_monitors() -> Vec<(Rect, f32)> {
+        unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> i32 {
+            let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let (mut dpi, mut y) = (96, 96);
+            GetMonitorInfoW(m, &mut i);
+            GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dpi, &mut y);
+            if i.dwFlags & MONITORINFOF_PRIMARY == 0 {
+                let w = i.rcWork;
+                (*(out as *mut Vec<(Rect, f32)>)).push((Rect::new(w.left, w.top, w.right, w.bottom), dpi as f32 / 96.0));
+            }
+            1
+        }
+        let mut out = Vec::new();
+        unsafe { EnumDisplayMonitors(null_mut(), null(), Some(each), &mut out as *mut _ as LPARAM) };
+        out
+    }
+
+    /// 화면 해상도를 바꾼다. `None`이면 원래대로.
+    fn set_resolution(size: Option<(u32, u32)>) -> bool {
+        unsafe {
+            let Some((w, h)) = size else {
+                return ChangeDisplaySettingsW(null(), 0) == DISP_CHANGE_SUCCESSFUL;
+            };
+            let mode = DEVMODEW {
+                dmSize: size_of::<DEVMODEW>() as u16,
+                dmPelsWidth: w,
+                dmPelsHeight: h,
+                dmFields: DM_PELSWIDTH | DM_PELSHEIGHT,
+                ..Default::default()
+            };
+            ChangeDisplaySettingsW(&mode, CDS_FULLSCREEN) == DISP_CHANGE_SUCCESSFUL
+        }
+    }
+
+    fn halves(work: Rect, scale: f32) -> (Rect, Rect) {
+        let gap = (8.0 * scale).round() as i32;
+        let (near, far) = (gap / 2, gap - gap / 2);
+        let all = work.inset(gap);
+        if work.height() > work.width() {
+            let mid = work.top + (work.height() + 1) / 2;
+            (Rect { bottom: mid - near, ..all }, Rect { top: mid + far, ..all })
+        } else {
+            let mid = work.left + (work.width() + 1) / 2;
+            (Rect { right: mid - near, ..all }, Rect { left: mid + far, ..all })
+        }
+    }
+
     struct Report {
         failed: u32,
     }
@@ -336,8 +384,12 @@ mod windows {
 
         /// 창이 `want`에 자리 잡고 그대로 머무는지
         fn lands(&mut self, name: &str, w: &Window, want: Rect) {
+            self.lands_within(2500, name, w, want);
+        }
+
+        fn lands_within(&mut self, limit: u64, name: &str, w: &Window, want: Rect) {
             let start = Instant::now();
-            let ok = wait_for(2500, || w.visible().near(&want, 2));
+            let ok = wait_for(limit, || w.visible().near(&want, 2));
             let took = start.elapsed().as_millis();
             ms(350);
             let now = w.visible();
@@ -350,20 +402,30 @@ mod windows {
         let mut t = Report { failed: 0 };
         let work = work_area();
         let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
-        let gap = (8.0 * scale).round() as i32;
         println!("작업 영역 {work:?}, 배율 {scale}, 모니터 {}대", unsafe { GetSystemMetrics(SM_CMONITORS) });
 
         // 화면을 반으로 나눈 기본 배치에서 기대하는 자리
         let mid = work.left + (work.width() + 1) / 2;
-        let left = Rect::new(work.left + gap, work.top + gap, mid - gap / 2, work.bottom - gap);
-        let right = Rect::new(mid + gap - gap / 2, work.top + gap, work.right - gap, work.bottom - gap);
+        let (left, right) = halves(work, scale);
         let in_left = (work.left + work.width() / 4, work.top + work.height() / 2);
         let in_right = (work.left + work.width() * 3 / 4, work.top + work.height() / 2);
         let home = Rect::new(work.left + 200, work.top + 80, work.left + 700, work.top + 380);
 
         {
             let w = Window::new(WS_OVERLAPPEDWINDOW, home);
-            if !reachable(&w) {
+            // 시작 메뉴처럼 잠깐 떠 있는 창은 Esc로 닫고 다시 본다.
+            let mut ok = reachable(&w);
+            for _ in 0..5 {
+                if ok {
+                    break;
+                }
+                key(VK_ESCAPE, true);
+                key(VK_ESCAPE, false);
+                ms(1000);
+                unsafe { SetForegroundWindow(w.0) };
+                ok = reachable(&w);
+            }
+            if !ok {
                 println!("[실패] 시험 환경: 다른 창이 시험 창을 덮고 있어 마우스가 닿지 않음");
                 std::process::exit(2);
             }
@@ -492,18 +554,43 @@ mod windows {
             STUBBORN.store(0, SeqCst);
             t.lands("앱이 크기를 되돌려도 다시 맞춤", &w, left);
 
-            // 작업 표시줄이 커진 것처럼 작업 영역을 줄였다가 되돌린다.
-            let mut smaller = RECT { left: work.left, top: work.top, right: work.right, bottom: work.bottom - 100 };
-            unsafe { SystemParametersInfoW(SPI_SETWORKAREA, 0, &mut smaller as *mut _ as *mut _, SPIF_SENDCHANGE) };
-            if work_area() != work {
-                let want = Rect::new(left.left, left.top, left.right, left.bottom - 100);
-                t.lands("작업 영역이 바뀌면 따라 맞춤", &w, want);
+            // 모니터 구성이 바뀌었다가 돌아와도 맞춰 둔 창이 영역을 따라간다.
+            let full = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+            let sizes = [(1280, 720), (1280, 800), (800, 600), (1920, 1080)];
+            let changed = sizes.into_iter().find(|&(x, y)| (x as i32, y as i32) != full && set_resolution(Some((x, y))));
+            if let Some(size) = changed {
+                ms(800);
+                let now = work_area();
+                t.lands_within(4000, &format!("해상도를 {size:?}로 바꾸면 따라 맞춤"), &w, halves(now, scale).0);
+                set_resolution(None);
+                ms(800);
+                t.lands_within(4000, "해상도를 되돌리면 제자리로", &w, left);
             } else {
-                println!("[건너뜀] 작업 영역을 바꿀 수 없는 환경");
+                println!("[건너뜀] 해상도를 바꿀 수 없는 환경");
             }
-            let mut back = RECT { left: work.left, top: work.top, right: work.right, bottom: work.bottom };
-            unsafe { SystemParametersInfoW(SPI_SETWORKAREA, 0, &mut back as *mut _ as *mut _, SPIF_SENDCHANGE) };
-            ms(1800);
+        }
+        let others = other_monitors();
+        if others.is_empty() {
+            println!("[건너뜀] 모니터가 한 대뿐이라 모니터 사이 이동은 시험하지 않음");
+        }
+        for (i, (area, s)) in others.into_iter().enumerate() {
+            let w = Window::new(WS_OVERLAPPEDWINDOW, home);
+            let (first, second) = halves(area, s);
+            let center = |r: Rect| ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+            for (name, want) in [("첫", first), ("둘째", second), ("첫", first)] {
+                key(VK_SHIFT, true);
+                press(w.grip());
+                glide(w.grip(), center(want));
+                release();
+                key(VK_SHIFT, false);
+                t.lands(&format!("다른 모니터 {} (배율 {s})의 {name} 영역", i + 2), &w, want);
+            }
+            key(VK_SHIFT, true);
+            press(w.grip());
+            glide(w.grip(), in_right);
+            release();
+            key(VK_SHIFT, false);
+            t.lands("다시 주 모니터로", &w, right);
         }
         {
             // 여러 번 빠르게 옮겨도 매번 맞는지
