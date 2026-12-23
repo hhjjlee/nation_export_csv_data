@@ -64,7 +64,7 @@ class CutExporter(private val context: Context) {
             try {
                 // 자막은 그 결과 동영상 위의 시각으로(조각마다 따로면 조각 처음이 0초).
                 val subs = if (job.subtitles.isEmpty()) emptyList() else CutSubtitles.segments(group, job.subtitles)
-                saved += one(job.sources, group, name, Burn(subs, style)) { p -> onProgress(((base + share * p) / total).toFloat()) }
+                saved += one(job.sources, group, name, Burn(subs, style), job.look) { p -> onProgress(((base + share * p) / total).toFloat()) }
             } catch (e: Exception) {
                 if (saved.isEmpty() || e is kotlinx.coroutines.CancellationException) throw e
                 throw PartialFailure(saved.toList(), e)
@@ -78,17 +78,17 @@ class CutExporter(private val context: Context) {
     /** 입힐 자막. [segments]가 비면 자막 없이. */
     private class Burn(val segments: List<Segment>, val style: SubtitleStyle)
 
-    private suspend fun one(sources: List<CutSource>, clips: List<CutClip>, name: String, burn: Burn, onProgress: (Float) -> Unit): Uri {
+    private suspend fun one(sources: List<CutSource>, clips: List<CutClip>, name: String, burn: Burn, look: CutLook, onProgress: (Float) -> Unit): Uri {
         val out = File(context.cacheDir, "cut-${System.nanoTime()}.mp4")
         try {
             try {
-                withContext(Dispatchers.Main) { transform(sources, clips, burn, out, safe = false, onProgress) }
+                withContext(Dispatchers.Main) { transform(sources, clips, burn, look, out, safe = false, onProgress) }
             } catch (e: Failure) {
                 if (!BurnFailure.retrySafe(e.codeName)) throw IOException(BurnFailure.explain(e.codeName, e.detail, edit = true), e)
                 out.delete()
                 onProgress(0f)
                 try {
-                    withContext(Dispatchers.Main) { transform(sources, clips, burn, out, safe = true, onProgress) }
+                    withContext(Dispatchers.Main) { transform(sources, clips, burn, look, out, safe = true, onProgress) }
                 } catch (again: Failure) {
                     throw IOException(BurnFailure.explain(again.codeName, again.detail, retried = true, edit = true), again)
                 }
@@ -101,9 +101,11 @@ class CutExporter(private val context: Context) {
 
     private class Failure(val codeName: String, val detail: String?, cause: ExportException) : IOException(detail, cause)
 
-    private suspend fun transform(sources: List<CutSource>, clips: List<CutClip>, burn: Burn, out: File, safe: Boolean, onProgress: (Float) -> Unit) =
+    private suspend fun transform(sources: List<CutSource>, clips: List<CutClip>, burn: Burn, look: CutLook, out: File, safe: Boolean, onProgress: (Float) -> Unit) =
         suspendCancellableCoroutine { cont ->
-            val (w, h) = CutOutput.size(sources, clips, safe)
+            // 키우기는 결과 크기로(다시 만드는 안전 모드에서는 키우지 않는다). 색·선명도는 크기를 맞춘 뒤, 자막을 그리기 전에.
+            val (w, h) = CutOutput.size(sources, clips, safe, look)
+            val lookEffects = LookEffects.of(look)
             val typeface = if (burn.segments.isEmpty()) null else SubtitleTypefaces.of(context, burn.style)
             val items = clips.map { c ->
                 val media = MediaItem.Builder()
@@ -112,8 +114,7 @@ class CutExporter(private val context: Context) {
                     .build()
                 // 이어 붙인 동영상의 장면은 결과 동영상 위의 시각으로 들어오므로(앞 조각 길이만큼 밀려서),
                 // 자막도 결과 시각 그대로 찾는다. 크기를 맞춘 뒤 그 위에 그려 글자 크기가 조각마다 같다.
-                val effects = listOfNotNull<Effect>(
-                    Presentation.createForWidthAndHeight(w, h, Presentation.LAYOUT_SCALE_TO_FIT),
+                val effects = listOf<Effect>(Presentation.createForWidthAndHeight(w, h, Presentation.LAYOUT_SCALE_TO_FIT)) + lookEffects + listOfNotNull<Effect>(
                     if (burn.segments.isEmpty()) null
                     else OverlayEffect(listOf(SubtitleTextOverlay(burn.segments, SubtitleMode.SOURCE, burn.style, typeface))),
                 )

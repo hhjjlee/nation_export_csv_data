@@ -142,6 +142,7 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenCutt
     val context = LocalContext.current
     val vm: HomeViewModel = viewModel { HomeViewModel(context.app) }
     val jobs by vm.jobs.collectAsStateWithLifecycle()
+    val convertTasks by LocalContext.current.app.converts.tasks.collectAsStateWithLifecycle()
     val missingKey by vm.missingKey.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val burnIns by vm.burnIns.collectAsStateWithLifecycle()
@@ -417,6 +418,10 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenCutt
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             val full: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope) -> GridItemSpan = { GridItemSpan(it.maxLineSpan) }
+            // 변환·업스케일이 돌고 있으면 여기서도 진행 상태를 본다(알림을 내리지 않아도).
+            if (!selecting && convertTasks.isNotEmpty()) {
+                item(span = full) { com.subtitlemaker.app.ui.tools.ConvertBanner(onOpen = onOpenTools) }
+            }
             missingKey?.let { key ->
                 item(span = full) {
                     Card(

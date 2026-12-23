@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -44,6 +45,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -84,6 +86,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.subtitlemaker.app.app
 import com.subtitlemaker.app.cut.CutClip
+import com.subtitlemaker.app.cut.CutLook
+import com.subtitlemaker.app.cut.CutOutput
+import com.subtitlemaker.app.cut.LookEffects
 import com.subtitlemaker.app.cut.CutSave
 import com.subtitlemaker.app.cut.CutScheduler
 import com.subtitlemaker.app.cut.CutSort
@@ -103,6 +108,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** 첫 화면의 "동영상 편집": 여러 동영상을 골라 자르고(구간 지우기·나누기), 순서를 바꾸고, 이어서 저장한다. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun CutEditorScreen(projectId: Long?, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -121,6 +127,7 @@ fun CutEditorScreen(projectId: Long?, onBack: () -> Unit) {
     val subtitles by vm.subtitles.collectAsStateWithLifecycle()
     val subtitleJobs by vm.subtitleJobs.collectAsStateWithLifecycle()
     val subtitleStatus by vm.subtitleStatus.collectAsStateWithLifecycle()
+    val look by vm.look.collectAsStateWithLifecycle()
     val settings by context.app.settings.settings.collectAsStateWithLifecycle(initialValue = null)
     val snackbar = remember { SnackbarHostState() }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -152,8 +159,24 @@ fun CutEditorScreen(projectId: Long?, onBack: () -> Unit) {
     var playing by remember { mutableStateOf(false) }
     val total = CutTimeline.total(clips)
 
-    // 조각이 바뀌면 재생 목록을 다시 만들고, 보던 자리(결과 동영상 위의 시각)로 돌아간다.
-    LaunchedEffect(clips, sources) {
+    // 미리보기에 보일 화질(밝기·대비·채도·선명도). 막대를 움직이는 동안 매번 다시 만들지 않게 잠깐 기다렸다가 바꾼다.
+    var previewLook by remember { mutableStateOf(CutLook()) }
+    var appliedLook by remember { mutableStateOf(CutLook()) }
+    LaunchedEffect(look) {
+        delay(350)
+        previewLook = look.copy(upscale = null)
+    }
+
+    // 조각이나 화질이 바뀌면 재생 목록을 다시 만들고, 보던 자리(결과 동영상 위의 시각)로 돌아간다.
+    LaunchedEffect(clips, sources, previewLook) {
+        if (previewLook != appliedLook) {
+            // 효과는 재생기를 멈춘 뒤에 바꾼다(재생 중에 바꾸면 화면이 그대로인 기기가 있다).
+            val wasPlaying = player.isPlaying
+            player.stop()
+            runCatching { player.setVideoEffects(LookEffects.of(previewLook)) }
+            appliedLook = previewLook
+            player.playWhenReady = wasPlaying
+        }
         // 불러온 편집이면 처음 한 번은 지난번에 보던 자리로.
         val resume = if (clips.isNotEmpty()) vm.startPositionMs.value?.also { vm.startPositionMs.value = null } else null
         val keep = (resume ?: position).coerceAtMost(total)
@@ -324,7 +347,20 @@ fun CutEditorScreen(projectId: Long?, onBack: () -> Unit) {
                     PrimaryTabRow(selectedTabIndex = tab) {
                         Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("조각 ${clips.size}") })
                         Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("자막 ${shown.size}") })
+                        Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text(if (look.isDefault) "화질" else "화질 ●") })
                     }
+                }
+                if (tab == 2) {
+                    item {
+                        LookPanel(
+                            look = look,
+                            original = CutOutput.size(sources, clips),
+                            result = CutOutput.size(sources, clips, look = look),
+                            onChange = vm::setLook,
+                        )
+                    }
+                    item { Box(Modifier.padding(bottom = 16.dp)) }
+                    return@LazyColumn
                 }
                 if (tab == 1) {
                     item {
@@ -434,6 +470,9 @@ fun CutEditorScreen(projectId: Long?, onBack: () -> Unit) {
                             Switch(checked = burn, onCheckedChange = { burn = it })
                         }
                     }
+                    if (!look.isDefault) {
+                        Text("화질 손보기: ${look.summary()}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
                     SaveChoice("하나로 이어서 저장", "조각 ${clips.size}개를 차례로 이어 ${ToolText.length(total)}짜리 한 편으로 · ${customName?.let { SrtFileName.custom(it, null) } ?: if (rule != null) SrtFileName.cut(first, null, rule) else "CUT_…"}") {
                         askSave = false
                         vm.save(CutSave.JOIN, burn && shown.isNotEmpty(), customName)
@@ -453,6 +492,49 @@ fun CutEditorScreen(projectId: Long?, onBack: () -> Unit) {
             },
             confirmButton = { TextButton(onClick = { askSave = false }) { Text("취소") } },
         )
+    }
+}
+
+/** 화질 탭: 밝기·대비·채도·선명도 막대와 크기 키우기. 결과 전체에 적용된다. */
+@Composable
+private fun LookPanel(look: CutLook, original: Pair<Int, Int>, result: Pair<Int, Int>, onChange: (CutLook) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LookSlider("밝기", look.brightness, -100f..100f) { onChange(look.copy(brightness = it)) }
+        LookSlider("대비", look.contrast, -100f..100f) { onChange(look.copy(contrast = it)) }
+        LookSlider("채도", look.saturation, -100f..100f) { onChange(look.copy(saturation = it)) }
+        LookSlider("선명도", look.sharpness, 0f..100f) { onChange(look.copy(sharpness = it)) }
+        Text("크기 키우기 (업스케일)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf<Int?>(null, 1080, 1440, 2160).forEach { t ->
+                FilterChip(
+                    selected = look.upscale == t,
+                    onClick = { onChange(look.copy(upscale = t)) },
+                    label = { Text(when (t) { null -> "원래 크기"; 2160 -> "4K"; else -> "${t}p" }) },
+                )
+            }
+        }
+        Text(
+            if (result == original) "결과 크기 ${original.first}×${original.second}" + if (look.upscale != null) " (이미 이 크기 이상이라 그대로 둬요)" else ""
+            else "결과 크기 ${original.first}×${original.second} → ${result.first}×${result.second}",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Text(
+            "밝기·대비·채도·선명도는 위 미리보기에 바로 보이고, 크기 키우기는 저장할 때 적용돼요. 손본 화질은 결과 동영상 전체에 들어가요. " +
+                "4K는 휴대폰에 따라 만들지 못할 수 있고, 그때는 720p 이하로 다시 만들어요.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton(onClick = { onChange(CutLook()) }, enabled = !look.isDefault) { Text("처음 값으로") }
+    }
+}
+
+@Composable
+private fun LookSlider(label: String, value: Int, range: ClosedFloatingPointRange<Float>, onChange: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(52.dp))
+        Slider(value = value.toFloat(), onValueChange = { onChange(Math.round(it)) }, valueRange = range, modifier = Modifier.weight(1f))
+        Text(if (value > 0 && range.start < 0f) "+$value" else "$value", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(44.dp).padding(start = 8.dp))
+        TextButton(onClick = { onChange(0) }, enabled = value != 0) { Text("0") }
     }
 }
 

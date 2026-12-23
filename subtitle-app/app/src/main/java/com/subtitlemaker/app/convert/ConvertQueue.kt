@@ -49,8 +49,8 @@ class ConvertQueue(private val context: Context) {
 
     /** 지금 하는 것(번호, 진행 0~1). */
     val progress = MutableStateFlow<Pair<Long, Float>?>(null)
-    /** 지금 하는 것의 속도·남은 시간 한 줄. */
-    val status = MutableStateFlow<String?>(null)
+    /** 지금 하는 것의 자세한 상태(단계·구간·속도·남은 시간). */
+    val detail = MutableStateFlow<ConvertDetail?>(null)
     val results = MutableStateFlow<List<ConvertResult>>(emptyList())
     val events = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
@@ -138,7 +138,7 @@ class ConvertWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val outcome = coroutineScope {
             val notify = launch {
                 queue.progress.collect { p ->
-                    if (p?.first == task.id) ConvertNotifications.update(applicationContext, title, p.second, queue.tasks.value.size - 1, queue.status.value)
+                    if (p?.first == task.id) ConvertNotifications.update(applicationContext, title, p.second, queue.tasks.value.size - 1, queue.detail.value)
                     delay(1000)
                 }
             }
@@ -152,7 +152,7 @@ class ConvertWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         }
         queue.cancel(task.id)
         queue.progress.value = null
-        queue.status.value = null
+        queue.detail.value = null
         val result = when (outcome) {
             is ExportOutcome.Done -> ConvertResult(task, outcome.value?.first, outcome.value?.second, null)
             is ExportOutcome.Failed -> ConvertResult(task, null, null, outcome.message)
@@ -182,8 +182,18 @@ class ConvertWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val local = if (uri.scheme == "file") File(uri.path!!) else File(work, "in-${task.id}.$ext")
         val outName = task.outputName()
         val out = File(work, "out-${task.id}.${outName.substringAfterLast('.')}")
+        val started = System.currentTimeMillis()
+        fun elapsed() = System.currentTimeMillis() - started
         try {
-            if (uri.scheme != "file") withContext(Dispatchers.IO) { copyIn(uri, local, onProgress) }
+            if (uri.scheme != "file") {
+                queue.detail.value = ConvertDetail(ConvertStage.COPY)
+                withContext(Dispatchers.IO) {
+                    copyIn(uri, local) { p ->
+                        queue.detail.value = ConvertDetail(ConvertStage.COPY, elapsedMs = elapsed())
+                        onProgress(p)
+                    }
+                }
+            }
             onProgress(0f)
             val info = FfmpegAudio.probe(local) ?: throw IOException("파일을 읽지 못했어요(지원하지 않는 형식이거나 손상).")
             val runner = FfmpegRunner(ctx)
@@ -191,17 +201,22 @@ class ConvertWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 ConvertKind.AUDIO -> {
                     if (info.audio == null) throw IOException("이 파일에는 소리가 없어요.")
                     val f = task.audio ?: AudioFormat.MP3
+                    queue.detail.value = ConvertDetail(ConvertStage.CONVERT, durationUs = info.durationUs, elapsedMs = elapsed())
                     runner.convertAudio(local, out, info, f, task.fast, onProgress)
+                    queue.detail.value = ConvertDetail(ConvertStage.SAVE, elapsedMs = elapsed())
                     withContext(Dispatchers.IO) { MediaSaver.save(ctx, out, outName, f.mime, MediaSaver.Kind.AUDIO) } to f.mime
                 }
                 else -> {
                     val c = task.container ?: VideoContainer.MP4
                     val up = task.upscale
-                    if (up != null) {
-                        val (w, h) = info.video?.displaySize ?: (0 to 0)
-                        if (Upscale.size(w, h, up) == null) throw IOException("이미 ${minOf(w, h)}p라서 ${up}p로 키울 필요가 없어요.")
-                    }
-                    runner.convertVideo(local, out, info, VideoOptions(c, task.fast, up), { queue.status.value = it }, onProgress)
+                    val (w, h) = info.video?.displaySize ?: (0 to 0)
+                    val target = if (up != null) Upscale.size(w, h, up) ?: throw IOException("이미 ${minOf(w, h)}p라서 ${up}p로 키울 필요가 없어요.") else null
+                    val from = if (w > 0 && h > 0) "$w×$h" else null
+                    val to = target?.let { "${it.first}×${it.second}" } ?: from
+                    runner.convertVideo(local, out, info, VideoOptions(c, task.fast, up), { enc, n, all, snap ->
+                        queue.detail.value = ConvertDetail(ConvertStage.CONVERT, enc, n, all, info.durationUs, snap, elapsed(), info.video?.fps ?: 0.0, from, to)
+                    }, onProgress)
+                    queue.detail.value = ConvertDetail(ConvertStage.SAVE, elapsedMs = elapsed())
                     withContext(Dispatchers.IO) { MediaSaver.save(ctx, out, outName, c.mime, MediaSaver.Kind.VIDEO) } to c.mime
                 }
             }
@@ -247,15 +262,18 @@ object ConvertNotifications {
         ConvertKind.VIDEO -> "${(t.container ?: VideoContainer.MP4).ext.uppercase()}로 바꾸는 중"
     } + " · " + t.name
 
-    private fun build(context: Context, title: String, progress: Float, waiting: Int, status: String? = null): Notification {
+    private fun build(context: Context, title: String, progress: Float, waiting: Int, detail: ConvertDetail? = null): Notification {
         val percent = (progress * 100).toInt().coerceIn(0, 100)
         val open = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
             PendingIntent.getActivity(context, ID, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
+        val line = (if (percent > 0) "$percent%" else "준비 중") + (detail?.short()?.let { " · $it" } ?: "") + if (waiting > 0) " · 대기 ${waiting}개" else ""
         return NotificationCompat.Builder(context, Notifications.CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle(title)
-            .setContentText((if (percent > 0) "$percent%" else "준비 중") + (status?.let { " · $it" } ?: "") + if (waiting > 0) " · 대기 ${waiting}개" else "")
+            .setContentText(line)
+            // 알림을 펼치면 구간·속도·남은 시간까지 보인다.
+            .apply { if (detail != null) setStyle(NotificationCompat.BigTextStyle().bigText((listOf(line) + detail.lines()).joinToString("\n"))) }
             .setProgress(100, percent, percent == 0)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -272,9 +290,9 @@ object ConvertNotifications {
         }
     }
 
-    fun update(context: Context, title: String, progress: Float, waiting: Int, status: String? = null) {
+    fun update(context: Context, title: String, progress: Float, waiting: Int, detail: ConvertDetail? = null) {
         if (!canNotify(context)) return
-        context.getSystemService(NotificationManager::class.java).notify(ID, build(context, title, progress, waiting, status))
+        context.getSystemService(NotificationManager::class.java).notify(ID, build(context, title, progress, waiting, detail))
     }
 
     fun clear(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(ID)

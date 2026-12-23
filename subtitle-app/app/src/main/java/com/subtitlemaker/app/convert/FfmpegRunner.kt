@@ -26,12 +26,12 @@ class FfmpegRunner(private val context: Context) {
 
     val available: Boolean get() = binary.canExecute() || binary.isFile
 
-    /** [onStatus]: "1초에 3.3장 · 약 20분 남음" 같은 한 줄. [stallMs] 동안 아무것도 만들지 못하면 [StalledException]. */
+    /** [onStatus]: 지금 장 수·속도·위치. [stallMs] 동안 아무것도 만들지 못하면 [StalledException]. */
     suspend fun run(
         args: List<String>,
         durationUs: Long,
         onProgress: (Float) -> Unit,
-        onStatus: (String?) -> Unit = {},
+        onStatus: (FfmpegSnap?) -> Unit = {},
         stallMs: Long = STALL_MS,
     ) = withContext(Dispatchers.IO) {
         if (!binary.isFile) throw IOException("변환 프로그램(ffmpeg)을 찾지 못했어요.")
@@ -76,7 +76,7 @@ class FfmpegRunner(private val context: Context) {
                             stall.onLine(line, System.currentTimeMillis())
                             status.onLine(line)
                             FfmpegProgress.of(line, durationUs)?.let(onProgress)
-                            if (line.startsWith("progress=")) onStatus(status.text())
+                            if (line.startsWith("progress=")) onStatus(status.snapshot())
                         }
                         val code = process.waitFor()
                         watchdog.interrupt()
@@ -108,7 +108,7 @@ class FfmpegRunner(private val context: Context) {
      * 동영상 하나를 바꾼다: 하드웨어 인코더부터 차례로 해 보고, 만들지 못하면 다음 인코더로(소프트웨어 MPEG-4가 마지막).
      * 다시 압축할 필요가 없으면(그대로 복사) 한 번만 한다.
      */
-    suspend fun convertVideo(input: File, output: File, info: MediaInfo, options: VideoOptions, onStatus: (String?) -> Unit = {}, onProgress: (Float) -> Unit) {
+    suspend fun convertVideo(input: File, output: File, info: MediaInfo, options: VideoOptions, onState: (encoder: String, attempt: Int, attempts: Int, snap: FfmpegSnap?) -> Unit = { _, _, _, _ -> }, onProgress: (Float) -> Unit) {
         if (info.video == null) throw IOException("이 파일에는 영상이 없어요. '소리만 꺼내기'를 써 주세요.")
         // 그대로 복사할 수 있으면 먼저 해 보고, 안 되면 다시 압축한다(하드웨어 인코더부터, 소프트웨어 MPEG-4가 마지막).
         val copyFirst = FfmpegArgs.canCopyVideo(info, options)
@@ -117,11 +117,13 @@ class FfmpegRunner(private val context: Context) {
         val attempts = (if (copyFirst) listOf(options to "copy") else emptyList()) +
             FfmpegArgs.videoEncoders(options.container).map { encodeOptions to it }
         var last: Exception? = null
-        for ((opt, enc) in attempts) {
+        for ((i, attempt) in attempts.withIndex()) {
+            val (opt, enc) = attempt
             output.delete()
             onProgress(0f)
+            onState(enc, i + 1, attempts.size, null)
             try {
-                run(FfmpegArgs.video(input.absolutePath, output.absolutePath, info, opt, enc), info.durationUs, onProgress, onStatus)
+                run(FfmpegArgs.video(input.absolutePath, output.absolutePath, info, opt, enc), info.durationUs, onProgress, { snap -> if (snap != null) onState(enc, i + 1, attempts.size, snap) })
                 if (output.length() > 0) return
                 last = IOException("결과 파일이 비어 있어요.")
             } catch (e: FfmpegException) {

@@ -11,6 +11,7 @@ import com.subtitlemaker.app.App
 import com.subtitlemaker.app.capture.FrameReader
 import com.subtitlemaker.app.cut.CutClip
 import com.subtitlemaker.app.cut.CutJob
+import com.subtitlemaker.app.cut.CutLook
 import com.subtitlemaker.app.cut.CutProject
 import com.subtitlemaker.app.cut.CutSave
 import com.subtitlemaker.app.cut.CutScheduler
@@ -45,6 +46,9 @@ class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
 
     /** 자동 자막을 만드는 중인 받아쓰기 작업: 동영상 번호 → 작업 번호. */
     val subtitleJobs = MutableStateFlow<Map<Int, Long>>(emptyMap())
+
+    /** 화질 손보기(밝기·대비·채도·선명도·키우기). 결과 전체에 적용한다. */
+    val look = MutableStateFlow(CutLook())
 
     /** 자동 자막 진행 글("자막 만드는 중 · 동영상 2개 · 받아쓰기 40%"). 없으면 null. */
     val subtitleStatus = MutableStateFlow<String?>(null)
@@ -91,6 +95,7 @@ class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
                     markEnd.value = p.markEndMs
                     subtitles.value = p.subtitles
                     subtitleJobs.value = p.subtitleJobs
+                    look.value = p.look.clamped()
                     if (p.subtitleJobs.isNotEmpty()) watchSubtitleJobs()
                     lastPositionMs = p.positionMs
                     startPositionMs.value = p.positionMs
@@ -375,6 +380,13 @@ class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
     }
 
     /** SRT·자막 입히기용: 결과 동영상 위의 자막. */
+    fun setLook(value: CutLook) {
+        val v = value.clamped()
+        if (v == look.value) return
+        look.value = v
+        saveSoon()
+    }
+
     fun timelineSegments() = CutSubtitles.segments(clips.value, subtitles.value)
 
     /** 맡긴다. 만드는 일은 백그라운드에서(알림으로 진행·결과). */
@@ -383,7 +395,7 @@ class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
         if (list.isEmpty()) return
         val first = sources.value.getOrNull(list.first().source) ?: return
         val subs = if (burnSubtitles) subtitles.value else emptyList()
-        CutScheduler.enqueue(app, CutJob(sources.value, list, mode, first.name, subs, customName = customName?.trim()?.takeIf { it.isNotEmpty() }))
+        CutScheduler.enqueue(app, CutJob(sources.value, list, mode, first.name, subs, customName = customName?.trim()?.takeIf { it.isNotEmpty() }, look = look.value))
         message.value = if (mode == CutSave.JOIN) "만들기 시작했어요. 다 되면 알림으로 알려 드려요(화면을 나가도 계속)."
         else "조각 ${list.size}개를 따로 만들기 시작했어요. 다 되면 알림으로 알려 드려요."
     }
@@ -438,6 +450,7 @@ class CutEditorViewModel(private val app: App, projectId: Long?) : ViewModel() {
             markEndMs = markEnd.value,
             subtitles = subtitles.value,
             subtitleJobs = subtitleJobs.value,
+            look = look.value,
             updatedAt = System.currentTimeMillis(),
         )
     }

@@ -94,6 +94,30 @@
             </intent-filter>
         </activity>
 
+        <!-- 다른 앱(동영상 플레이어·갤러리·파일 관리자)의 공유·"다른 앱으로 열기"에 따로 보이는 "화질 키우기". -->
+        <activity-alias
+            android:name=".UpscaleShare"
+            android:exported="true"
+            android:label="@string/upscale_share"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity-alias>
+
         <receiver
             android:name=".export.BurnInCancelReceiver"
             android:exported="false" />

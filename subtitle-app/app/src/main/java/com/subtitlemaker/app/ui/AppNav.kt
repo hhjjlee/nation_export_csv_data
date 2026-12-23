@@ -28,8 +28,19 @@ import com.subtitlemaker.app.ui.settings.SubtitleStyleScreen
 
 /** 경로: home, job/{id}(완료면 편집기, 아니면 진행 화면), settings. */
 @Composable
-fun AppNav(openJob: Long?, onOpenJobHandled: () -> Unit) {
+fun AppNav(
+    openJob: Long?,
+    onOpenJobHandled: () -> Unit,
+    upscaleShare: List<Pair<android.net.Uri, String>>? = null,
+    onUpscaleShareHandled: () -> Unit = {},
+) {
     val nav = rememberNavController()
+    if (upscaleShare != null) {
+        com.subtitlemaker.app.ui.tools.UpscaleShareDialog(upscaleShare) { started ->
+            onUpscaleShareHandled()
+            if (started) nav.navigate("tools") { launchSingleTop = true }
+        }
+    }
     LaunchedEffect(openJob) {
         if (openJob != null) {
             nav.navigate("job/$openJob") { launchSingleTop = true }

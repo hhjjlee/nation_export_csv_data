@@ -46,6 +46,9 @@ class MainActivity : ComponentActivity() {
     /** 열어야 할 작업(공유로 받은 새 작업, 알림 탭). */
     private val openJob = MutableStateFlow<Long?>(null)
 
+    /** 다른 앱에서 "화질 키우기"로 보낸 동영상(주소, 이름). 크기를 고르는 창을 띄운다. */
+    private val upscaleShare = MutableStateFlow<List<Pair<Uri, String>>?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
@@ -62,7 +65,8 @@ class MainActivity : ComponentActivity() {
                     SystemBars(dark)
                     NotificationPermission()
                     val target by openJob.collectAsStateWithLifecycle()
-                    AppNav(openJob = target, onOpenJobHandled = { openJob.value = null })
+                    val upscale by upscaleShare.collectAsStateWithLifecycle()
+                    AppNav(openJob = target, onOpenJobHandled = { openJob.value = null }, upscaleShare = upscale, onUpscaleShareHandled = { upscaleShare.value = null })
                 }
             }
         }
@@ -90,12 +94,18 @@ class MainActivity : ComponentActivity() {
             val mime = runCatching { contentResolver.getType(uri) }.getOrNull()?.takeIf { it.startsWith("video/") } ?: intent.type
             SharedItem(uri.toString(), mime, JobStarter.queryDisplayName(this, uri))
         }
+        // 공유 목록의 "화질 키우기"로 들어왔으면 자막 작업이 아니라 업스케일.
+        val toUpscale = intent.component?.className?.endsWith(".UpscaleShare") == true
         when (val r = ShareIntentParser.parse(action, items)) {
             null -> {}
             is ShareResult.Rejected -> Toast.makeText(this, r.messageKo, Toast.LENGTH_LONG).show()
             is ShareResult.Videos -> {
                 val videos = r.videos.map { Uri.parse(it.uri) to it.displayName }
                 videos.forEach { (uri, _) -> UriAccess.keep(this, uri) }
+                if (toUpscale) {
+                    upscaleShare.value = videos.map { (uri, name) -> uri to name.ifBlank { "video.mp4" } }
+                    return
+                }
                 lifecycleScope.launch {
                     val ids = JobStarter.startAll(this@MainActivity, videos)
                     val note = BatchSelection.skippedNote(ids.size + r.skipped, ids.size, "동영상이 아닌 파일")

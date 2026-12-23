@@ -20,6 +20,8 @@ data class CutProject(
     val subtitles: List<CutSubtitle> = emptyList(),
     /** 자동 자막을 만드는 중인 받아쓰기 작업: 동영상 번호 → 작업 번호. */
     val subtitleJobs: Map<Int, Long> = emptyMap(),
+    /** 화질 손보기. */
+    val look: CutLook = CutLook(),
 ) {
     val totalMs: Long get() = CutTimeline.total(clips)
 

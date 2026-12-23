@@ -47,6 +47,17 @@ object FfmpegArgs {
         else -> listOf("h264_mediacodec", "hevc_mediacodec", "mpeg4")
     }
 
+    /** 인코더 이름을 사람이 읽을 말로. */
+    fun encoderLabel(encoder: String): String = when (encoder) {
+        "copy" -> "다시 압축 없이 복사"
+        "h264_mediacodec" -> "하드웨어 H.264"
+        "hevc_mediacodec" -> "하드웨어 HEVC"
+        "vp9_mediacodec" -> "하드웨어 VP9"
+        "vp8_mediacodec" -> "하드웨어 VP8"
+        "mpeg4" -> "소프트웨어 MPEG-4(느려요)"
+        else -> encoder
+    }
+
     /** 하드웨어 인코더에 줄 비트레이트: 화소 × 초당 장 수 × 0.13비트, 1~60Mbps. */
     fun bitrate(width: Int, height: Int, fps: Double): Long {
         val f = if (fps in 1.0..120.0) fps else 30.0
@@ -106,6 +117,122 @@ object FfmpegArgs {
     }
 }
 
+/** 변환의 단계. */
+enum class ConvertStage { COPY, CONVERT, SAVE }
+
+/**
+ * 지금 하는 변환의 자세한 상태(도구 화면·첫 화면·알림에 같은 말로 보인다).
+ * [fps]: 원본의 1초당 장 수(전체 장 수를 어림한다). [from]·[to]: 화면 크기("1280×720").
+ */
+data class ConvertDetail(
+    val stage: ConvertStage,
+    val encoder: String? = null,
+    val attempt: Int = 1,
+    val attempts: Int = 1,
+    val durationUs: Long = 0,
+    val snap: FfmpegSnap? = null,
+    val elapsedMs: Long = 0,
+    val fps: Double = 0.0,
+    val from: String? = null,
+    val to: String? = null,
+) {
+    /** 남은 시간(밀리초). 속도를 아직 모르면 null. */
+    val remainingMs: Long?
+        get() {
+            val s = snap ?: return null
+            if (stage != ConvertStage.CONVERT || s.speed <= 0 || durationUs <= 0 || s.outUs <= 0) return null
+            return ((durationUs - s.outUs).coerceAtLeast(0) / 1000.0 / s.speed).toLong()
+        }
+
+    /** 처음부터 끝까지 걸릴 시간(지난 시간 + 남은 시간). */
+    val totalMs: Long? get() = remainingMs?.let { elapsedMs + it }
+
+    /** 알림 한 줄에 넣을 짧은 말: "1초에 3.3장 · 약 1시간 23분 남음". */
+    fun short(): String? {
+        val s = snap ?: return null
+        if (stage != ConvertStage.CONVERT) return null
+        val parts = mutableListOf<String>()
+        if (s.fps > 0) parts += "1초에 ${ConvertText.one(s.fps)}장"
+        remainingMs?.let { ms ->
+            val left = ms / 1000
+            parts += when {
+                left < 60 -> "1분 안에 끝나요"
+                left < 3600 -> "약 ${left / 60}분 남음"
+                else -> "약 ${left / 3600}시간 ${left % 3600 / 60}분 남음"
+            }
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    }
+
+    /** 화면에 보일 줄들(단계, 구간, 속도, 시간, 크기). */
+    fun lines(): List<String> {
+        val out = mutableListOf<String>()
+        val elapsed = "지난 시간 ${ConvertText.duration(elapsedMs)}"
+        when (stage) {
+            ConvertStage.COPY -> return listOf("원본을 앱으로 가져오는 중", elapsed)
+            ConvertStage.SAVE -> return listOf("결과를 저장하는 중", elapsed)
+            ConvertStage.CONVERT -> {}
+        }
+        val how = encoder?.let { " · ${FfmpegArgs.encoderLabel(it)}" + if (attempts > 1) " (방식 $attempt/$attempts)" else "" }.orEmpty()
+        val s = snap
+        if (s == null || (s.outUs <= 0 && s.frame <= 0)) return listOf("변환 준비 중$how", elapsed)
+        out += "변환 중$how"
+        val position = if (durationUs > 0) "구간 ${ConvertText.clock(s.outUs)} / ${ConvertText.clock(durationUs)}" else "구간 ${ConvertText.clock(s.outUs)}"
+        val frames = if (s.frame > 0) {
+            val all = if (fps > 0 && durationUs > 0) Math.round(fps * durationUs / 1_000_000.0) else 0L
+            " · " + (if (all >= s.frame) "${ConvertText.count(s.frame)} / ${ConvertText.count(all)}장" else "${ConvertText.count(s.frame)}장")
+        } else ""
+        out += position + frames
+        if (s.fps > 0 || s.speed > 0) {
+            out += "속도 " + listOfNotNull(
+                if (s.fps > 0) "1초에 ${ConvertText.one(s.fps)}장" else null,
+                if (s.speed > 0) (if (s.fps > 0) "(%.2f배속)" else "%.2f배속").format(java.util.Locale.US, s.speed) else null,
+            ).joinToString(" ")
+        }
+        out += elapsed + (remainingMs?.let { " · 남은 시간 약 ${ConvertText.duration(it)} · 전체 약 ${ConvertText.duration(elapsedMs + it)}" } ?: " · 남은 시간 계산 중")
+        val size = listOfNotNull(
+            if (from != null && to != null && from != to) "화면 $from → $to" else from?.let { "화면 $it" },
+            if (s.sizeBytes > 0) "지금까지 ${ConvertText.bytes(s.sizeBytes)}" else null,
+        )
+        if (size.isNotEmpty()) out += size.joinToString(" · ")
+        return out
+    }
+}
+
+/** 변환 상태에 쓰는 숫자 글. */
+object ConvertText {
+    fun one(v: Double): String = "%.1f".format(java.util.Locale.US, v)
+
+    fun count(v: Long): String = "%,d".format(java.util.Locale.US, v)
+
+    /** "45초", "3분 20초", "1시간 2분". */
+    fun duration(ms: Long): String {
+        val t = (ms / 1000).coerceAtLeast(0)
+        val h = t / 3600
+        val m = t % 3600 / 60
+        val s = t % 60
+        return when {
+            h > 0 -> "${h}시간" + if (m > 0) " ${m}분" else ""
+            m > 0 -> "${m}분" + if (s > 0) " ${s}초" else ""
+            else -> "${s}초"
+        }
+    }
+
+    /** 동영상 위의 시각: "1:40", "1:02:05". */
+    fun clock(us: Long): String {
+        val t = (us / 1_000_000).coerceAtLeast(0)
+        val h = t / 3600
+        val m = t % 3600 / 60
+        val s = t % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+    }
+
+    fun bytes(b: Long): String = when {
+        b >= 1L shl 30 -> "%.2fGB".format(java.util.Locale.US, b / 1073741824.0)
+        else -> "%.1fMB".format(java.util.Locale.US, b / 1048576.0)
+    }
+}
+
 object FfmpegProgress {
     /** -progress 줄 하나에서 진행률(0~1). 진행 줄이 아니면 null. */
     fun of(line: String, durationUs: Long): Float? {
@@ -160,31 +287,36 @@ class FfmpegStall(private val limitMs: Long, startMs: Long) {
     }
 }
 
-/** 진행 상태 한 줄: "1초에 3.3장 · 약 1시간 23분 남음". 아직 모르면 null. */
+/** -progress 출력에서 읽은 지금 값들. */
+data class FfmpegSnap(val frame: Long, val fps: Double, val speed: Double, val outUs: Long, val sizeBytes: Long)
+
+/** -progress 줄들을 모아 지금 상태를 만든다. */
 class FfmpegStatus(private val durationUs: Long) {
+    private var frame = 0L
     private var fps = 0.0
     private var speed = 0.0
     private var outUs = 0L
+    private var size = 0L
+    private var seen = false
 
     fun onLine(line: String) {
-        when {
-            line.startsWith("fps=") -> fps = line.substring(4).trim().toDoubleOrNull() ?: 0.0
-            line.startsWith("speed=") -> speed = line.substring(6).trim().removeSuffix("x").toDoubleOrNull() ?: 0.0
-            line.startsWith("out_time_us=") -> outUs = line.substring(12).trim().toLongOrNull() ?: outUs
+        val eq = line.indexOf('=')
+        if (eq <= 0) return
+        val v = line.substring(eq + 1).trim()
+        when (line.substring(0, eq)) {
+            "frame" -> frame = v.toLongOrNull() ?: frame
+            "fps" -> fps = v.toDoubleOrNull() ?: 0.0
+            "speed" -> speed = v.removeSuffix("x").toDoubleOrNull() ?: 0.0
+            "out_time_us" -> outUs = v.toLongOrNull() ?: outUs
+            "total_size" -> size = v.toLongOrNull() ?: size
+            else -> return
         }
+        seen = true
     }
 
-    fun text(): String? {
-        val parts = mutableListOf<String>()
-        if (fps > 0) parts += "1초에 ${"%.1f".format(java.util.Locale.US, fps)}장"
-        if (speed > 0 && durationUs > 0 && outUs > 0) {
-            val left = ((durationUs - outUs).coerceAtLeast(0) / 1_000_000.0 / speed).toLong()
-            parts += when {
-                left < 60 -> "1분 안에 끝나요"
-                left < 3600 -> "약 ${left / 60}분 남음"
-                else -> "약 ${left / 3600}시간 ${left % 3600 / 60}분 남음"
-            }
-        }
-        return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
-    }
+    /** 아직 아무 줄도 못 읽었으면 null. */
+    fun snapshot(): FfmpegSnap? = if (seen) FfmpegSnap(frame, fps, speed, outUs, size) else null
+
+    /** 한 줄: "1초에 3.3장 · 약 1시간 23분 남음". 아직 모르면 null. */
+    fun text(): String? = snapshot()?.let { ConvertDetail(ConvertStage.CONVERT, durationUs = durationUs, snap = it).short() }
 }

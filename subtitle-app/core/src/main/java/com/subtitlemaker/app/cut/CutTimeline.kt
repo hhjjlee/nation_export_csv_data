@@ -25,6 +25,46 @@ data class CutClip(val source: Int, val startMs: Long, val endMs: Long) {
     val lengthMs: Long get() = endMs - startMs
 }
 
+/**
+ * 결과 동영상의 화질 손보기. 밝기·대비·채도는 -100~100(0이면 그대로), 선명도는 0~100.
+ * [upscale]: 짧은 쪽을 이 크기로 키운다(1080·1440·2160). null이면 원래 크기.
+ */
+@Serializable
+data class CutLook(
+    val brightness: Int = 0,
+    val contrast: Int = 0,
+    val saturation: Int = 0,
+    val sharpness: Int = 0,
+    val upscale: Int? = null,
+) {
+    val hasColor: Boolean get() = brightness != 0 || contrast != 0 || saturation != 0 || sharpness != 0
+    val isDefault: Boolean get() = !hasColor && upscale == null
+
+    fun clamped() = copy(
+        brightness = brightness.coerceIn(-100, 100),
+        contrast = contrast.coerceIn(-100, 100),
+        saturation = saturation.coerceIn(-100, 100),
+        sharpness = sharpness.coerceIn(0, 100),
+    )
+
+    /** 효과에 넘길 값: 밝기 -0.5~0.5, 대비 -0.8~0.8, 채도 -100~100, 선명도 0~1.5. */
+    val brightnessValue: Float get() = brightness / 200f
+    val contrastValue: Float get() = contrast / 125f
+    val saturationValue: Float get() = saturation.toFloat()
+    val sharpenAmount: Float get() = sharpness / 100f * 1.5f
+
+    /** "밝기 +20 · 선명도 30 · 2160p로 키움". 바꾼 것이 없으면 빈 글. */
+    fun summary(): String = listOfNotNull(
+        signed("밝기", brightness),
+        signed("대비", contrast),
+        signed("채도", saturation),
+        if (sharpness != 0) "선명도 $sharpness" else null,
+        upscale?.let { "${it}p로 키움" },
+    ).joinToString(" · ")
+
+    private fun signed(label: String, v: Int) = if (v == 0) null else "$label ${if (v > 0) "+" else ""}$v"
+}
+
 /** 저장 방법: 조각을 모두 이어서 한 편으로, 또는 조각마다 따로. */
 enum class CutSave { JOIN, EACH }
 
@@ -39,6 +79,8 @@ data class CutJob(
     val subtitles: List<CutSubtitle> = emptyList(),
     /** 직접 정한 파일 이름(확장자 없이). null이면 규칙대로 "CUT_첫동영상이름". */
     val customName: String? = null,
+    /** 화질 손보기(밝기·대비·채도·선명도·키우기). */
+    val look: CutLook = CutLook(),
 ) {
     fun encode(): String = JSON.encodeToString(serializer(), this)
 
@@ -127,7 +169,8 @@ object CutOutput {
     const val MAX_LONG_SIDE = 3840
     const val SAFE_SHORT_SIDE = 720
 
-    fun size(sources: List<CutSource>, clips: List<CutClip>, safe: Boolean = false): Pair<Int, Int> {
+    /** [look]에 키우기가 있으면 짧은 쪽을 그 크기로(줄이지는 않는다). [safe](다시 만들 때)에서는 키우지 않는다. */
+    fun size(sources: List<CutSource>, clips: List<CutClip>, safe: Boolean = false, look: CutLook = CutLook()): Pair<Int, Int> {
         val first = clips.firstOrNull()?.let { sources.getOrNull(it.source) }
         var w = first?.width?.toDouble() ?: 0.0
         var h = first?.height?.toDouble() ?: 0.0
@@ -144,6 +187,13 @@ object CutOutput {
         val short = minOf(w, h)
         if (safe && short > SAFE_SHORT_SIDE) {
             val k = SAFE_SHORT_SIDE / short
+            w *= k
+            h *= k
+        }
+        val up = look.upscale
+        if (!safe && up != null && minOf(w, h) < up) {
+            var k = up / minOf(w, h)
+            if (maxOf(w, h) * k > MAX_LONG_SIDE) k = MAX_LONG_SIDE / maxOf(w, h)
             w *= k
             h *= k
         }
