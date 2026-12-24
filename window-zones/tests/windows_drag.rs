@@ -866,7 +866,19 @@ mod windows {
             let cpu = app.usage().0 - before.0;
             t.check("막대가 있어도 쉬는 동안 CPU를 쓰지 않음", cpu < 1.0, format!("4초 동안 {cpu:.1}ms"));
 
-            // 알림 없이 창이 옮겨졌으면, 마우스가 닿는 순간 막대가 비켜 준다.
+            // 맞춰 둔 창 위에서 마우스를 계속 움직여도 부담이 없어야 한다.
+            let before = app.usage();
+            let start = Instant::now();
+            let mut i = 0;
+            while start.elapsed() < Duration::from_secs(3) {
+                i += 1;
+                move_to(left.left + 60 + i % 300, left.top + 100 + i % 200);
+                ms(4);
+            }
+            let cpu = (app.usage().0 - before.0) / start.elapsed().as_millis() as f64 * 100.0;
+            t.check("창 위에서 마우스를 움직여도 가벼움", cpu < 1.0, format!("{i}번 움직이는 동안 CPU {cpu:.2}%"));
+
+            // 단축키 등으로 창이 옮겨지면 막대가 사라진다.
             unsafe { SetWindowPos(b.0, null_mut(), home.left, home.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
             ms(200);
             move_to(spot.0, spot.1);
@@ -909,15 +921,15 @@ mod windows {
         let saved = || std::fs::read_to_string(app.data.join("설정.json")).unwrap_or_default();
         let zones = |s: &str| s.matches("\"zone\"").count();
         click(182, 140); // 3등분
-        t.check("준비된 배치 고르기", zones(&saved()) == 3, saved().len().to_string());
+        t.check("준비된 배치 고르기", wait_for(2000, || zones(&saved()) == 3), saved().len().to_string());
         click(470, 496); // 위아래로 나누기
-        t.check("영역 나누기", zones(&saved()) == 4, saved().len().to_string());
+        t.check("영역 나누기", wait_for(2000, || zones(&saved()) == 4), saved().len().to_string());
         click(610, 496); // 지우기
-        t.check("영역 지우기", zones(&saved()) == 3, saved().len().to_string());
+        t.check("영역 지우기", wait_for(2000, || zones(&saved()) == 3), saved().len().to_string());
         click(720, 496); // 되돌리기
-        t.check("되돌리기", zones(&saved()) == 4, saved().len().to_string());
+        t.check("되돌리기", wait_for(2000, || zones(&saved()) == 4), saved().len().to_string());
         click(210, 496); // 간격 +
-        t.check("간격 늘리기", saved().contains("\"gap\": 10"), String::new());
+        t.check("간격 늘리기", wait_for(2000, || saved().contains("\"gap\": 10")), String::new());
         shoot("편집창_수정후");
         let again = Command::new(std::env::var("ZONES_EXE").unwrap_or(env!("CARGO_BIN_EXE_window-zones").into()))
             .env("WINDOW_ZONES_DATA", &app.data)

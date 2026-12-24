@@ -1,12 +1,11 @@
 //! 끌기 한 번의 상태.
 use super::monitors::{self, Monitor};
 use super::overlay::Overlay;
-use super::util::{cursor, key_down, trace, window_rect};
+use super::util::{cursor, key_down, tick, trace, window_rect};
 use crate::core::config::Config;
 use crate::core::drag::{classify, Motion};
 use crate::core::geometry::{Point, Rect};
 use crate::core::layout::{pick, Selection};
-use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LBUTTON, VK_RBUTTON, VK_SHIFT};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -14,7 +13,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 /// 경계에서 이 거리(배율 100% 기준) 안이면 두 영역을 합쳐 고른다.
 const MERGE_DISTANCE: i32 = 16;
 /// 마우스와 Shift를 거의 동시에 떼면 Shift를 누르고 있던 것으로 본다.
-const RELEASE_GRACE: Duration = Duration::from_millis(150);
+const RELEASE_GRACE_MS: i32 = 150;
 
 pub struct Target {
     pub monitor: Monitor,
@@ -32,12 +31,12 @@ pub struct Start {
     rect: Rect,
     cursor: Point,
     maximized: bool,
-    shift_at: Option<Instant>,
+    shift_at: Option<u32>,
 }
 
 impl Start {
     pub fn measure(hwnd: HWND) -> Option<Self> {
-        let shift_at = key_down(VK_SHIFT).then(Instant::now);
+        let shift_at = key_down(VK_SHIFT).then(tick);
         let (rect, cursor) = (window_rect(hwnd)?, cursor()?);
         // SAFETY: 잘못된 창이면 0이나 null을 돌려준다.
         let (root, zoomed) = unsafe { (GetAncestor(hwnd, GA_ROOT), IsZoomed(hwnd)) };
@@ -52,8 +51,8 @@ pub struct Session {
     maximized: bool,
     motion: Option<Motion>,
     areas: Vec<Area>,
-    /// Shift가 눌려 있는 것을 마지막으로 본 시각
-    shift_at: Option<Instant>,
+    /// Shift가 눌려 있는 것을 마지막으로 본 시각(윈도우를 켠 뒤 밀리초)
+    shift_at: Option<u32>,
 }
 
 /// 주로 쓰는 마우스 단추. 왼손잡이 설정이면 물리적으로는 오른쪽 단추다.
@@ -94,7 +93,7 @@ impl Session {
     /// 지금 상태에 맞춰 표시를 갱신한다.
     pub fn update(&mut self, overlay: &mut Overlay) {
         if key_down(VK_SHIFT) {
-            self.shift_at = Some(Instant::now());
+            self.shift_at = Some(tick());
         }
         if self.motion.is_none() {
             self.motion = window_rect(self.hwnd).and_then(|now| classify(self.start, now, self.maximized));
@@ -120,7 +119,7 @@ impl Session {
         let area = &self.areas[i];
         overlay.show(&area.monitor, &area.zones, &selection);
         // 처음 그릴 때 오래 걸렸더라도 그사이 Shift를 뗀 것으로 보지 않는다.
-        self.shift_at = Some(Instant::now());
+        self.shift_at = Some(tick());
     }
 
     fn under_cursor(&self) -> Option<(usize, Selection)> {
@@ -130,14 +129,16 @@ impl Session {
     }
 
     /// 끌기가 끝났을 때 맞출 영역. 맞추지 않을 상황이면 None.
-    pub fn finish(mut self, overlay: &mut Overlay) -> Option<Target> {
+    /// `ended`는 실제로 놓은 시각이다. 처리가 밀려도 놓기 직전에 Shift를 누르고 있었는지 바르게 본다.
+    pub fn finish(mut self, ended: u32, overlay: &mut Overlay) -> Option<Target> {
         // 단추를 누른 채 끝났다면 Esc로 취소한 것이다.
         let cancelled = button_down();
-        let wanted = key_down(VK_SHIFT) || self.shift_at.is_some_and(|t| t.elapsed() <= RELEASE_GRACE);
+        let ago = self.shift_at.map(|t| ended.wrapping_sub(t) as i32);
+        let wanted = key_down(VK_SHIFT) || ago.is_some_and(|ms| ms <= RELEASE_GRACE_MS);
         overlay.hide();
         trace(|| {
-            let (ago, now) = (self.shift_at.map(|t| t.elapsed()), window_rect(self.hwnd));
-            format!("끝: 취소 {cancelled} Shift {wanted} ({ago:?} 전) {:?} 시작 {:?} 지금 {now:?}", self.motion, self.start)
+            let now = window_rect(self.hwnd);
+            format!("끝: 취소 {cancelled} Shift {wanted} ({ago:?}ms 전) {:?} 시작 {:?} 지금 {now:?}", self.motion, self.start)
         });
         if cancelled || !wanted {
             return None;

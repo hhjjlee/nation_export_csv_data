@@ -69,6 +69,7 @@ struct App {
     session: Option<Session>,
     placer: Placer,
     handles: Handles,
+    watch: Watch,
     tracked: HashMap<isize, Tracked>,
     paused: bool,
     warned_admin: bool,
@@ -107,6 +108,45 @@ fn arranged(hwnd: HWND) -> bool {
     });
     // SAFETY: 잘못된 창이면 0.
     f.is_some_and(|f| unsafe { f(hwnd) } != 0)
+}
+
+/// 맞춰 둔 창이 움직이거나 최대화되는 것을 알려 달라고 한 창 스레드들.
+/// 시스템 전체가 아니라 그 창들의 스레드만 지켜봐서 다른 앱을 쓰는 동안에는 할 일이 없다.
+#[derive(Default)]
+struct Watch(HashMap<(u32, u32), HWINEVENTHOOK>);
+
+impl Watch {
+    fn set(&mut self, windows: Vec<HWND>) {
+        let mut wanted: Vec<(u32, u32)> = windows.iter().map(|&h| thread_of(h)).filter(|t| t.1 != 0).collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        self.0.retain(|t, hook| {
+            let keep = wanted.contains(t);
+            if !keep {
+                // SAFETY: 이 스레드에서 등록한 알림이다.
+                unsafe { UnhookWinEvent(*hook) };
+            }
+            keep
+        });
+        for t in wanted {
+            self.0.entry(t).or_insert_with(|| listen(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, t));
+        }
+    }
+}
+
+/// 창을 만든 프로세스와 스레드. 사라진 창이면 0.
+fn thread_of(hwnd: HWND) -> (u32, u32) {
+    let mut process = 0;
+    // SAFETY: 잘못된 창이면 0을 돌려준다.
+    let thread = unsafe { GetWindowThreadProcessId(hwnd, &mut process) };
+    (process, thread)
+}
+
+/// 알림을 등록한다. 프로세스와 스레드가 0이면 모든 앱.
+fn listen(first: u32, last: u32, (process, thread): (u32, u32)) -> HWINEVENTHOOK {
+    let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+    // SAFETY: 콜백은 이 스레드의 메시지 루프에서만 불린다.
+    unsafe { SetWinEventHook(first, last, null_mut(), Some(on_event), process, thread, flags) }
 }
 
 impl App {
@@ -154,7 +194,7 @@ impl App {
         }
     }
 
-    fn move_ended(&mut self, hwnd: HWND) {
+    fn move_ended(&mut self, hwnd: HWND, ended: u32) {
         self.stop_timer(TIMER_DRAG);
         self.refresh_handles_soon();
         // 사용자가 직접 옮겼으면 예전 자리는 잊는다. Esc로 취소해 그대로면 남겨 둔다.
@@ -166,7 +206,7 @@ impl App {
             self.overlay.hide();
             return;
         }
-        let Some(target) = session.finish(&mut self.overlay) else { return };
+        let Some(target) = session.finish(ended, &mut self.overlay) else { return };
         self.tracked.retain(|&h, t| process_of(h as HWND) == t.process);
         self.tracked.insert(
             hwnd as isize,
@@ -217,8 +257,10 @@ impl App {
         PAIRED.store(on && self.tracked.len() >= 2, Relaxed);
         if !on || self.tracked.len() < 2 {
             self.handles.clear();
+            self.watch.set(Vec::new());
             return;
         }
+        self.watch.set(self.tracked.keys().map(|&h| h as HWND).collect());
         let mut edges = Vec::new();
         for m in &self.monitors {
             let mut here: Vec<(HWND, Rect)> = self
@@ -237,11 +279,6 @@ impl App {
             }
         }
         self.handles.set(edges);
-        // 최대화를 푸는 것은 알림이 오지 않아서, 그런 창이 있는 동안만 가끔 확인한다.
-        // SAFETY: 잘못된 창이면 0.
-        if self.tracked.keys().any(|&h| unsafe { IsZoomed(h as HWND) } != 0) {
-            self.timer(TIMER_HANDLES, 1500);
-        }
     }
 
     fn finish_resize(&mut self, keep: bool) {
@@ -446,12 +483,16 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, obj
             MSG_MOVE_START
         }
         EVENT_SYSTEM_MOVESIZEEND => MSG_MOVE_END,
-        // 창 전환이나 최소화. 막대의 앞뒤 순서를 다시 맞춘다.
+        // 메뉴나 단추 같은 안쪽 창의 움직임은 상관없다.
+        EVENT_OBJECT_LOCATIONCHANGE if GetAncestor(hwnd, GA_ROOT) != hwnd => return,
+        // 창 전환, 최소화, 맞춰 둔 창의 움직임. 막대를 다시 맞춘다.
         _ if PAIRED.load(Relaxed) => MSG_STACK,
         _ => return,
     };
-    trace(|| format!("알림 {event}: 발생 {time}"));
-    PostMessageW(FindWindowW(wide(CLASS).as_ptr(), null()), message, hwnd as usize, 0);
+    PostMessageW(FindWindowW(wide(CLASS).as_ptr(), null()), message, hwnd as usize, time as isize);
+    if message != MSG_STACK {
+        trace(|| format!("알림 {event}: 발생 {time}"));
+    }
 }
 
 unsafe extern "system" fn main_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -460,7 +501,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, message: u32, wparam: WPARAM, lp
             with(|a| a.move_started(wparam as HWND));
         }
         MSG_MOVE_END => {
-            with(|a| a.move_ended(wparam as HWND));
+            with(|a| a.move_ended(wparam as HWND, lparam as u32));
         }
         MSG_STACK => {
             SetTimer(hwnd, TIMER_HANDLES, 30, None);
@@ -595,6 +636,7 @@ pub fn run() {
             session: None,
             placer: Placer::default(),
             handles: Handles::default(),
+            watch: Watch::default(),
             tracked: HashMap::new(),
             paused: false,
             warned_admin: false,
@@ -608,15 +650,12 @@ pub fn run() {
         startup::set_autostart(true);
     }
 
-    // SAFETY: 콜백은 이 스레드의 메시지 루프에서만 불린다.
     let hooks = [
         (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
         (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
         (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
     ]
-    .map(|(first, last)| unsafe {
-        SetWinEventHook(first, last, null_mut(), Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)
-    });
+    .map(|(first, last)| listen(first, last, (0, 0)));
     if hooks[0].is_null() {
         log("창 이동 알림을 등록하지 못함");
         tray::alert(null_mut(), "창 이동 알림을 등록하지 못해 시작할 수 없습니다.");

@@ -103,10 +103,14 @@ pub fn log(message: &str) {
 /// 자동 시험에서만 남기는 자세한 기록.
 pub fn trace(message: impl FnOnce() -> String) {
     if std::env::var_os("WINDOW_ZONES_TRACE").is_some() {
-        // SAFETY: 인자가 없다.
-        let tick = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() };
-        log(&format!("[{tick}] {}", message()));
+        log(&format!("[{}] {}", tick(), message()));
     }
+}
+
+/// 윈도우를 켠 뒤 흐른 밀리초. 창 알림의 발생 시각과 같은 기준이다.
+pub fn tick() -> u32 {
+    // SAFETY: 인자가 없다.
+    unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() }
 }
 
 pub fn module() -> windows_sys::Win32::Foundation::HINSTANCE {
