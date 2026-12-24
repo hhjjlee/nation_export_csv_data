@@ -5,36 +5,69 @@ use super::paint::{argb, font_name, Canvas};
 use super::startup;
 use super::theme::{self, mix, Theme};
 use super::tray::icon;
-use super::util::{cursor, key_down, module, to_native, to_rect, wide};
-use crate::core::config::{Config, MAX_GAP};
+use super::util::{cursor, from_wide, key_down, module, to_native, to_rect, wide};
+use crate::core::config::{Config, ThemeMode, MAX_GAP, MAX_MINE, MAX_NAME};
 use crate::core::geometry::{Point, Rect};
 use crate::core::layout::{presets, Axis, Divider, Node, MAX_ZONES};
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
+use windows_sys::Win32::UI::Controls::Dialogs::*;
+use windows_sys::Win32::UI::Controls::{EM_SETLIMITTEXT, EM_SETSEL, WM_MOUSELEAVE};
+use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-/// 배율 100% 기준 크기
+/// 처음 크기이자 가장 작은 크기(배율 100% 기준). 더 키우면 영역 그림과 배치 카드가 함께 커진다.
 const WIDTH: i32 = 880;
 const HEIGHT: i32 = 592;
-const STYLE: u32 = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+const STYLE: u32 = WS_OVERLAPPEDWINDOW;
+const MARGIN: i32 = 24;
+/// 이름 칸의 자리
+const NAME_X: i32 = 72;
+const NAME_WIDTH: i32 = 280;
+const TOP: i32 = 100;
+const THEMES: [(ThemeMode, &str); 3] =
+    [(ThemeMode::System, "자동"), (ThemeMode::Light, "라이트"), (ThemeMode::Dark, "다크")];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Monitor(usize),
+    Theme(ThemeMode),
+    /// 왼쪽 열에 내 배치를 보일지
+    Shelf(bool),
     Preset(usize),
+    Mine(usize),
+    Forget(usize),
     SplitColumns,
     SplitRows,
     Remove,
     Undo,
     GapLess,
     GapMore,
+    /// 이름 칸을 연다
+    Keep,
+    /// 이름 칸을 닫는다. true면 저장한다.
+    Named(bool),
+    Export,
+    Import,
 }
+
+/// 다른 창을 띄우는 일. 그동안에도 메시지가 돌기 때문에 상태를 잡지 않은 채로 한다.
+#[derive(Clone, Copy)]
+enum Later {
+    OpenName,
+    CloseName { save: bool },
+    Export,
+    Import,
+}
+
+/// 이름 칸이 Enter나 Esc를 받았다는 알림. wparam이 1이면 저장.
+const MSG_NAMED: u32 = WM_APP + 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hit {
@@ -44,12 +77,51 @@ enum Hit {
     Divider(usize),
 }
 
+/// 창 크기에 따라 달라지는 자리(배율 100% 기준)
+struct Frame {
+    width: i32,
+    height: i32,
+    /// 배치 카드 하나의 크기
+    card: (i32, i32),
+    /// 영역 그림이 시작하는 곳
+    x: i32,
+    /// 영역 그림이 끝나는 곳
+    bottom: i32,
+}
+
+impl Frame {
+    fn new(width: i32, height: i32) -> Self {
+        let (width, height) = (width.max(WIDTH), height.max(HEIGHT));
+        let bottom = height - 138;
+        // 카드 네 줄이 영역 그림과 같은 높이를 채운다. 원래 비율로 넓히되 왼쪽 열이 너무 넓어지지는 않게 한다.
+        let card_height = (bottom + 6 - TOP) / 4 - 6;
+        let card_width = (card_height * 100 / 84).min((width * 28 / 100 - 8) / 2).max(100);
+        Self { width, height, card: (card_width, card_height), x: MARGIN + card_width * 2 + 8 + 24, bottom }
+    }
+
+    /// 배치 카드 열의 너비
+    fn column(&self) -> i32 {
+        self.card.0 * 2 + 8
+    }
+}
+
 struct Button {
     action: Action,
     rect: Rect,
     label: String,
     enabled: bool,
     selected: bool,
+}
+
+impl Button {
+    /// 골랐을 때 강조색으로 채우는지. 배치 카드와 화면 색 단추는 테두리로만 나타낸다.
+    fn filled(&self) -> bool {
+        !self.is_card() && !matches!(self.action, Action::Theme(_) | Action::Shelf(_))
+    }
+
+    fn is_card(&self) -> bool {
+        matches!(self.action, Action::Preset(_) | Action::Mine(_))
+    }
 }
 
 /// 지금 그려질 모든 것의 위치
@@ -75,6 +147,13 @@ struct Editor {
     dragging: Option<(Divider, Config)>,
     /// 키보드로 고른 단추
     focus: Option<Action>,
+    /// 왼쪽 열에 준비된 배치 대신 내 배치를 보이는 중
+    mine: bool,
+    /// 배치 이름을 적는 칸
+    name: Option<(HWND, Font)>,
+    later: Option<Later>,
+    /// 방금 한 일의 결과. 다음에 무언가를 누를 때까지 보인다.
+    note: Option<String>,
     failed: bool,
     conflict: bool,
 }
@@ -100,6 +179,17 @@ impl Editor {
         Rect::new(self.px(x), self.px(y), self.px(x + w), self.px(y + h))
     }
 
+    fn frame(&self) -> Frame {
+        let mut r = RECT::default();
+        // SAFETY: 자기 창의 크기를 받는다.
+        unsafe { GetClientRect(self.hwnd, &mut r) };
+        Frame::new((r.right as f32 / self.scale) as i32, (r.bottom as f32 / self.scale) as i32)
+    }
+
+    fn name_box(&self) -> Rect {
+        self.rect(NAME_X, self.frame().height - 56, NAME_WIDTH, 32)
+    }
+
     fn layout(&self) -> Node {
         match self.monitors.get(self.current) {
             Some(m) => self.config.layout(&m.key, &keys(&self.monitors)),
@@ -110,30 +200,58 @@ impl Editor {
     fn view(&self) -> View {
         let layout = self.layout();
         let count = layout.count();
+        let f = self.frame();
         let mut buttons = Vec::new();
         let mut add = |action, rect, label: &str, enabled, selected| {
             buttons.push(Button { action, rect, label: label.into(), enabled, selected });
         };
         let n = self.monitors.len().max(1) as i32;
-        let tab = 272.min((832 - 8 * (n - 1)) / n);
+        let themes = f.width - MARGIN - (80 * 3 + 8 * 2);
+        let tab = 272.min((themes - 16 - MARGIN - 8 * (n - 1)) / n);
         for (i, m) in self.monitors.iter().enumerate() {
-            let rect = self.rect(24 + i as i32 * (tab + 8), 20, tab, 36);
+            let rect = self.rect(MARGIN + i as i32 * (tab + 8), 20, tab, 36);
             add(Action::Monitor(i), rect, &app::monitor_name(i, m), true, i == self.current);
         }
-        for (i, (name, node)) in presets().iter().enumerate() {
-            let (col, row) = (i as i32 % 2, i as i32 / 2);
-            let rect = self.rect(24 + col * 108, 100 + row * 90, 100, 84);
-            add(Action::Preset(i), rect, name, true, *node == layout);
+        for (i, (mode, name)) in THEMES.into_iter().enumerate() {
+            let rect = self.rect(themes + i as i32 * 88, 20, 80, 36);
+            add(Action::Theme(mode), rect, name, true, mode == self.config.theme);
+        }
+        let (w, h) = f.card;
+        add(Action::Shelf(false), self.rect(MARGIN, 64, w, 30), "준비된 배치", true, !self.mine);
+        add(Action::Shelf(true), self.rect(MARGIN + w + 8, 64, w, 30), "내 배치", true, self.mine);
+        let card = |i: usize| (MARGIN + (i as i32 % 2) * (w + 8), TOP + (i as i32 / 2) * (h + 6));
+        if self.mine {
+            for (i, m) in self.config.mine.iter().enumerate() {
+                let (x, y) = card(i);
+                add(Action::Mine(i), self.rect(x, y, w, h), &m.name, true, m.layout == layout);
+                add(Action::Forget(i), self.rect(x + w - 24, y + 4, 20, 20), "✕", true, false);
+            }
+        } else {
+            for (i, (name, node)) in presets().iter().enumerate() {
+                let (x, y) = card(i);
+                add(Action::Preset(i), self.rect(x, y, w, h), name, true, *node == layout);
+            }
         }
         let more = count < MAX_ZONES;
-        add(Action::SplitColumns, self.rect(256, 476, 136, 40), "좌우로 나누기", more, false);
-        add(Action::SplitRows, self.rect(400, 476, 148, 40), "위아래로 나누기", more, false);
-        add(Action::Remove, self.rect(556, 476, 112, 40), "영역 지우기", count > 1, false);
-        add(Action::Undo, self.rect(676, 476, 100, 40), "되돌리기", !self.undo.is_empty(), false);
-        add(Action::GapLess, self.rect(136, 476, 44, 40), "−", self.config.gap > 0, false);
-        add(Action::GapMore, self.rect(188, 476, 44, 40), "+", self.config.gap < MAX_GAP, false);
+        let (x, y) = (f.x, f.height - 116);
+        let end = MARGIN + f.column();
+        add(Action::SplitColumns, self.rect(x, y, 136, 40), "좌우로 나누기", more, false);
+        add(Action::SplitRows, self.rect(x + 144, y, 148, 40), "위아래로 나누기", more, false);
+        add(Action::Remove, self.rect(x + 300, y, 112, 40), "영역 지우기", count > 1, false);
+        add(Action::Undo, self.rect(x + 420, y, 100, 40), "되돌리기", !self.undo.is_empty(), false);
+        add(Action::Keep, self.rect(x + 528, y, 72, 40), "배치 저장", self.name.is_none(), false);
+        let y2 = f.height - 56;
+        if self.name.is_some() {
+            add(Action::Named(true), self.rect(NAME_X + NAME_WIDTH + 12, y2, 72, 32), "저장", true, false);
+            add(Action::Named(false), self.rect(NAME_X + NAME_WIDTH + 92, y2, 72, 32), "취소", true, false);
+        } else {
+            add(Action::Export, self.rect(f.width - MARGIN - 168, y2, 80, 32), "내보내기", true, false);
+            add(Action::Import, self.rect(f.width - MARGIN - 80, y2, 80, 32), "불러오기", true, false);
+        }
+        add(Action::GapLess, self.rect(end - 96, y, 44, 40), "−", self.config.gap > 0, false);
+        add(Action::GapMore, self.rect(end - 44, y, 44, 40), "+", self.config.gap < MAX_GAP, false);
 
-        let space = self.rect(256, 100, 600, 354);
+        let space = self.rect(f.x, TOP, f.width - MARGIN - f.x, f.bottom - TOP);
         let (canvas, gap) = match self.monitors.get(self.current) {
             Some(m) => {
                 let ratio = (space.width() as f32 / m.work.width().max(1) as f32)
@@ -151,7 +269,8 @@ impl Editor {
     }
 
     fn hit(&self, view: &View, p: Point) -> Hit {
-        if let Some(b) = view.buttons.iter().find(|b| b.enabled && b.rect.contains(p)) {
+        // 나중에 그린 것이 위에 있다.
+        if let Some(b) = view.buttons.iter().rev().find(|b| b.enabled && b.rect.contains(p)) {
             return Hit::Button(b.action);
         }
         if !view.canvas.contains(p) {
@@ -170,7 +289,9 @@ impl Editor {
     }
 
     fn remember(&mut self, before: Config) {
-        if before != self.config {
+        // 되돌리기는 배치와 간격만 다룬다.
+        let parts = |c: &Config| (c.gap, c.monitors.clone(), c.mine.clone());
+        if parts(&before) != parts(&self.config) {
             self.undo.push(before);
             if self.undo.len() > 100 {
                 self.undo.remove(0);
@@ -203,7 +324,33 @@ impl Editor {
                 self.selected = 0;
                 self.redraw();
             }
+            Action::Theme(mode) => {
+                self.config.theme = mode;
+                self.apply();
+                self.update_theme();
+            }
             Action::Preset(i) => self.edit(|l, _| *l = presets().swap_remove(i).1),
+            Action::Shelf(mine) => {
+                self.mine = mine;
+                self.redraw();
+            }
+            Action::Mine(i) => {
+                if let Some(m) = self.config.mine.get(i).cloned() {
+                    self.edit(|l, _| *l = m.layout);
+                }
+            }
+            Action::Forget(i) if i < self.config.mine.len() => {
+                let before = self.config.clone();
+                let gone = self.config.mine.remove(i);
+                self.remember(before);
+                self.note = Some(format!("'{}' 배치를 지웠어요. 되돌리기를 누르면 다시 나타납니다.", gone.name));
+                self.apply();
+            }
+            Action::Forget(_) => {}
+            Action::Keep => self.later = Some(Later::OpenName),
+            Action::Named(save) => self.later = Some(Later::CloseName { save }),
+            Action::Export => self.later = Some(Later::Export),
+            Action::Import => self.later = Some(Later::Import),
             Action::SplitColumns => self.edit(|l, i| {
                 l.split_zone(i, Axis::Columns);
             }),
@@ -215,7 +362,9 @@ impl Editor {
             }),
             Action::Undo => {
                 if let Some(c) = self.undo.pop() {
-                    self.config = c;
+                    self.config.gap = c.gap;
+                    self.config.monitors = c.monitors;
+                    self.config.mine = c.mine;
                     self.apply();
                 }
             }
@@ -232,6 +381,7 @@ impl Editor {
     fn mouse_down(&mut self, p: Point) {
         let view = self.view();
         self.focus = None;
+        self.note = None;
         match self.hit(&view, p) {
             Hit::Button(a) => self.pressed = Some(a),
             Hit::Zone(i) => self.selected = i,
@@ -314,6 +464,7 @@ impl Editor {
             }
             VK_RETURN | VK_SPACE => {
                 if let Some(a) = self.focus {
+                    self.note = None;
                     self.act(a);
                 }
             }
@@ -331,6 +482,7 @@ impl Editor {
     fn paint(&self, dc: HDC, size: Rect) {
         let t = &self.theme;
         let view = self.view();
+        let f = self.frame();
         let normal = Font::new(self.px(14), 400);
         let bold = Font::new(self.px(14), 600);
         let small = Font::new(self.px(12), 400);
@@ -347,23 +499,32 @@ impl Editor {
                 self.paint_button(&canvas, b);
             }
             self.paint_zones(&canvas, &view);
+            if self.name.is_some() {
+                let line = Some((2.0 * self.scale, argb(255, t.accent)));
+                canvas.round(self.name_box(), 6.0 * self.scale, Some(argb(255, t.panel)), line);
+            }
         }
         // 글자는 도형을 모두 그린 뒤에 올린다.
-        text(dc, &bold, t.text, self.rect(24, 70, 208, 24), "준비된 배치", DT_LEFT);
-        text(dc, &bold, t.text, self.rect(256, 70, 600, 24), "영역 (누르면 선택, 경계를 끌면 크기 조절)", DT_LEFT);
+        if self.mine && self.config.mine.is_empty() {
+            for (i, line) in ["아직 저장한 배치가 없어요.", "영역을 고친 다음", "'배치 저장'을 누르세요."].into_iter().enumerate() {
+                text(dc, &small, t.muted, self.rect(MARGIN, TOP + 24 + i as i32 * 22, f.column(), 22), line, DT_CENTER);
+            }
+        }
+        text(dc, &bold, t.text, self.rect(f.x, 70, f.width - MARGIN - f.x, 24), "영역 (누르면 선택, 경계를 끌면 크기 조절)", DT_LEFT);
         let gap = format!("간격 {}", self.config.gap);
-        text(dc, &bold, t.text, self.rect(24, 476, 104, 40), &gap, DT_LEFT);
+        text(dc, &bold, t.text, self.rect(MARGIN, f.height - 116, f.column() - 104, 40), &gap, DT_LEFT);
         for b in &view.buttons {
-            let preset = matches!(b.action, Action::Preset(_));
+            let preset = b.is_card();
+            let little = preset || matches!(b.action, Action::Shelf(_) | Action::Forget(_));
             let color = if !b.enabled {
                 mix(t.muted, t.background, 50)
-            } else if b.selected && !preset {
+            } else if b.selected && b.filled() {
                 t.on_accent
             } else {
                 t.text
             };
             let rect = if preset { Rect::new(b.rect.left, b.rect.bottom - self.px(26), b.rect.right, b.rect.bottom - self.px(3)) } else { b.rect };
-            text(dc, if preset { &small } else { &normal }, color, rect.inset(self.px(2)), &b.label, DT_CENTER);
+            text(dc, if little { &small } else { &normal }, color, rect.inset(self.px(2)), &b.label, DT_CENTER);
         }
         if let Some(m) = self.monitors.get(self.current) {
             let real = self.layout().zones(m.work, m.px(self.config.gap));
@@ -379,38 +540,55 @@ impl Editor {
                 }
             }
         }
+        if self.name.is_some() {
+            text(dc, &normal, t.text, self.rect(MARGIN, f.height - 56, 48, 32), "이름", DT_LEFT);
+            let x = NAME_X + NAME_WIDTH + 180;
+            let hint = self.note.as_deref().unwrap_or("같은 이름으로 저장하면 그 배치를 덮어써요.");
+            text(dc, &normal, t.muted, self.rect(x, f.height - 56, f.width - MARGIN - x, 32), hint, DT_LEFT);
+            return;
+        }
         let (color, message) = if self.failed {
             (t.text, "설정 파일을 저장하지 못했어요. 지금은 적용되지만 다시 켜면 사라집니다.")
+        } else if let Some(note) = &self.note {
+            (t.text, note.as_str())
         } else if self.conflict {
             (t.text, "FancyZones가 함께 켜져 있어요. PowerToys 설정에서 FancyZones를 꺼 주세요.")
         } else {
             (t.muted, "Shift를 누른 채 창을 끌면 이 영역이 나타나요. 경계에 놓으면 두 영역을 합쳐 채웁니다. 바꾼 내용은 바로 저장돼요.")
         };
-        text(dc, &normal, color, self.rect(24, 536, 832, 32), message, DT_LEFT);
+        text(dc, &normal, color, self.rect(MARGIN, f.height - 56, f.width - MARGIN * 2 - 184, 32), message, DT_LEFT);
     }
 
     fn paint_button(&self, canvas: &Canvas, b: &Button) {
         let t = &self.theme;
         let radius = 6.0 * self.scale;
-        let preset = matches!(b.action, Action::Preset(_));
         let hovered = self.hover == Hit::Button(b.action);
-        let mut fill = if b.selected && !preset { t.accent } else { t.control };
+        let mut fill = if b.selected && b.filled() { t.accent } else { t.control };
         if !b.enabled {
             fill = t.background;
         } else if self.pressed == Some(b.action) || hovered {
-            fill = if b.selected && !preset { mix(t.accent, t.on_accent, 12) } else { t.hover };
+            fill = if b.selected && b.filled() { mix(t.accent, t.on_accent, 12) } else { t.hover };
         }
         let line = if b.selected { (2.0 * self.scale, argb(255, t.accent)) } else { (self.scale, argb(255, t.border)) };
         canvas.round(b.rect, radius, Some(argb(255, fill)), Some(line));
-        if let Action::Preset(i) = b.action {
+        let thumbnail = match b.action {
+            Action::Preset(i) => presets().into_iter().nth(i).map(|p| p.1),
+            Action::Mine(i) => self.config.mine.get(i).map(|m| m.layout.clone()),
+            _ => None,
+        };
+        if let Some(layout) = thumbnail {
             let area = Rect::new(
                 b.rect.left + self.px(12),
                 b.rect.top + self.px(10),
                 b.rect.right - self.px(12),
                 b.rect.bottom - self.px(28),
             );
+            // 카드가 길쭉해져도 그림은 화면 비율을 지킨다.
+            let (w, h) = (area.width().min(area.height() * 76 / 46), area.height().min(area.width() * 46 / 76));
+            let (x, y) = (area.left + (area.width() - w) / 2, area.top + (area.height() - h) / 2);
+            let area = Rect::new(x, y, x + w, y + h);
             let color = if b.selected { t.accent } else { mix(t.muted, t.control, 35) };
-            for z in &presets()[i].1.zones(area.inset(-self.px(2)), self.px(2)) {
+            for z in &layout.zones(area.inset(-self.px(2)), self.px(2)) {
                 canvas.round(*z, 2.0 * self.scale, Some(argb(255, color)), None);
             }
         }
@@ -536,6 +714,31 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             EndPaint(hwnd, &ps);
         }
         WM_ERASEBKGND => return 1,
+        WM_SIZE => {
+            InvalidateRect(hwnd, null(), 0);
+            place_name();
+        }
+        // 다른 창에 갔다 와도 이름을 이어서 적을 수 있게 한다.
+        WM_SETFOCUS => {
+            if let Some(edit) = with(|e| e.name.as_ref().map(|n| n.0)).flatten() {
+                SetFocus(edit);
+            }
+        }
+        WM_CTLCOLOREDIT => {
+            let t = theme::current();
+            let dc = wparam as HDC;
+            SetTextColor(dc, colorref(t.text));
+            SetBkColor(dc, colorref(t.panel));
+            SetDCBrushColor(dc, colorref(t.panel));
+            return GetStockObject(DC_BRUSH) as LRESULT;
+        }
+        MSG_NAMED => close_name(wparam == 1),
+        WM_GETMINMAXINFO => {
+            if let Some(scale) = with(|e| e.scale) {
+                let (w, h) = outer_size(scale, GetDpiForWindow(hwnd));
+                (*(lparam as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: w, y: h };
+            }
+        }
         WM_LBUTTONDOWN => {
             with(|e| e.mouse_down(point(lparam)));
         }
@@ -550,8 +753,12 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             with(|e| e.mouse_move(point(lparam)));
         }
         WM_LBUTTONUP => {
-            with(|e| e.mouse_up(point(lparam)));
+            let later = with(|e| {
+                e.mouse_up(point(lparam));
+                e.later.take()
+            });
             ReleaseCapture();
+            do_later(hwnd, later.flatten());
         }
         WM_CAPTURECHANGED => {
             with(|e| e.cancel_drag());
@@ -567,8 +774,12 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             return 1;
         }
         WM_KEYDOWN => {
-            if with(|e| e.key(wparam as u16)) == Some(true) {
-                DestroyWindow(hwnd);
+            match with(|e| (e.key(wparam as u16), e.later.take())) {
+                Some((true, _)) => {
+                    DestroyWindow(hwnd);
+                }
+                Some((false, later)) => do_later(hwnd, later),
+                None => {}
             }
         }
         WM_SETTINGCHANGE => {
@@ -591,11 +802,196 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
     0
 }
 
+fn do_later(hwnd: HWND, later: Option<Later>) {
+    match later {
+        Some(Later::OpenName) => open_name(hwnd),
+        Some(Later::CloseName { save }) => close_name(save),
+        Some(Later::Export) => export(hwnd),
+        Some(Later::Import) => import(hwnd),
+        None => {}
+    }
+}
+
+/// 이름 칸에서 Enter는 저장, Esc는 취소.
+unsafe extern "system" fn name_proc(edit: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+    match (message, w as u16) {
+        (WM_KEYDOWN, key @ (VK_RETURN | VK_ESCAPE)) => {
+            // 자기 처리 중에 창을 없애지 않도록 나중에 하게 한다.
+            PostMessageW(GetParent(edit), MSG_NAMED, (key == VK_RETURN) as usize, 0);
+            0
+        }
+        // 한 줄짜리 칸에서 Enter와 Esc가 내는 경고음을 막는다.
+        (WM_CHAR, VK_RETURN | VK_ESCAPE) => 0,
+        _ => DefSubclassProc(edit, message, w, l),
+    }
+}
+
+fn open_name(hwnd: HWND) {
+    let Some((suggestion, full)) = with(|e| (e.config.next_name(), e.config.mine.len() >= MAX_MINE)) else { return };
+    // SAFETY: 문자열은 호출이 끝날 때까지 살아 있다. 칸은 편집 창과 함께 사라진다.
+    unsafe {
+        let style = WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL as u32;
+        let (class, blank) = (wide("EDIT"), wide(""));
+        let edit =
+            CreateWindowExW(0, class.as_ptr(), blank.as_ptr(), style, 0, 0, 0, 0, hwnd, null_mut(), module(), null());
+        if edit.is_null() {
+            return;
+        }
+        SetWindowSubclass(edit, Some(name_proc), 1, 0);
+        SendMessageW(edit, EM_SETLIMITTEXT, MAX_NAME, 0);
+        with(|e| {
+            e.name = Some((edit, Font::new(e.px(14), 400)));
+            e.note = full.then(|| format!("{MAX_MINE}개가 다 찼어요. 같은 이름만 덮어써요."));
+            e.redraw();
+        });
+        place_name();
+        if !full {
+            SetWindowTextW(edit, wide(&suggestion).as_ptr());
+        }
+        SendMessageW(edit, EM_SETSEL, 0, -1);
+        SetFocus(edit);
+    }
+}
+
+/// 창 크기나 배율이 바뀌면 이름 칸도 따라 옮긴다.
+fn place_name() {
+    let place = with(|e| {
+        let (edit, size) = (e.name.as_ref()?.0, e.px(14));
+        let font = Font::new(size, 400);
+        let handle = font.0;
+        let old = e.name.replace((edit, font));
+        let (r, line) = (e.name_box(), e.px(20));
+        let top = r.top + (r.height() - line) / 2;
+        Some((edit, handle, Rect::new(r.left + e.px(10), top, r.right - e.px(10), top + line), old))
+    });
+    if let Some((edit, font, r, _old)) = place.flatten() {
+        // SAFETY: 새 글꼴로 바꾼 뒤에 예전 글꼴이 해제된다.
+        unsafe {
+            SendMessageW(edit, WM_SETFONT, font as usize, 1);
+            SetWindowPos(edit, null_mut(), r.left, r.top, r.width(), r.height(), SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+}
+
+fn close_name(save: bool) {
+    let Some(edit) = with(|e| e.name.as_ref().map(|n| n.0)).flatten() else { return };
+    let mut buffer = [0u16; MAX_NAME * 2 + 1];
+    // SAFETY: 버퍼 길이를 함께 넘긴다.
+    unsafe { GetWindowTextW(edit, buffer.as_mut_ptr(), buffer.len() as i32) };
+    let name = from_wide(&buffer);
+    let done = with(|e| {
+        if save {
+            let (before, layout) = (e.config.clone(), e.layout());
+            if !e.config.keep(&name, layout) {
+                let full = e.config.mine.len() >= MAX_MINE;
+                e.note = Some(if full && !name.trim().is_empty() {
+                    format!("{MAX_MINE}개까지예요. 하나를 지워 주세요.")
+                } else {
+                    "이름을 적어 주세요.".into()
+                });
+                e.redraw();
+                return None;
+            }
+            e.remember(before);
+            e.mine = true;
+            e.note = Some(format!("'{}' 배치를 저장했어요. 왼쪽 '내 배치'에서 언제든 다시 쓸 수 있어요.", name.trim()));
+            e.apply();
+        } else {
+            e.note = None;
+        }
+        e.redraw();
+        Some((e.hwnd, e.name.take()))
+    });
+    // SAFETY: 이름 칸을 없앤 뒤에 글꼴이 해제된다.
+    unsafe {
+        match done.flatten() {
+            Some((hwnd, _font)) => {
+                DestroyWindow(edit);
+                SetFocus(hwnd);
+            }
+            None => {
+                SetFocus(edit);
+            }
+        }
+    }
+}
+
+/// 파일 고르는 창. 취소하면 None.
+fn choose_file(hwnd: HWND, saving: bool) -> Option<PathBuf> {
+    let mut path = [0u16; 1024];
+    if saving {
+        for (to, c) in path.iter_mut().zip("창맞춤_설정.json".encode_utf16()) {
+            *to = c;
+        }
+    }
+    let filter = wide("창맞춤 설정 (*.json)\0*.json\0모든 파일\0*.*\0");
+    let (title, extension) = (wide(if saving { "설정 내보내기" } else { "설정 불러오기" }), wide("json"));
+    let mut o = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: hwnd,
+        lpstrFilter: filter.as_ptr(),
+        lpstrFile: path.as_mut_ptr(),
+        nMaxFile: path.len() as u32,
+        lpstrTitle: title.as_ptr(),
+        lpstrDefExt: extension.as_ptr(),
+        Flags: OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_HIDEREADONLY,
+        ..Default::default()
+    };
+    // SAFETY: 구조체가 가리키는 버퍼는 모두 호출이 끝날 때까지 살아 있다.
+    let ok = unsafe {
+        if saving {
+            o.Flags |= OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+            GetSaveFileNameW(&mut o)
+        } else {
+            o.Flags |= OFN_FILEMUSTEXIST;
+            GetOpenFileNameW(&mut o)
+        }
+    };
+    (ok != 0).then(|| PathBuf::from(from_wide(&path)))
+}
+
+fn export(hwnd: HWND) {
+    let Some(path) = choose_file(hwnd, true) else { return };
+    with(|e| {
+        e.note = Some(match e.config.save(&path) {
+            Ok(()) => "설정을 파일로 내보냈어요.".into(),
+            Err(error) => format!("내보내지 못했어요. {error}"),
+        });
+        e.redraw();
+    });
+}
+
+fn import(hwnd: HWND) {
+    let Some(path) = choose_file(hwnd, false) else { return };
+    with(|e| {
+        match Config::import(&path, &e.config, &keys(&e.monitors)) {
+            Some(config) => {
+                let before = std::mem::replace(&mut e.config, config);
+                e.remember(before);
+                e.note = Some("설정을 불러왔어요. 되돌리기를 누르면 이전 배치로 돌아가요.".into());
+                e.apply();
+                e.update_theme();
+            }
+            None => e.note = Some("창맞춤에서 내보낸 설정 파일이 아니거나 읽을 수 없어요.".into()),
+        }
+        e.redraw();
+    });
+}
+
+/// 안쪽이 기본 크기일 때 테두리까지 포함한 창 크기
+fn outer_size(scale: f32, dpi: u32) -> (i32, i32) {
+    let mut r = RECT { left: 0, top: 0, right: (WIDTH as f32 * scale) as i32, bottom: (HEIGHT as f32 * scale) as i32 };
+    // SAFETY: 구조체 하나를 고쳐 쓴다.
+    unsafe { AdjustWindowRectExForDpi(&mut r, STYLE, 0, 0, dpi) };
+    (r.right - r.left, r.bottom - r.top)
+}
+
 pub fn open() {
     if let Some(hwnd) = with(|e| e.hwnd) {
         // SAFETY: 이미 떠 있는 자기 창을 앞으로 가져온다.
         unsafe {
-            ShowWindow(hwnd, SW_RESTORE);
+            // 최대화해 둔 창은 그대로 둔다.
+            ShowWindow(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
             SetForegroundWindow(hwnd);
         }
         return;
@@ -619,9 +1015,7 @@ pub fn open() {
             ..Default::default()
         };
         RegisterClassExW(&wc);
-        let mut r = RECT { left: 0, top: 0, right: (WIDTH as f32 * scale) as i32, bottom: (HEIGHT as f32 * scale) as i32 };
-        AdjustWindowRectExForDpi(&mut r, STYLE, 0, 0, (m.scale * 96.0) as u32);
-        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        let (w, h) = outer_size(scale, (m.scale * 96.0) as u32);
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
@@ -653,6 +1047,10 @@ pub fn open() {
                 pressed: None,
                 dragging: None,
                 focus: None,
+                mine: false,
+                name: None,
+                later: None,
+                note: None,
                 failed: false,
                 conflict: startup::fancyzones_running(),
             })

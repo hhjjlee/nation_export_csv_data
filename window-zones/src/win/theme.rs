@@ -1,4 +1,23 @@
 use super::util::registry_dword;
+use crate::core::config::ThemeMode;
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+
+/// 사용자가 고른 화면 색. 편집 창, 영역 표시, 조절 막대가 함께 쓴다.
+static MODE: AtomicU8 = AtomicU8::new(ThemeMode::System as u8);
+
+pub fn set_mode(mode: ThemeMode) {
+    MODE.store(mode as u8, Relaxed);
+}
+
+fn is_dark() -> bool {
+    match MODE.load(Relaxed) {
+        m if m == ThemeMode::Light as u8 => false,
+        m if m == ThemeMode::Dark as u8 => true,
+        _ => {
+            registry_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0)
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
@@ -35,8 +54,7 @@ pub fn mix(a: u32, b: u32, percent_b: u32) -> u32 {
 }
 
 pub fn current() -> Theme {
-    let dark = registry_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme")
-        == Some(0);
+    let dark = is_dark();
     let mut accent = system_accent();
     // 배경에 묻히는 강조색은 밝기를 조절한다.
     if dark && luminance(accent) < 90 {

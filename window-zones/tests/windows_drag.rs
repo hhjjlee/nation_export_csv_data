@@ -20,7 +20,7 @@ mod windows {
     use std::sync::mpsc;
     use std::thread::sleep;
     use std::time::{Duration, Instant};
-    use window_zones::core::config::Config;
+    use window_zones::core::config::{Config, ThemeMode};
     use window_zones::core::geometry::Rect;
     use window_zones::core::joint::{self, moved, rescale};
     use window_zones::core::layout::Axis;
@@ -157,6 +157,25 @@ mod windows {
             Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
         });
         ms(30);
+    }
+
+    /// 자판 배열과 상관없이 글자를 그대로 넣는다.
+    fn type_text(text: &str) {
+        for c in text.encode_utf16() {
+            for flags in [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP] {
+                send(INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: 0, wScan: c, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+                });
+            }
+            ms(5);
+        }
+        ms(150);
+    }
+
+    fn tap(vk: u16) {
+        key(vk, true);
+        key(vk, false);
     }
 
     fn mouse(flags: u32, dx: i32, dy: i32) {
@@ -315,6 +334,21 @@ mod windows {
         }
     }
 
+    /// 파일 고르는 창이 뜨면 경로를 적고 Enter를 누른다.
+    fn answer_file_dialog(path: &std::path::Path) -> bool {
+        let class = wide("#32770");
+        let find = || unsafe { FindWindowW(class.as_ptr(), null()) };
+        if !wait_for(8000, || !find().is_null()) {
+            return false;
+        }
+        ms(1200);
+        unsafe { SetForegroundWindow(find()) };
+        ms(300);
+        type_text(&path.to_string_lossy());
+        tap(VK_RETURN);
+        wait_for(5000, || find().is_null())
+    }
+
     fn describe(h: HWND) -> String {
         unsafe {
             let (mut class, mut title, mut path, mut pid, mut size) = ([0u16; 128], [0u16; 128], [0u16; 260], 0, 260);
@@ -390,7 +424,10 @@ mod windows {
     }
 
     fn halves(work: Rect, scale: f32) -> (Rect, Rect) {
-        let gap = (8.0 * scale).round() as i32;
+        halves_with(work, (8.0 * scale).round() as i32)
+    }
+
+    fn halves_with(work: Rect, gap: i32) -> (Rect, Rect) {
         let (near, far) = (gap / 2, gap - gap / 2);
         let all = work.inset(gap);
         if work.height() > work.width() {
@@ -920,6 +957,20 @@ mod windows {
         println!("메모리: 작업 집합 {}KB, 전용 {}KB (편집 창을 열기 전)", m.0, m.1);
         drop(app);
 
+        // 간격을 0으로 두면 틈이 없다. 그래도 경계를 잡아 끌 수 있어야 한다.
+        {
+            let data = std::env::temp_dir().join(format!("zones-test-{}", std::process::id()));
+            std::fs::create_dir_all(&data).unwrap();
+            std::fs::write(data.join("설정.json"), r#"{"gap":0}"#).unwrap();
+            let app = App::start(&["--hidden"]);
+            let (left, right) = halves_with(work, 0);
+            let a = Window::new(WS_OVERLAPPEDWINDOW, home);
+            carry(&a, left);
+            let b = Window::new(WS_OVERLAPPEDWINDOW, home);
+            carry(&b, right);
+            resize_pair(&mut t, &app, "간격 0", (&a, left), (&b, right));
+        }
+
         // 편집 창: 눌러 보고 결과가 저장되는지 확인한다.
         let app = App::start(&[]);
         let class = wide("WindowZones.Editor");
@@ -958,6 +1009,98 @@ mod windows {
         click(210, 496); // 간격 +
         t.check("간격 늘리기", wait_for(2000, || saved().contains("\"gap\": 10")), String::new());
         shoot("편집창_수정후");
+
+        // 화면 색
+        let config = || serde_json::from_str::<Config>(&saved()).unwrap_or_default();
+        let back = || unsafe {
+            let dc = GetDC(editor);
+            let color = GetPixel(dc, (10.0 * scale) as i32, (10.0 * scale) as i32);
+            ReleaseDC(editor, dc);
+            color
+        };
+        let auto = back();
+        for (x, mode, color) in [(728, ThemeMode::Light, 0xf5f5f5), (816, ThemeMode::Dark, 0x1f1f1f), (640, ThemeMode::System, auto)] {
+            click(x, 38);
+            let ok = wait_for(2000, || config().theme == mode && back() == color);
+            shoot(&format!("편집창_{mode:?}"));
+            t.check(&format!("화면 색 {mode:?}"), ok, format!("{:06x}", back()));
+        }
+
+        // 최대화
+        let client = || unsafe {
+            let mut r = RECT::default();
+            GetClientRect(editor, &mut r);
+            ((r.right as f32 / scale) as i32, (r.bottom as f32 / scale) as i32)
+        };
+        let normal = client();
+        let double_click = || {
+            for _ in 0..2 {
+                let mut p = POINT { x: client().0 / 2, y: 0 };
+                unsafe { ClientToScreen(editor, &mut p) };
+                press((p.x, p.y - 14));
+                release();
+            }
+        };
+        double_click();
+        let big = wait_for(3000, || unsafe { IsZoomed(editor) } != 0);
+        ms(500);
+        let size = client();
+        t.check("제목을 두 번 눌러 최대화", big && size.0 > normal.0, format!("{normal:?} → {size:?}"));
+        shoot("편집창_최대화");
+        click(size.0 - 24 - 128, 38); // 넓어진 창에서도 라이트 단추를 제자리에서 누를 수 있는지
+        t.check("최대화한 창에서 단추 누르기", wait_for(2000, || back() == 0xf5f5f5), format!("{:06x}", back()));
+        shoot("편집창_최대화_라이트");
+        click(size.0 - 24 - 216, 38);
+        double_click();
+        let again = wait_for(3000, || client() == normal);
+        t.check("다시 두 번 눌러 원래 크기로", again, format!("{:?}", client()));
+        unsafe { SetWindowPos(editor, null_mut(), 0, 0, 300, 200, SWP_NOMOVE | SWP_NOZORDER) };
+        ms(300);
+        t.check("너무 작게 줄어들지 않음", client() == normal, format!("{:?}", client()));
+
+        // 내 배치
+        let names = || config().mine.into_iter().map(|m| m.name).collect::<Vec<_>>();
+        let now = || config().monitors[0].layout.clone();
+        let custom = now();
+        click(820, 496);
+        ms(200);
+        shoot("편집창_이름");
+        tap(VK_RETURN);
+        t.check("이름을 그대로 두고 저장", wait_for(2000, || names() == ["내 배치 1"]), format!("{:?}", names()));
+        click(820, 496);
+        type_text("업무용");
+        tap(VK_RETURN);
+        t.check("이름을 적어 저장", wait_for(2000, || names() == ["내 배치 1", "업무용"]), format!("{:?}", names()));
+        shoot("편집창_내배치");
+        click(820, 496);
+        type_text("취소할 이름");
+        tap(VK_ESCAPE);
+        ms(300);
+        t.check("Esc를 누르면 저장하지 않고 창도 그대로", names().len() == 2 && find() == editor, format!("{:?}", names()));
+        click(74, 79);
+        click(74, 140); // 준비된 배치: 반반
+        t.check("준비된 배치로 바꾸기", wait_for(2000, || now().count() == 2), now().count().to_string());
+        click(182, 79);
+        click(74, 160); // 내 배치 1
+        t.check("내 배치를 눌러 되살리기", wait_for(2000, || now() == custom), now().count().to_string());
+        click(218, 114); // 업무용 지우기
+        t.check("내 배치 지우기", wait_for(2000, || names() == ["내 배치 1"]), format!("{:?}", names()));
+        click(720, 496);
+        t.check("지운 배치 되돌리기", wait_for(2000, || names().len() == 2), format!("{:?}", names()));
+
+        // 내보내기와 불러오기
+        let file = app.data.join("내보낸 설정.json");
+        let before = config();
+        click(728, 552);
+        let ok = answer_file_dialog(&file) && wait_for(3000, || file.exists());
+        t.check("설정 내보내기", ok, file.display().to_string());
+        click(210, 496);
+        click(218, 114);
+        let changed = wait_for(2000, || config().gap == before.gap + 2 && names().len() == 1);
+        click(816, 552);
+        let ok = answer_file_dialog(&file) && wait_for(3000, || config() == before);
+        t.check("설정 불러오기", changed && ok, format!("간격 {} {:?}", config().gap, names()));
+        shoot("편집창_불러온뒤");
         let again = Command::new(std::env::var("ZONES_EXE").unwrap_or(env!("CARGO_BIN_EXE_window-zones").into()))
             .env("WINDOW_ZONES_DATA", &app.data)
             .spawn()

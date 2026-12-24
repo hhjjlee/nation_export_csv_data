@@ -1,10 +1,13 @@
-use super::layout::{default_for, Node};
+use super::layout::{default_for, presets, Node};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
 use std::path::Path;
 
 pub const MAX_GAP: i32 = 32;
+/// 저장할 수 있는 내 배치 수와 이름 길이
+pub const MAX_MINE: usize = 8;
+pub const MAX_NAME: usize = 20;
 
 /// 모니터를 알아보는 정보.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +36,23 @@ pub struct Saved {
     pub layout: Node,
 }
 
+/// 사용자가 이름을 붙여 둔 배치
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mine {
+    pub name: String,
+    pub layout: Node,
+}
+
+/// 화면 색. `System`은 윈도우 설정을 따른다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -40,12 +60,14 @@ pub struct Config {
     pub gap: i32,
     /// 맞춰 둔 창 사이에 조절 막대를 둘지
     pub handles: bool,
+    pub theme: ThemeMode,
     pub monitors: Vec<Saved>,
+    pub mine: Vec<Mine>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { gap: 8, handles: true, monitors: Vec::new() }
+        Self { gap: 8, handles: true, theme: ThemeMode::System, monitors: Vec::new(), mine: Vec::new() }
     }
 }
 
@@ -79,7 +101,59 @@ impl Config {
     fn sanitize(mut self) -> Self {
         self.gap = self.gap.clamp(0, MAX_GAP);
         self.monitors.retain(|s| s.layout.is_valid());
+        self.mine.retain_mut(|m| {
+            m.name = clean_name(&m.name);
+            !m.name.is_empty() && m.layout.is_valid()
+        });
+        self.mine.truncate(MAX_MINE);
         self
+    }
+
+    /// 새 배치에 미리 적어 둘 이름. 아직 쓰지 않은 가장 작은 번호를 붙인다.
+    pub fn next_name(&self) -> String {
+        let name = |n: usize| format!("내 배치 {n}");
+        (1..).map(name).find(|n| !self.mine.iter().any(|m| m.name == *n)).unwrap_or_default()
+    }
+
+    /// 배치에 이름을 붙여 저장한다. 같은 이름이 있으면 덮어쓴다. 이름이 비었거나 자리가 없으면 false.
+    pub fn keep(&mut self, name: &str, layout: Node) -> bool {
+        let name = clean_name(name);
+        if name.is_empty() {
+            return false;
+        }
+        if let Some(m) = self.mine.iter_mut().find(|m| m.name == name) {
+            m.layout = layout;
+            return true;
+        }
+        let room = self.mine.len() < MAX_MINE;
+        if room {
+            self.mine.push(Mine { name, layout });
+        }
+        room
+    }
+
+    /// 고를 수 있는 모든 배치. 준비된 배치 다음에 내 배치가 온다.
+    pub fn choices(&self) -> Vec<(String, Node)> {
+        let ready = presets().into_iter().map(|(name, layout)| (name.to_string(), layout));
+        ready.chain(self.mine.iter().map(|m| (m.name.clone(), m.layout.clone()))).collect()
+    }
+
+    /// 내보낸 파일을 읽는다. 이 프로그램의 설정이 아니면 None.
+    /// 파일에 없는 모니터가 지금 연결되어 있으면 `current`의 배치를 이어 쓴다.
+    pub fn import(path: &Path, current: &Config, connected: &[MonitorKey]) -> Option<Self> {
+        let text = fs::read_to_string(path).ok()?;
+        let value: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+        // 항목이 빠져 있어도 기본값으로 읽히므로, 다른 프로그램의 파일은 여기서 걸러 낸다.
+        if value.get("gap").is_none() || value.get("monitors").is_none() {
+            return None;
+        }
+        let mut new = serde_json::from_value::<Config>(value).ok()?.sanitize();
+        for key in connected {
+            if new.position(key, connected).is_none() && current.position(key, connected).is_some() {
+                new.set_layout(key, current.layout(key, connected));
+            }
+        }
+        Some(new)
     }
 
     /// 설정을 읽는다. 파일이 없으면 None. 깨졌으면 원본을 `.손상`으로 남기고 기본값을 쓴다.
@@ -103,6 +177,11 @@ impl Config {
         fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
         fs::rename(&tmp, path)
     }
+}
+
+fn clean_name(name: &str) -> String {
+    let name: String = name.chars().filter(|c| !c.is_control()).collect();
+    name.trim().chars().take(MAX_NAME).collect::<String>().trim_end().to_string()
 }
 
 #[cfg(test)]
@@ -145,8 +224,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("wz-{}", std::process::id()));
         let path = dir.join("안쪽").join("설정.json");
         assert_eq!(Config::load(&path), None);
-        let mut c = Config { gap: 12, ..Default::default() };
+        let mut c = Config { gap: 12, theme: ThemeMode::Dark, ..Default::default() };
         c.set_layout(&key(A), presets()[7].1.clone());
+        assert!(c.keep("업무용", presets()[2].1.clone()));
         c.save(&path).unwrap();
         c.save(&path).unwrap();
         assert_eq!(Config::load(&path), Some(c));
@@ -158,6 +238,54 @@ mod tests {
         // 잘못된 값은 그 항목만 버린다.
         fs::write(&path, r#"{"gap":999,"monitors":[{"monitor":{"id":"x","width":1,"height":1},"layout":{"split":{"axis":"rows","parts":[]}}}]}"#).unwrap();
         assert_eq!(Config::load(&path), Some(Config { gap: MAX_GAP, ..Default::default() }));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn 내_배치를_이름으로_저장하고_덮어쓴다() {
+        let mut c = Config::default();
+        assert_eq!(c.next_name(), "내 배치 1");
+        assert!(c.keep("내 배치 1", presets()[1].1.clone()));
+        assert_eq!(c.next_name(), "내 배치 2");
+        assert!(c.keep("  업무용\n", presets()[2].1.clone()));
+        assert!(c.keep("업무용", presets()[3].1.clone()));
+        assert_eq!(c.mine.len(), 2);
+        assert_eq!(c.mine[1], Mine { name: "업무용".into(), layout: presets()[3].1.clone() });
+        assert!(!c.keep("   ", Node::Zone));
+        assert_eq!(c.choices().len(), presets().len() + 2);
+
+        while c.mine.len() < MAX_MINE {
+            assert!(c.keep(&c.next_name(), Node::Zone));
+        }
+        assert!(!c.keep("하나 더", Node::Zone));
+        // 가득 찼어도 이미 있는 이름은 고칠 수 있다.
+        assert!(c.keep("업무용", Node::Zone));
+    }
+
+    #[test]
+    fn 내보낸_설정을_다시_불러온다() {
+        let dir = std::env::temp_dir().join(format!("wz-import-{}", std::process::id()));
+        let path = dir.join("창맞춤_설정.json");
+        let mut old = Config { gap: 0, theme: ThemeMode::Light, ..Default::default() };
+        old.set_layout(&key(A), presets()[1].1.clone());
+        old.keep("업무용", presets()[6].1.clone());
+        old.save(&path).unwrap();
+        assert_eq!(Config::import(&path, &Config::default(), &[key(A)]), Some(old.clone()));
+
+        // 파일에 없는 모니터는 지금 배치를 이어 쓰고, 같은 모델은 파일의 배치를 쓴다.
+        let mut now = Config::default();
+        now.set_layout(&key(C), Node::Zone);
+        now.set_layout(&key(D), Node::Zone);
+        let on = [key(C), key(D)];
+        let new = Config::import(&path, &now, &on).unwrap();
+        assert_eq!((new.gap, new.mine.len()), (0, 1));
+        assert_eq!((new.layout(&on[0], &on).count(), new.layout(&on[1], &on).count()), (3, 1));
+
+        for wrong in ["{}", "[1]", "글자", r#"{"gap":"넓게","monitors":[]}"#] {
+            fs::write(&path, wrong).unwrap();
+            assert_eq!(Config::import(&path, &now, &on), None, "{wrong}");
+        }
+        assert_eq!(Config::import(&dir.join("없음.json"), &now, &on), None);
         fs::remove_dir_all(dir).unwrap();
     }
 }

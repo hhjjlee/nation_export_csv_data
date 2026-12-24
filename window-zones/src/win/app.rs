@@ -7,11 +7,11 @@ use super::session::{Session, Start};
 use super::startup::{self, ARG_HIDDEN, ARG_TAKEOVER};
 use super::tray::{self, Command};
 use super::util::{data_dir, log, module, trace, wide, APP_NAME};
-use super::{editor, monitors::keys};
+use super::{editor, monitors::keys, theme};
 use crate::core::config::{Config, MAX_GAP};
 use crate::core::geometry::Rect;
 use crate::core::joint::{self, rescale};
-use crate::core::layout::{presets, rect_of};
+use crate::core::layout::rect_of;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -346,6 +346,7 @@ impl App {
             }
         }
         self.config = config;
+        theme::set_mode(self.config.theme);
         self.refresh_handles_soon();
         match self.config.save(&self.path) {
             Ok(()) => true,
@@ -384,10 +385,10 @@ fn open_menu(hwnd: HWND) {
     let paused = with(|a| a.paused).unwrap_or(false);
     let handles = config.handles;
     // 메뉴가 떠 있는 동안에도 메시지가 돌기 때문에 상태를 잡지 않은 채로 부른다.
-    match tray::menu(hwnd, &items, handles, paused) {
+    match tray::menu(hwnd, &items, &config.choices(), handles, paused) {
         Some(Command::Edit) => editor::open(),
         Some(Command::Preset { monitor, preset }) => {
-            if let (Some(m), Some((_, node))) = (monitors.get(monitor), presets().into_iter().nth(preset)) {
+            if let (Some(m), Some((_, node))) = (monitors.get(monitor), config.choices().into_iter().nth(preset)) {
                 let mut config = config;
                 config.set_layout(&m.key, node);
                 store(config);
@@ -631,10 +632,12 @@ pub fn run() {
     let path = data_dir().join("설정.json");
     let loaded = Config::load(&path);
     let first_run = loaded.is_none();
+    let config = loaded.unwrap_or_default();
+    theme::set_mode(config.theme);
     APP.with(|a| {
         *a.borrow_mut() = Some(App {
             hwnd,
-            config: loaded.unwrap_or_default(),
+            config,
             path,
             monitors: monitors::all(),
             overlay: Overlay::new(),

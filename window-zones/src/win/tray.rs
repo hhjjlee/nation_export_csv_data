@@ -72,8 +72,8 @@ pub fn notify(hwnd: HWND, title: &str, text: &str) {
     unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
 }
 
-/// 메뉴를 띄우고 고른 항목을 돌려준다. `monitors`는 (이름, 지금 배치).
-pub fn menu(hwnd: HWND, monitors: &[(String, Node)], handles: bool, paused: bool) -> Option<Command> {
+/// 메뉴를 띄우고 고른 항목을 돌려준다. `monitors`는 (이름, 지금 배치), `choices`는 고를 수 있는 배치.
+pub fn menu(hwnd: HWND, monitors: &[(String, Node)], choices: &[(String, Node)], handles: bool, paused: bool) -> Option<Command> {
     let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
     // SAFETY: 메뉴는 끝에서 해제하고, 하위 메뉴는 함께 해제된다.
     let id = unsafe {
@@ -84,7 +84,12 @@ pub fn menu(hwnd: HWND, monitors: &[(String, Node)], handles: bool, paused: bool
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         for (m, (name, layout)) in monitors.iter().enumerate() {
             let sub = CreatePopupMenu();
-            for (p, (label, node)) in presets().iter().enumerate() {
+            for (p, (label, node)) in choices.iter().enumerate() {
+                if p == presets().len() {
+                    AppendMenuW(sub, MF_SEPARATOR, 0, null());
+                }
+                // 메뉴에서 &는 단축키 표시라 두 번 적어야 글자로 나온다.
+                let label = &label.replace('&', "&&");
                 add(sub, check(node == layout), PRESET + m * 100 + p, label);
             }
             add(menu, MF_POPUP, sub as usize, name);
