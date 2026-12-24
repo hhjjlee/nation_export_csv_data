@@ -3,7 +3,7 @@ use super::handles::{away, in_place, Edge, Handles, Member};
 use super::monitors::{self, Monitor};
 use super::overlay::Overlay;
 use super::place::{fits, Placer};
-use super::session::Session;
+use super::session::{Session, Start};
 use super::startup::{self, ARG_HIDDEN, ARG_TAKEOVER};
 use super::tray::{self, Command};
 use super::util::{data_dir, log, module, trace, wide, APP_NAME};
@@ -12,7 +12,7 @@ use crate::core::config::{Config, MAX_GAP};
 use crate::core::geometry::Rect;
 use crate::core::joint::{self, rescale};
 use crate::core::layout::{presets, rect_of};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
@@ -42,6 +42,11 @@ const HOTKEY_ESCAPE: i32 = 1;
 
 /// 맞춰 둔 창이 둘 이상일 때만 창 전환 알림에 반응한다.
 static PAIRED: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// 알림을 받은 순간의 모습. 처리가 밀려도 이것을 기준으로 삼는다.
+    static STARTED: Cell<Option<Start>> = const { Cell::new(None) };
+}
 
 const CLASS: &str = "WindowZones.Main";
 
@@ -125,7 +130,8 @@ impl App {
         // 이 창을 맞추던 중이었다면 사용자의 손을 따른다.
         self.placer.cancel(hwnd);
         let clock = Instant::now();
-        self.session = Session::begin(hwnd, &self.config);
+        let start = STARTED.take().filter(|s| s.hwnd == hwnd).or_else(|| Start::measure(hwnd));
+        self.session = start.map(|s| Session::begin(s, &self.config));
         trace(|| format!("시작: 준비에 {:?}", clock.elapsed()));
         if self.session.is_some() {
             self.timer(TIMER_DRAG, 15);
@@ -429,13 +435,16 @@ fn msg_taskbar() -> u32 {
     *ID.get_or_init(|| message_id("TaskbarCreated"))
 }
 
-/// 창 이동의 시작과 끝, 창 전환을 알려 준다. 여기서는 큐에 넣기만 한다.
+/// 창 이동의 시작과 끝, 창 전환을 알려 준다. 여기서는 시작 순간을 재고 큐에 넣기만 한다.
 unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _: u32, time: u32) {
     if object != OBJID_WINDOW || child != 0 {
         return;
     }
     let message = match event {
-        EVENT_SYSTEM_MOVESIZESTART => MSG_MOVE_START,
+        EVENT_SYSTEM_MOVESIZESTART => {
+            STARTED.set(Start::measure(hwnd));
+            MSG_MOVE_START
+        }
         EVENT_SYSTEM_MOVESIZEEND => MSG_MOVE_END,
         // 창 전환이나 최소화. 막대의 앞뒤 순서를 다시 맞춘다.
         _ if PAIRED.load(Relaxed) => MSG_STACK,

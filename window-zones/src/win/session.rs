@@ -26,6 +26,25 @@ struct Area {
     zones: Vec<Rect>,
 }
 
+/// 끌기가 시작된 순간의 모습. 빠르게 끌면 금세 달라지므로 알림을 받자마자 잰다.
+pub struct Start {
+    pub hwnd: HWND,
+    rect: Rect,
+    cursor: Point,
+    maximized: bool,
+    shift_at: Option<Instant>,
+}
+
+impl Start {
+    pub fn measure(hwnd: HWND) -> Option<Self> {
+        let shift_at = key_down(VK_SHIFT).then(Instant::now);
+        let (rect, cursor) = (window_rect(hwnd)?, cursor()?);
+        // SAFETY: 잘못된 창이면 0이나 null을 돌려준다.
+        let (root, zoomed) = unsafe { (GetAncestor(hwnd, GA_ROOT), IsZoomed(hwnd)) };
+        (root == hwnd).then_some(Self { hwnd, rect, cursor, maximized: zoomed != 0, shift_at })
+    }
+}
+
 pub struct Session {
     pub hwnd: HWND,
     start: Rect,
@@ -53,17 +72,8 @@ fn drags_full_window() -> bool {
 }
 
 impl Session {
-    pub fn begin(hwnd: HWND, config: &Config) -> Option<Self> {
-        // SAFETY: 잘못된 창이면 모두 0이나 null을 돌려준다.
-        let maximized = unsafe {
-            if hwnd.is_null() || GetAncestor(hwnd, GA_ROOT) != hwnd {
-                return None;
-            }
-            IsZoomed(hwnd) != 0
-        };
-        // 빠르게 끌면 금세 달라지므로 다른 일보다 먼저 잰다.
-        let (start, start_cursor) = (window_rect(hwnd)?, cursor()?);
-        let shift_at = key_down(VK_SHIFT).then(Instant::now);
+    pub fn begin(start: Start, config: &Config) -> Self {
+        let Start { hwnd, rect: start, cursor: start_cursor, maximized, shift_at } = start;
         let monitors = monitors::all();
         let connected = monitors::keys(&monitors);
         let areas = monitors
@@ -73,7 +83,7 @@ impl Session {
                 Area { zones: layout.zones(monitor.work, monitor.px(config.gap)), monitor }
             })
             .collect();
-        Some(Self { hwnd, start, start_cursor, maximized, motion: None, areas, shift_at })
+        Self { hwnd, start, start_cursor, maximized, motion: None, areas, shift_at }
     }
 
     pub fn alive(&self) -> bool {

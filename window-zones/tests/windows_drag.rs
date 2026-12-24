@@ -789,8 +789,9 @@ mod windows {
 
         {
             let a = Window::new(WS_OVERLAPPEDWINDOW, home);
-            let b = Window::new(WS_OVERLAPPEDWINDOW, home);
             carry(&a, left);
+            // 같은 자리에 겹쳐 띄우면 뒤 창을 잡을 수 없으므로 옮긴 다음에 만든다.
+            let b = Window::new(WS_OVERLAPPEDWINDOW, home);
             carry(&b, right);
             resize_pair(&mut t, &app, "좌우", (&a, left), (&b, right));
 
@@ -934,10 +935,14 @@ mod windows {
         // 방금 만든 배치(세 칸, 한 칸은 위아래로 나눔)를 창 네 개로 채우고 모든 경계를 끌어 본다.
         let config: Config = serde_json::from_str(&saved()).unwrap();
         let mut now = config.monitors[0].layout.zones(work, (config.gap as f32 * scale).round() as i32);
-        let all: Vec<Window> = now.iter().map(|_| Window::new(WS_OVERLAPPEDWINDOW, home)).collect();
-        for (w, want) in all.iter().zip(&now) {
-            carry(w, *want);
-        }
+        let all: Vec<Window> = now
+            .iter()
+            .map(|&want| {
+                let w = Window::new(WS_OVERLAPPEDWINDOW, home);
+                carry(&w, want);
+                w
+            })
+            .collect();
         let mut axes = Vec::new();
         for i in 0..joint::find(&now, 64).len() {
             let j = joint::find(&now, 64).remove(i);
