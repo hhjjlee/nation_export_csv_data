@@ -30,6 +30,7 @@ mod windows {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::ProcessStatus::*;
     use windows_sys::Win32::System::Threading::*;
+    use windows_sys::Win32::System::WindowsProgramming::{QueryProcessCycleTime, QueryThreadCycleTime};
     use windows_sys::Win32::UI::HiDpi::*;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -272,18 +273,33 @@ mod windows {
             }
         }
 
-        fn usage(&self) -> (f64, usize, usize) {
+        /// 지금까지 쓴 CPU 시간(밀리초). 작업 시간 기록은 15.6ms 단위라, 실제로 쓴 연산 횟수로 잰다.
+        fn cpu(&self) -> f64 {
             use std::os::windows::io::AsRawHandle;
-            let h = self.child.as_raw_handle() as HANDLE;
-            unsafe {
-                let mut t = [FILETIME::default(); 4];
-                let [a, b, k, u] = &mut t;
-                GetProcessTimes(h, a, b, k, u);
-                let n = |f: &FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
-                let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
-                GetProcessMemoryInfo(h, &mut m as *mut _ as *mut _, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32);
-                ((n(k) + n(u)) as f64 / 10_000.0, m.WorkingSetSize / 1024, m.PrivateUsage / 1024)
-            }
+            use std::sync::OnceLock;
+            static PER_MS: OnceLock<f64> = OnceLock::new();
+            let per_ms = PER_MS.get_or_init(|| unsafe {
+                let (mut a, mut b) = (0, 0);
+                let start = Instant::now();
+                QueryThreadCycleTime(GetCurrentThread(), &mut a);
+                while start.elapsed() < Duration::from_millis(200) {
+                    std::hint::spin_loop();
+                }
+                QueryThreadCycleTime(GetCurrentThread(), &mut b);
+                (b - a) as f64 / start.elapsed().as_secs_f64() / 1000.0
+            });
+            let mut cycles = 0;
+            unsafe { QueryProcessCycleTime(self.child.as_raw_handle() as HANDLE, &mut cycles) };
+            cycles as f64 / per_ms
+        }
+
+        /// 메모리(KB): 작업 집합과 전용
+        fn memory(&self) -> (usize, usize) {
+            use std::os::windows::io::AsRawHandle;
+            let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
+            let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+            unsafe { GetProcessMemoryInfo(self.child.as_raw_handle() as HANDLE, &mut m as *mut _ as *mut _, size) };
+            (m.WorkingSetSize / 1024, m.PrivateUsage / 1024)
         }
     }
 
@@ -872,13 +888,13 @@ mod windows {
             t.check("쉬기 전 막대가 있음", wait_for(2500, || on_handle(spot)), String::new());
             move_to(work.left + 60, work.top + 200);
             ms(500);
-            let before = app.usage();
+            let before = app.cpu();
             ms(4000);
-            let cpu = app.usage().0 - before.0;
-            t.check("막대가 있어도 쉬는 동안 CPU를 쓰지 않음", cpu < 1.0, format!("4초 동안 {cpu:.1}ms"));
+            let cpu = app.cpu() - before;
+            t.check("막대가 있어도 쉬는 동안 CPU를 쓰지 않음", cpu < 1.0, format!("4초 동안 {cpu:.3}ms"));
 
             // 맞춰 둔 창 위에서 마우스를 계속 움직여도 부담이 없어야 한다.
-            let before = app.usage();
+            let before = app.cpu();
             let start = Instant::now();
             let mut i = 0;
             while start.elapsed() < Duration::from_secs(3) {
@@ -886,8 +902,8 @@ mod windows {
                 move_to(left.left + 60 + i % 300, left.top + 100 + i % 200);
                 ms(4);
             }
-            let cpu = (app.usage().0 - before.0) / start.elapsed().as_millis() as f64 * 100.0;
-            t.check("창 위에서 마우스를 움직여도 가벼움", cpu < 1.0, format!("{i}번 움직이는 동안 CPU {cpu:.2}%"));
+            let cpu = (app.cpu() - before) / start.elapsed().as_millis() as f64 * 100.0;
+            t.check("창 위에서 마우스를 움직여도 가벼움", cpu < 1.0, format!("{i}번 움직이는 동안 CPU {cpu:.3}%"));
 
             // 단축키 등으로 창이 옮겨지면 막대가 사라진다.
             unsafe { SetWindowPos(b.0, null_mut(), home.left, home.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
@@ -896,12 +912,12 @@ mod windows {
             t.check("창이 옮겨졌으면 막대가 비켜 줌", wait_for(1000, || !on_handle(spot)), String::new());
         }
 
-        let before = app.usage();
+        let before = app.cpu();
         ms(5000);
-        let after = app.usage();
-        let cpu = after.0 - before.0;
-        t.check("쉬는 동안 CPU를 쓰지 않음", cpu < 1.0, format!("5초 동안 {cpu:.1}ms"));
-        println!("메모리: 작업 집합 {}KB, 전용 {}KB (편집 창을 열기 전)", after.1, after.2);
+        let cpu = app.cpu() - before;
+        t.check("쉬는 동안 CPU를 쓰지 않음", cpu < 1.0, format!("5초 동안 {cpu:.3}ms"));
+        let m = app.memory();
+        println!("메모리: 작업 집합 {}KB, 전용 {}KB (편집 창을 열기 전)", m.0, m.1);
         drop(app);
 
         // 편집 창: 눌러 보고 결과가 저장되는지 확인한다.
@@ -952,8 +968,8 @@ mod windows {
         key(VK_ESCAPE, false);
         t.check("Esc로 편집 창 닫기", wait_for(1500, || find().is_null()), String::new());
         ms(500);
-        let m = app.usage();
-        println!("메모리: 작업 집합 {}KB, 전용 {}KB (편집 창을 닫은 뒤)", m.1, m.2);
+        let m = app.memory();
+        println!("메모리: 작업 집합 {}KB, 전용 {}KB (편집 창을 닫은 뒤)", m.0, m.1);
 
         // 방금 만든 배치(세 칸, 한 칸은 위아래로 나눔)를 창 네 개로 채우고 모든 경계를 끌어 본다.
         let config: Config = serde_json::from_str(&saved()).unwrap();
