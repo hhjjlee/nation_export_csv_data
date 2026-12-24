@@ -72,7 +72,10 @@ class AndroidPipelineEnv(
                 resolver.openInputStream(uri)
             } catch (e: SecurityException) {
                 throw IOException("원본 동영상에 더 이상 접근할 수 없어요. 동영상을 다시 공유하거나 선택해 주세요.", e)
-            } ?: throw FileNotFoundException("원본 동영상을 열 수 없어요.")
+            } catch (e: FileNotFoundException) {
+                // 원본이 지워졌거나 옮겨졌거나 이름이 바뀌면 "open failed: ENOENT"로 온다.
+                throw SourceMissingException(e.message)
+            } ?: throw SourceMissingException("원본 동영상을 열 수 없어요.")
             try {
                 input.use { src ->
                     part.outputStream().use { dst ->

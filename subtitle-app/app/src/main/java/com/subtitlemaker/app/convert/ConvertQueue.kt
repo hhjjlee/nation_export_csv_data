@@ -256,7 +256,11 @@ class ConvertWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         }.getOrNull() ?: 0L
         val free = target.parentFile?.usableSpace ?: Long.MAX_VALUE
         if (total > 0 && free < total * 2 + 100L * 1024 * 1024) throw IOException("저장 공간이 모자라요. (원본의 두 배쯤 필요해요)")
-        val input = applicationContext.contentResolver.openInputStream(uri) ?: throw IOException("파일을 열지 못했어요(권한이 끝났을 수 있어요). 다시 골라 주세요.")
+        val input = try {
+            applicationContext.contentResolver.openInputStream(uri)
+        } catch (e: java.io.FileNotFoundException) {
+            throw IOException("원본 동영상을 찾을 수 없어요(지워졌거나, 옮겨졌거나, 이름이 바뀜). 다시 골라 주세요.", e)
+        } ?: throw IOException("파일을 열지 못했어요(권한이 끝났을 수 있어요). 다시 골라 주세요.")
         input.use { i ->
             target.outputStream().use { o ->
                 val buf = ByteArray(256 * 1024)

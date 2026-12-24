@@ -211,6 +211,7 @@ class PipelineRunner(private val store: JobStore, private val env: PipelineEnv) 
             is NoAudioTrackException -> ErrorKind.NO_AUDIO
             is InsufficientStorageException -> ErrorKind.STORAGE
             is BrokenVideoException -> ErrorKind.BROKEN_VIDEO
+            is SourceMissingException -> ErrorKind.SOURCE_MISSING
             is LocalModelMissingException -> ErrorKind.MODEL_MISSING
             is ApiError.ModelUnavailable -> ErrorKind.MODEL_UNAVAILABLE
             is ApiError.Billing -> ErrorKind.BILLING

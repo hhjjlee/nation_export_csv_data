@@ -26,7 +26,7 @@ class ErrorTextTest {
 
     // 소리 오류도 무엇을 찾았고 왜 실패했는지 보여 준다(원인을 알 수 있게).
     @Test fun detailShown_forKindsWithUsefulDetail() = assertEquals(
-        setOf(ErrorKind.UNKNOWN, ErrorKind.MODEL_UNAVAILABLE, ErrorKind.NO_AUDIO, ErrorKind.NETWORK, ErrorKind.BROKEN_VIDEO, ErrorKind.BILLING),
+        setOf(ErrorKind.UNKNOWN, ErrorKind.MODEL_UNAVAILABLE, ErrorKind.NO_AUDIO, ErrorKind.NETWORK, ErrorKind.BROKEN_VIDEO, ErrorKind.BILLING, ErrorKind.SOURCE_MISSING),
         ErrorKind.entries.filter { it.showsDetail() }.toSet(),
     )
 

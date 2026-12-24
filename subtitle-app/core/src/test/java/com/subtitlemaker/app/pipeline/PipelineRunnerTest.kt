@@ -1,5 +1,7 @@
 package com.subtitlemaker.app.pipeline
 
+import com.subtitlemaker.app.ui.messageKo
+import com.subtitlemaker.app.ui.showsDetail
 import com.subtitlemaker.app.audio.ArrayPcmSource
 import com.subtitlemaker.app.audio.Chunker
 import com.subtitlemaker.app.audio.NoAudioTrackException
@@ -219,6 +221,18 @@ class PipelineRunnerTest {
         assertEquals(ErrorKind.BROKEN_VIDEO, j.errorKind)
         assertEquals("파일 구조: ftyp · mdat. 영상 정보(moov)가 없어요.", j.errorMessage)
         assertEquals(null, j.videoPath)
+    }
+
+    // 원본이 지워졌거나 옮겨져 열 수 없으면 "알 수 없는 오류: open failed: ENOENT"가 아니라 무슨 일인지 알려 준다.
+    @Test fun missingSource_setsSourceMissingKind() = runTest {
+        env.copyError = SourceMissingException("open failed: ENOENT (No such file or directory)")
+        runner.run(id)
+        val j = store.get(id)!!
+        assertEquals(Stage.FAILED, j.stage)
+        assertEquals(ErrorKind.SOURCE_MISSING, j.errorKind)
+        assertEquals("open failed: ENOENT (No such file or directory)", j.errorMessage)
+        assertEquals(true, ErrorKind.SOURCE_MISSING.showsDetail())
+        assertEquals(true, "원본 동영상을 찾을 수 없어요" in ErrorKind.SOURCE_MISSING.messageKo())
     }
 
     // 예전 버전이 만든 사본이 망가져 있으면(예: 다운로드가 끝나기 전에 복사) "다시 시도"가 그 사본만 계속 쓰던 문제.
