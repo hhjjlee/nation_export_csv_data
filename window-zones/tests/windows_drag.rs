@@ -480,6 +480,9 @@ mod windows {
         t.check(&format!("{place}: 막대가 새 경계로 옮겨 감"), wait_for(2000, || on_handle(spot)), String::new());
         press(spot);
         glide(spot, along(spot, -200));
+        let pulled = moved(j.axis, true, na, -200);
+        let moving = wait_for(1000, || a.visible().near(&pulled, 2));
+        t.check(&format!("{place}: Esc를 누르기 전에는 움직이고 있음"), moving, format!("{:?}", a.visible()));
         key(VK_ESCAPE, true);
         key(VK_ESCAPE, false);
         ms(150);
