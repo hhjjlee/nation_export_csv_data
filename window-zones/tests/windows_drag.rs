@@ -334,19 +334,49 @@ mod windows {
         }
     }
 
-    /// 파일 고르는 창이 뜨면 경로를 적고 Enter를 누른다.
-    fn answer_file_dialog(path: &std::path::Path) -> bool {
+    /// 이 프로그램이 띄운 파일 고르는 창
+    fn file_dialog(app: &App) -> HWND {
         let class = wide("#32770");
-        let find = || unsafe { FindWindowW(class.as_ptr(), null()) };
-        if !wait_for(8000, || !find().is_null()) {
+        let mut h = null_mut();
+        loop {
+            h = unsafe { FindWindowExW(null_mut(), h, class.as_ptr(), null()) };
+            let mut pid = 0;
+            unsafe { GetWindowThreadProcessId(h, &mut pid) };
+            if h.is_null() || pid == app.child.id() && unsafe { IsWindowVisible(h) } != 0 {
+                return h;
+            }
+        }
+    }
+
+    /// 파일 고르는 창이 뜨면 경로를 적고 Enter를 누른다. 걸린 시간과 남은 창도 알려 준다.
+    fn answer_file_dialog(app: &App, path: &std::path::Path) -> bool {
+        let start = Instant::now();
+        if !wait_for(25_000, || !file_dialog(app).is_null()) {
+            println!("파일 창이 뜨지 않음. 맨 앞 창: {}", describe(unsafe { GetForegroundWindow() }));
             return false;
         }
-        ms(1200);
-        unsafe { SetForegroundWindow(find()) };
-        ms(300);
+        let dialog = file_dialog(app);
+        println!("파일 창이 {}ms 만에 뜸: {}", start.elapsed().as_millis(), describe(dialog));
+        // 이름 칸이 글자를 받을 준비가 될 때까지
+        let thread = unsafe { GetWindowThreadProcessId(dialog, null_mut()) };
+        let ready = wait_for(15_000, || unsafe {
+            SetForegroundWindow(dialog);
+            let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+            let mut class = [0u16; 32];
+            GetGUIThreadInfo(thread, &mut info);
+            let n = GetClassNameW(info.hwndFocus, class.as_mut_ptr(), 32);
+            GetForegroundWindow() == dialog && String::from_utf16_lossy(&class[..n as usize]) == "Edit"
+        });
+        println!("이름 칸 준비 {ready} ({}ms)", start.elapsed().as_millis());
+        ms(500);
         type_text(&path.to_string_lossy());
+        shoot(&format!("파일창_{}", start.elapsed().as_millis()));
         tap(VK_RETURN);
-        wait_for(5000, || find().is_null())
+        let closed = wait_for(15_000, || file_dialog(app).is_null());
+        if !closed {
+            println!("파일 창이 닫히지 않음. 맨 앞 창: {}", describe(unsafe { GetForegroundWindow() }));
+        }
+        closed
     }
 
     fn describe(h: HWND) -> String {
@@ -1092,13 +1122,13 @@ mod windows {
         let file = app.data.join("내보낸 설정.json");
         let before = config();
         click(728, 552);
-        let ok = answer_file_dialog(&file) && wait_for(3000, || file.exists());
+        let ok = answer_file_dialog(&app, &file) && wait_for(3000, || file.exists());
         t.check("설정 내보내기", ok, file.display().to_string());
         click(210, 496);
         click(218, 114);
         let changed = wait_for(2000, || config().gap == before.gap + 2 && names().len() == 1);
         click(816, 552);
-        let ok = answer_file_dialog(&file) && wait_for(3000, || config() == before);
+        let ok = answer_file_dialog(&app, &file) && wait_for(3000, || config() == before);
         t.check("설정 불러오기", changed && ok, format!("간격 {} {:?}", config().gap, names()));
         shoot("편집창_불러온뒤");
         let again = Command::new(std::env::var("ZONES_EXE").unwrap_or(env!("CARGO_BIN_EXE_window-zones").into()))

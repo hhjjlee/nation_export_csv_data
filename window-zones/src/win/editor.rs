@@ -217,14 +217,14 @@ impl Editor {
             add(Action::Theme(mode), rect, name, true, mode == self.config.theme);
         }
         let (w, h) = f.card;
-        add(Action::Shelf(false), self.rect(MARGIN, 64, w, 30), "준비된 배치", true, !self.mine);
-        add(Action::Shelf(true), self.rect(MARGIN + w + 8, 64, w, 30), "내 배치", true, self.mine);
+        add(Action::Shelf(false), self.rect(MARGIN, 66, w, 28), "준비된 배치", true, !self.mine);
+        add(Action::Shelf(true), self.rect(MARGIN + w + 8, 66, w, 28), "내 배치", true, self.mine);
         let card = |i: usize| (MARGIN + (i as i32 % 2) * (w + 8), TOP + (i as i32 / 2) * (h + 6));
         if self.mine {
             for (i, m) in self.config.mine.iter().enumerate() {
                 let (x, y) = card(i);
                 add(Action::Mine(i), self.rect(x, y, w, h), &m.name, true, m.layout == layout);
-                add(Action::Forget(i), self.rect(x + w - 24, y + 4, 20, 20), "✕", true, false);
+                add(Action::Forget(i), self.rect(x + w - 24, y + 4, 20, 20), "×", true, false);
             }
         } else {
             for (i, (name, node)) in presets().iter().enumerate() {
@@ -860,7 +860,7 @@ fn place_name() {
         let font = Font::new(size, 400);
         let handle = font.0;
         let old = e.name.replace((edit, font));
-        let (r, line) = (e.name_box(), e.px(20));
+        let (r, line) = (e.name_box(), e.px(18));
         let top = r.top + (r.height() - line) / 2;
         Some((edit, handle, Rect::new(r.left + e.px(10), top, r.right - e.px(10), top + line), old))
     });
