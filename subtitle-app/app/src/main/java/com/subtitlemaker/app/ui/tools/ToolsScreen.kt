@@ -127,7 +127,7 @@ fun ToolsScreen(onBack: () -> Unit, onOpenJobRename: () -> Unit, onOpenFolderRen
             val converted = withContext(Dispatchers.IO) {
                 runCatching {
                     val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
-                    val segments = SubtitleFiles.parse(decode(bytes))
+                    val segments = SubtitleFiles.parse(decodeSubtitleBytes(bytes))
                     if (segments.isEmpty()) null else SubtitleFiles.write(segments, subFormat) to segments.size
                 }.getOrNull()
             }
@@ -227,7 +227,7 @@ fun ToolsScreen(onBack: () -> Unit, onOpenJobRename: () -> Unit, onOpenFolderRen
 }
 
 /** UTF-8로 읽고, 깨지면 한국 자막에 흔한 CP949(EUC-KR)로 읽는다. */
-private fun decode(bytes: ByteArray): String {
+internal fun decodeSubtitleBytes(bytes: ByteArray): String {
     if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) return String(bytes, Charsets.UTF_16LE).removePrefix("\uFEFF")
     if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) return String(bytes, Charsets.UTF_16BE).removePrefix("\uFEFF")
     return try {

@@ -96,12 +96,18 @@ class MainActivity : ComponentActivity() {
         }
         // 공유 목록의 "화질 키우기"로 들어왔으면 자막 작업이 아니라 업스케일.
         val toUpscale = intent.component?.className?.endsWith(".UpscaleShare") == true
+        // "자막 플레이어로 재생"으로 들어왔으면 작업을 만들지 않고 바로 튼다.
+        val toPlay = intent.component?.className?.endsWith(".PlayVideo") == true
         when (val r = ShareIntentParser.parse(action, items)) {
             null -> {}
             is ShareResult.Rejected -> Toast.makeText(this, r.messageKo, Toast.LENGTH_LONG).show()
             is ShareResult.Videos -> {
                 val videos = r.videos.map { Uri.parse(it.uri) to it.displayName }
                 videos.forEach { (uri, _) -> UriAccess.keep(this, uri) }
+                if (toPlay) {
+                    com.subtitlemaker.app.play.PlaySession.open(videos.map { (uri, name) -> com.subtitlemaker.app.play.PlayItem(uri, name.ifBlank { "동영상" }) })
+                    return
+                }
                 if (toUpscale) {
                     upscaleShare.value = videos.map { (uri, name) -> uri to name.ifBlank { "video.mp4" } }
                     return

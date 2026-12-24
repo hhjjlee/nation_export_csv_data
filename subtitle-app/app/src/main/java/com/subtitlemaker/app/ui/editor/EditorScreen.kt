@@ -297,6 +297,11 @@ fun EditorScreen(jobId: Long, startMs: Long?, onBack: () -> Unit) {
                             player.pause()
                             vm.burnIn(mode)
                         })
+                        DropdownMenuItem(text = { Text("전용 플레이어로 보기") }, onClick = {
+                            menuOpen = false
+                            player.pause()
+                            com.subtitlemaker.app.play.PlaySession.open(listOf(com.subtitlemaker.app.play.PlayItem(videoUri, j.displayName, j.id)), 0, player.currentPosition)
+                        })
                         DropdownMenuItem(text = { Text("GIF 만들기") }, onClick = {
                             menuOpen = false
                             openGif()

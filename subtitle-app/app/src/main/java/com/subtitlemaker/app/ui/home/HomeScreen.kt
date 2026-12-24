@@ -138,7 +138,7 @@ private val CLEANUP_LABELS = listOf(
 )
 
 @Composable
-fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenCutter: () -> Unit = {}, onOpenTools: () -> Unit = {}, onOpenJobAt: (Long, Long) -> Unit = { id, _ -> onOpenJob(id) }) {
+fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenCutter: () -> Unit = {}, onOpenTools: () -> Unit = {}, onOpenPlayer: () -> Unit = {}, onOpenJobAt: (Long, Long) -> Unit = { id, _ -> onOpenJob(id) }) {
     val context = LocalContext.current
     val vm: HomeViewModel = viewModel { HomeViewModel(context.app) }
     val jobs by vm.jobs.collectAsStateWithLifecycle()
@@ -288,15 +288,18 @@ fun HomeScreen(onOpenJob: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenCutt
                     actions = {
                         val systemDark = isSystemInDarkTheme()
                         val dark = settings.theme.isDark(systemDark)
-                        IconButton(onClick = { vm.toggleTheme(systemDark) }) {
-                            Icon(if (dark) AppIcons.Sun else AppIcons.Moon, contentDescription = if (dark) "라이트 모드로 바꾸기" else "다크 모드로 바꾸기")
-                        }
+                        IconButton(onClick = onOpenPlayer) { Icon(Icons.Filled.PlayArrow, contentDescription = "플레이어 (기기 동영상 보기)") }
                         IconButton(onClick = onOpenCutter) { Icon(com.subtitlemaker.app.ui.AppIcons.Cut, contentDescription = "동영상 편집") }
                         IconButton(onClick = onOpenTools) { Icon(Icons.Filled.Build, contentDescription = "도구 (형식 바꾸기·업스케일·이름 바꾸기)") }
                         IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, contentDescription = "설정") }
                         Box {
                             IconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "더 보기") }
                             DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(if (dark) "라이트 모드로 바꾸기" else "다크 모드로 바꾸기") },
+                                    leadingIcon = { Icon(if (dark) AppIcons.Sun else AppIcons.Moon, contentDescription = null) },
+                                    onClick = { moreMenu = false; vm.toggleTheme(systemDark) },
+                                )
                                 Text(
                                     "목록 정리 (파일은 그대로)",
                                     style = MaterialTheme.typography.labelMedium,

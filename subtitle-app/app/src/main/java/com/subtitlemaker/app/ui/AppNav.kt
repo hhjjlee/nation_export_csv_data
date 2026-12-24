@@ -41,6 +41,14 @@ fun AppNav(
             if (started) nav.navigate("tools") { launchSingleTop = true }
         }
     }
+    // 어느 화면에서든(다른 앱에서 보낸 동영상 포함) 플레이어를 열라는 신호.
+    val openPlayer by com.subtitlemaker.app.play.PlaySession.launch.collectAsStateWithLifecycle()
+    LaunchedEffect(openPlayer) {
+        if (openPlayer) {
+            com.subtitlemaker.app.play.PlaySession.launch.value = false
+            nav.navigate("play") { launchSingleTop = true }
+        }
+    }
     LaunchedEffect(openJob) {
         if (openJob != null) {
             nav.navigate("job/$openJob") { launchSingleTop = true }
@@ -54,6 +62,7 @@ fun AppNav(
                 onOpenSettings = { nav.navigate("settings") },
                 onOpenCutter = { nav.navigate("cuts") },
                 onOpenTools = { nav.navigate("tools") },
+                onOpenPlayer = { nav.navigate("player") },
                 onOpenJobAt = { id, ms -> nav.navigate("job/$id?t=$ms") },
             )
         }
@@ -72,6 +81,14 @@ fun AppNav(
                 onBack = { nav.popBackStack() },
                 onOpenJobRename = { com.subtitlemaker.app.ui.home.HomeShortcut.rename.value = true; nav.popBackStack() },
                 onOpenFolderRename = { nav.navigate("tools/rename") },
+            )
+        }
+        composable("player") { com.subtitlemaker.app.ui.play.PlayLibraryScreen(onBack = { nav.popBackStack() }) }
+        composable("play") {
+            com.subtitlemaker.app.ui.play.PlayScreen(
+                onBack = { nav.popBackStack() },
+                onOpenJob = { id, ms -> nav.navigate("job/$id?t=$ms") },
+                onOpenCut = { nav.navigate("cut/$it") },
             )
         }
         composable("tools/rename") { com.subtitlemaker.app.ui.tools.FolderRenameScreen(onBack = { nav.popBackStack() }) }

@@ -208,7 +208,7 @@ internal fun PlayerControls(
 
 /** 가운데 단추 다섯 개. 재생이 가장 크고, 바깥으로 갈수록 작다. */
 @Composable
-private fun CenterButtons(
+internal fun CenterButtons(
     playing: Boolean,
     scale: Float,
     onPrevious: () -> Unit,
@@ -216,9 +216,11 @@ private fun CenterButtons(
     onPlayPause: () -> Unit,
     onForward: () -> Unit,
     onNext: () -> Unit,
+    previousLabel: String = "이전 대사",
+    nextLabel: String = "다음 대사",
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp * scale)) {
-        RoundButton(AppIcons.SkipPrevious, "이전 대사", 44.dp * scale, 26.dp * scale, onClick = onPrevious)
+        RoundButton(AppIcons.SkipPrevious, previousLabel, 44.dp * scale, 26.dp * scale, onClick = onPrevious)
         RoundButton(AppIcons.FastRewind, "10초 뒤로", 52.dp * scale, 24.dp * scale, caption = "10", onClick = onBack)
         RoundButton(
             if (playing) AppIcons.Pause else Icons.Filled.PlayArrow,
@@ -228,7 +230,7 @@ private fun CenterButtons(
             onClick = onPlayPause,
         )
         RoundButton(AppIcons.FastForward, "10초 앞으로", 52.dp * scale, 24.dp * scale, caption = "10", onClick = onForward)
-        RoundButton(AppIcons.SkipNext, "다음 대사", 44.dp * scale, 26.dp * scale, onClick = onNext)
+        RoundButton(AppIcons.SkipNext, nextLabel, 44.dp * scale, 26.dp * scale, onClick = onNext)
     }
 }
 
