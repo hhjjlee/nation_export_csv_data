@@ -491,6 +491,17 @@ mod windows {
         t.lands(&format!("{place}: 끌다가 Esc를 누르면 뒤 창 제자리"), b, nb);
 
         wait_for(2000, || on_handle(spot));
+        key(VK_SHIFT, true);
+        press(spot);
+        glide(spot, along(spot, -200));
+        key(VK_ESCAPE, true);
+        key(VK_ESCAPE, false);
+        ms(150);
+        release();
+        key(VK_SHIFT, false);
+        t.lands(&format!("{place}: Shift를 누른 채 Esc를 눌러도 앞 창 제자리"), a, na);
+
+        wait_for(2000, || on_handle(spot));
         press(spot);
         glide(spot, along(spot, -120));
         release();

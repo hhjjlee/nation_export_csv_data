@@ -23,7 +23,7 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, VK_ESCAPE};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_SHIFT, VK_ESCAPE};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub const TRAY_ID: u32 = 1;
@@ -38,7 +38,8 @@ const TIMER_DISPLAY: usize = 3;
 const TIMER_TRAY: usize = 4;
 const TIMER_HANDLES: usize = 5;
 const TIMER_RESIZE: usize = 6;
-const HOTKEY_ESCAPE: i32 = 1;
+/// Shift를 누르고 있어도 Esc가 듣도록 두 가지를 등록한다.
+const HOTKEYS: [(i32, u32); 2] = [(1, 0), (2, MOD_SHIFT)];
 
 /// 맞춰 둔 창이 둘 이상일 때만 창 전환 알림에 반응한다.
 static PAIRED: AtomicBool = AtomicBool::new(false);
@@ -287,7 +288,9 @@ impl App {
         }
         self.stop_timer(TIMER_RESIZE);
         // SAFETY: 등록하지 않았으면 실패만 돌려준다.
-        unsafe { UnregisterHotKey(self.hwnd, HOTKEY_ESCAPE) };
+        HOTKEYS.iter().for_each(|&(id, _)| unsafe {
+            UnregisterHotKey(self.hwnd, id);
+        });
         for (hwnd, rect) in self.handles.finish(keep) {
             if let Some(t) = self.tracked.get_mut(&(hwnd as isize)) {
                 if t.target != rect {
@@ -442,7 +445,9 @@ pub fn handle_grab(hwnd: HWND) {
             a.timer(TIMER_RESIZE, 15);
             // 끄는 동안의 Esc는 앞에 있는 앱이 아니라 여기서 받는다.
             // SAFETY: 끝날 때 해제한다.
-            unsafe { RegisterHotKey(a.hwnd, HOTKEY_ESCAPE, 0, VK_ESCAPE as u32) };
+            HOTKEYS.iter().for_each(|&(id, modifier)| unsafe {
+                RegisterHotKey(a.hwnd, id, modifier, VK_ESCAPE as u32);
+            });
         } else {
             a.refresh_handles();
         }
