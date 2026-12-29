@@ -58,6 +58,9 @@ const HOTKEY_SWAP: i32 = 10;
 /// 단축키 없이 옮긴 창이 영역에 딱 맞는다고 볼 오차(배율 100% 기준)
 const SNAPPED: i32 = 8;
 
+/// 영역을 한 번 그리는 데 이보다 오래 걸리면 기록한다.
+const SLOW_MS: u128 = 500;
+
 /// 맞춰 둔 창이 둘 이상일 때만 창 전환 알림에 반응한다.
 static PAIRED: AtomicBool = AtomicBool::new(false);
 
@@ -211,7 +214,13 @@ impl App {
 
     fn drag_tick(&mut self) {
         match &mut self.session {
-            Some(s) if s.alive() => s.update(&mut self.overlay),
+            Some(s) if s.alive() => {
+                let clock = Instant::now();
+                s.update(&mut self.overlay);
+                if clock.elapsed().as_millis() > SLOW_MS {
+                    report::warn(&format!("영역 표시가 늦음: {}ms", clock.elapsed().as_millis()));
+                }
+            }
             _ => {
                 self.end_session();
                 self.refresh_handles_soon();
@@ -1001,7 +1010,11 @@ pub fn run() {
         editor::open();
     }
 
-    with(|a| a.overlay.warm_up());
+    with(|a| {
+        if let Some(m) = a.monitors.first() {
+            a.overlay.warm_up(m);
+        }
+    });
     if !restarted && std::env::var_os("WINDOW_ZONES_CRASH").is_some() {
         // SAFETY: 자기 창의 타이머.
         unsafe { SetTimer(hwnd, TIMER_CRASH, 1500, None) };

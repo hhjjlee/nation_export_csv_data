@@ -5,7 +5,8 @@ use std::ptr::null_mut;
 use std::sync::{Mutex, Once, OnceLock};
 use windows_sys::Win32::Foundation::LPARAM;
 use windows_sys::Win32::Graphics::Gdi::{
-    EnumFontFamiliesExW, GetDC, ReleaseDC, DEFAULT_CHARSET, FONT_CHARSET, HANGUL_CHARSET, HDC, LOGFONTW, TEXTMETRICW,
+    CreateFontIndirectW, DeleteObject, EnumFontFamiliesExW, GetDC, GetGlyphIndicesW, ReleaseDC, SelectObject,
+    DEFAULT_CHARSET, FONT_CHARSET, GGI_MARK_NONEXISTING_GLYPHS, HANGUL_CHARSET, HDC, LOGFONTW, TEXTMETRICW,
 };
 use std::result::Result::Ok;
 use windows_sys::Win32::Graphics::GdiPlus::*;
@@ -239,7 +240,30 @@ pub fn korean_fonts() -> Vec<String> {
     let mut names = families("", HANGUL_CHARSET);
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup();
+    // 한글을 지원한다고 알리지만 글자가 없는 글꼴이 있어 직접 확인한다.
+    names.retain(|n| has_hangul(n));
     names
+}
+
+fn has_hangul(name: &str) -> bool {
+    let sample: Vec<u16> = "가힣".encode_utf16().collect();
+    let mut glyphs = [0xffffu16; 2];
+    let mut f = LOGFONTW { lfCharSet: DEFAULT_CHARSET, lfHeight: -16, ..Default::default() };
+    let last = f.lfFaceName.len() - 1;
+    for (to, from) in f.lfFaceName[..last].iter_mut().zip(name.encode_utf16()) {
+        *to = from;
+    }
+    // SAFETY: 글자 수에 맞는 버퍼를 넘기고, 만든 것은 되돌린 뒤 해제한다.
+    unsafe {
+        let dc = GetDC(null_mut());
+        let font = CreateFontIndirectW(&f);
+        let old = SelectObject(dc, font as _);
+        GetGlyphIndicesW(dc, sample.as_ptr(), 2, glyphs.as_mut_ptr(), GGI_MARK_NONEXISTING_GLYPHS);
+        SelectObject(dc, old);
+        DeleteObject(font as _);
+        ReleaseDC(null_mut(), dc);
+    }
+    !glyphs.contains(&0xffff)
 }
 
 fn families(name: &str, charset: FONT_CHARSET) -> Vec<String> {

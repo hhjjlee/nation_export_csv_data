@@ -619,6 +619,14 @@ mod windows {
     fn click_at(scale: f32, x: i32, y: i32) {
         let mut p = POINT { x: (x as f32 * scale) as i32, y: (y as f32 * scale) as i32 };
         unsafe { ClientToScreen(editor_window(), &mut p) };
+        // 시험 장비가 띄운 창이 덮고 있으면 비켜난 다음에 누른다.
+        let ready = wait_for(5000, || {
+            clear_way();
+            unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) == editor_window() }
+        });
+        if !ready {
+            println!("편집 창을 누를 수 없음: {}", describe(unsafe { WindowFromPoint(p) }));
+        }
         press((p.x, p.y));
         release();
         ms(200);
@@ -705,7 +713,9 @@ mod windows {
         click(808, 38);
         shoot("설정");
 
+        let start = Instant::now();
         click(306, 132);
+        println!("글꼴 목록을 펼치는 데 {}ms", start.elapsed().as_millis());
         shoot("설정_글꼴목록");
         tap(VK_DOWN);
         tap(VK_RETURN);

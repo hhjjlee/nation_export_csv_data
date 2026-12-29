@@ -62,10 +62,13 @@ impl Overlay {
         Self { hwnd, shown: None }
     }
 
-    /// 처음 끌 때 늦게 나타나지 않도록 그리기 기능을 미리 불러 둔다.
-    pub fn warm_up(&self) {
-        if let Some(s) = Surface::new(8, 8) {
-            s.canvas().round(Rect::new(1, 1, 7, 7), 2.0, Some(argb(255, 0)), Some((1.0, argb(255, 0))));
+    /// 처음 끌 때 늦게 나타나지 않도록, 숨은 채로 실제와 똑같이 한 번 그려 둔다.
+    pub fn warm_up(&self, monitor: &Monitor) {
+        let area = monitor.work;
+        if let Some(surface) = Surface::new(area.width(), area.height()) {
+            let whole = Selection { zones: vec![0], rect: area };
+            self.draw(&surface, monitor, &[area, area], &whole);
+            self.update(&surface, area);
         }
     }
 
@@ -108,7 +111,7 @@ impl Overlay {
         paint_zone(&canvas, &t, shift(selection.rect), monitor.scale, true);
     }
 
-    fn present(&self, surface: &Surface, area: Rect) {
+    fn update(&self, surface: &Surface, area: Rect) {
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
@@ -121,6 +124,13 @@ impl Overlay {
         // SAFETY: 모든 포인터는 지역 변수를 가리킨다.
         unsafe {
             UpdateLayeredWindow(self.hwnd, null_mut(), &to, &size, surface.dc, &from, 0, &blend, ULW_ALPHA);
+        }
+    }
+
+    fn present(&self, surface: &Surface, area: Rect) {
+        self.update(surface, area);
+        // SAFETY: 자기 창이다.
+        unsafe {
             SetWindowPos(
                 self.hwnd,
                 HWND_TOPMOST,
