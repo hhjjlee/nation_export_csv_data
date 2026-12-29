@@ -2,6 +2,7 @@ package com.subtitlemaker.app.export
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import com.subtitlemaker.app.model.Segment
 import com.subtitlemaker.app.model.SubtitleMode
 import com.subtitlemaker.app.srt.Srt
@@ -18,5 +19,14 @@ class SrtExporter(private val context: Context) {
             it.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
             it.write(text.toByteArray(Charsets.UTF_8))
         }
+    }
+
+    /** 고른 폴더([tree])에 [name]으로 새 파일을 만들어 쓴다. 같은 이름이 있으면 저장소가 번호를 붙여 따로 만든다. */
+    suspend fun writeInto(tree: Uri, name: String, segments: List<Segment>, mode: SubtitleMode): Uri = withContext(Dispatchers.IO) {
+        val folder = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val file = DocumentsContract.createDocument(context.contentResolver, folder, "application/x-subrip", name)
+            ?: throw IOException("고른 폴더에 파일을 만들 수 없어요.")
+        write(file, segments, mode)
+        file
     }
 }

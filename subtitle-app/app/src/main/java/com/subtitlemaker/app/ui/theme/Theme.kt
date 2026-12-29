@@ -6,10 +6,11 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 
+/** [dark]를 주지 않으면 폰의 다크 모드 설정을 따른다. */
 @Composable
-fun SubtitleTheme(content: @Composable () -> Unit) {
+fun SubtitleTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme(),
+        colorScheme = if (dark) darkColorScheme() else lightColorScheme(),
         content = content,
     )
 }

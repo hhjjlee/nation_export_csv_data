@@ -1,0 +1,12 @@
+ffmpeg 폴더의 ffmpeg.exe, ffprobe.exe와 DLL 파일
+
+- FFmpeg 7.1.1 (https://ffmpeg.org) — GNU General Public License v3 (GPL-3.0.txt) 조건으로 배포됩니다.
+- Windows x64 빌드는 JavaCPP Presets(bytedeco) 배포본을 그대로 넣었습니다.
+  원본: https://repo1.maven.org/maven2/org/bytedeco/ffmpeg/7.1.1-1.5.12/ffmpeg-7.1.1-1.5.12-windows-x86_64-gpl.jar
+  빌드 방법과 소스: https://github.com/bytedeco/javacpp-presets/tree/master/ffmpeg
+  FFmpeg 소스: https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz
+- 이 빌드에는 x264(GPL) 등 GPL 라이브러리가 함께 들어 있습니다.
+
+자막 만들기는 ffmpeg.exe를 별도 프로그램으로 실행해 쓸 뿐이며, ffmpeg 파일은 받은 그대로입니다.
+
+runtime 폴더의 Java 실행 환경 라이선스는 runtime\legal 폴더에 있습니다.

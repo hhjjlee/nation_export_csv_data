@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(subtitle_whisper LANGUAGES C CXX)
+project(subtitle_native LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,3 +25,17 @@ add_library(subtitle_whisper SHARED whisper_jni.cpp)
 target_link_libraries(subtitle_whisper PRIVATE whisper log android)
 target_compile_options(subtitle_whisper PRIVATE -fvisibility=hidden)
 target_link_options(subtitle_whisper PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
+
+# 앱 안의 FFmpeg(LGPL): 소리 꺼내기 마지막 방법(JNI)과 파일 구성 읽기.
+# FFmpeg 공유 라이브러리는 Gradle의 buildFfmpeg 작업이 ffaudio/build-ffmpeg.sh로 만들어 FFAUDIO_DIR에 둔다.
+# (앱에는 Gradle이 jniLibs로 넣는다. ffmpeg 프로그램도 libffmpeg.so 이름으로 함께 넣는다.)
+if(NOT FFAUDIO_DIR)
+    message(FATAL_ERROR "FFAUDIO_DIR is not set (run the buildFfmpeg Gradle task)")
+endif()
+set(FF ${FFAUDIO_DIR}/${ANDROID_ABI})
+add_library(subtitle_ffaudio SHARED ffaudio/ffaudio.c ffaudio/ffaudio_jni.c)
+target_include_directories(subtitle_ffaudio PRIVATE ${FF}/include)
+# 가져온 대상(IMPORTED)으로 두면 AGP가 같은 .so를 또 넣으려 해서, 경로로 직접 링크한다.
+target_link_libraries(subtitle_ffaudio PRIVATE
+    ${FF}/lib/libavformat.so ${FF}/lib/libavcodec.so ${FF}/lib/libswresample.so ${FF}/lib/libavutil.so m)
+target_link_options(subtitle_ffaudio PRIVATE -Wl,--gc-sections)

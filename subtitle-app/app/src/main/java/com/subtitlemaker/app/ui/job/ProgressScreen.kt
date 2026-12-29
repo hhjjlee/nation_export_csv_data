@@ -36,19 +36,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.subtitlemaker.app.pipeline.JobQueue
+import com.subtitlemaker.app.BuildConfig
 import com.subtitlemaker.app.data.ErrorKind
 import com.subtitlemaker.app.data.Job
 import com.subtitlemaker.app.data.Stage
 import com.subtitlemaker.app.settings.AppSettings
 import com.subtitlemaker.app.transcribe.TranscriberId
 import com.subtitlemaker.app.translate.TranslatorId
+import com.subtitlemaker.app.ui.billingEngineOf
 import com.subtitlemaker.app.ui.messageKo
+import com.subtitlemaker.app.ui.showsDetail
 
 private enum class StepState { DONE, ACTIVE, PENDING, SKIPPED }
 
 @Composable
 fun ProgressScreen(vm: JobViewModel, job: Job, onBack: () -> Unit, onOpenSettings: () -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val ahead by vm.ahead.collectAsStateWithLifecycle()
     Scaffold(
         topBar = {
             TopAppBar(
@@ -79,11 +84,19 @@ fun ProgressScreen(vm: JobViewModel, job: Job, onBack: () -> Unit, onOpenSetting
 
             when (job.stage) {
                 Stage.QUEUED -> {
-                    Text("곧 시작해요. 인터넷에 연결되어 있어야 해요.", style = MaterialTheme.typography.bodyMedium)
+                    Text("${JobQueue.waitingText(ahead)}. 인터넷에 연결되어 있어야 해요.", style = MaterialTheme.typography.bodyMedium)
                     OutlinedButton(onClick = vm::cancel) { Text("취소") }
                 }
                 Stage.COPYING, Stage.EXTRACTING, Stage.TRANSCRIBING, Stage.TRANSLATING -> {
-                    Text("앱을 닫아도 알림창에서 진행 상황을 볼 수 있어요.", style = MaterialTheme.typography.bodySmall)
+                    val waitingCopy = job.stage == Stage.COPYING && (ahead ?: 0) > 0
+                    Text(
+                        if (waitingCopy) {
+                            "차례를 기다리는 동안 동영상을 미리 복사해 두고 있어요. ${JobQueue.waitingText(ahead)}."
+                        } else {
+                            "앱을 닫아도 알림창에서 진행 상황을 볼 수 있어요."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                     OutlinedButton(onClick = vm::cancel) { Text("취소") }
                 }
                 Stage.FAILED -> FailureCard(job, onRetry = vm::retry, onOpenSettings = onOpenSettings)
@@ -103,16 +116,30 @@ private fun FailureCard(job: Job, onRetry: () -> Unit, onOpenSettings: () -> Uni
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                kind.messageKo(if (kind == ErrorKind.MISSING_KEY) job.errorMessage else null),
+                kind.messageKo(
+                    when (kind) {
+                        ErrorKind.MISSING_KEY -> job.errorMessage
+                        ErrorKind.BILLING -> billingEngineOf(job.errorMessage)
+                        else -> null
+                    },
+                ),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
-            if (kind == ErrorKind.UNKNOWN && !job.errorMessage.isNullOrBlank()) {
-                Text(job.errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+            // 알 수 없는 오류·모델 오류·소리 오류는 자세한 설명(대신 쓸 모델, 찾은 트랙 등)도 보여 준다.
+            val detail = job.errorMessage
+            if (kind.showsDetail() && !detail.isNullOrBlank()) {
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
             }
             Text(
                 "끝난 부분은 남아 있어서 다시 시도하면 이어서 해요.",
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            // 화면 캡처만 보고도 어느 버전에서 난 오류인지 알 수 있게.
+            Text(
+                "앱 버전 ${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

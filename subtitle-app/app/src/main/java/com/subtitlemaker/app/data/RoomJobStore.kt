@@ -39,6 +39,8 @@ class RoomJobStore(private val db: AppDatabase) : JobStore {
 
     override suspend fun segments(id: Long): List<Segment> = dao.segments(id).map { it.toSegment() }
     override fun observeSegments(id: Long): Flow<List<Segment>> = dao.observeSegments(id).map { l -> l.map { it.toSegment() } }
+    override fun observeSegmentCounts(): Flow<Map<Long, SegmentCount>> =
+        dao.observeSegmentCounts().map { rows -> rows.associate { it.jobId to SegmentCount(it.lines, it.untranslated) } }
 
     override suspend fun setKorean(id: Long, byIndex: Map<Int, String>) {
         if (byIndex.isEmpty()) return
