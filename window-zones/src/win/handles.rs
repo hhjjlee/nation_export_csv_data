@@ -195,7 +195,7 @@ impl Handle {
                     Axis::Columns => Rect::new((w - thick) / 2, 0, (w - thick) / 2 + thick, h),
                     Axis::Rows => Rect::new(0, (h - thick) / 2, w, (h - thick) / 2 + thick),
                 };
-                canvas.round(bar, thick as f32 / 2.0, Some(argb(255, t.accent)), None);
+                canvas.round(bar, thick as f32 / 2.0, Some(argb(255, t.mark)), None);
             }
         }
         let blend = BLENDFUNCTION {

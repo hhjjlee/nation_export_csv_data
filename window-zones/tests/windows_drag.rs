@@ -20,7 +20,7 @@ mod windows {
     use std::sync::mpsc;
     use std::thread::sleep;
     use std::time::{Duration, Instant};
-    use window_zones::core::config::{Config, ThemeMode};
+    use window_zones::core::config::{Config, DragKey, ThemeMode};
     use window_zones::core::geometry::Rect;
     use window_zones::core::hotkey::Swap;
     use window_zones::core::joint::{self, moved, rescale};
@@ -321,6 +321,23 @@ mod windows {
     }
 
     impl App {
+        /// 설정 파일을 미리 써 두고 시작한다.
+        fn start_with(settings: &str) -> Self {
+            let data = std::env::temp_dir().join(format!("zones-test-{}", std::process::id()));
+            std::fs::create_dir_all(&data).unwrap();
+            std::fs::write(data.join("설정.json"), settings).unwrap();
+            App::start(&["--hidden"])
+        }
+
+        fn log(&self) -> String {
+            std::fs::read_to_string(self.data.join("기록.txt")).unwrap_or_default()
+        }
+
+        fn config(&self) -> Config {
+            let text = std::fs::read_to_string(self.data.join("설정.json")).unwrap_or_default();
+            serde_json::from_str(&text).unwrap_or_default()
+        }
+
         fn start(args: &[&str]) -> Self {
             let exe = std::env::var("ZONES_EXE").unwrap_or(env!("CARGO_BIN_EXE_window-zones").into());
             let data = std::env::temp_dir().join(format!("zones-test-{}", std::process::id()));
@@ -588,6 +605,172 @@ mod windows {
             let now = w.visible();
             self.check(name, ok && now.near(&want, 2), format!("목표 {want:?} 실제 {now:?} ({took}ms)"));
         }
+    }
+
+    fn main_window() -> HWND {
+        unsafe { FindWindowW(wide("WindowZones.Main").as_ptr(), null()) }
+    }
+
+    fn editor_window() -> HWND {
+        unsafe { FindWindowW(wide("WindowZones.Editor").as_ptr(), null()) }
+    }
+
+    /// 편집 창 안의 자리(배율 100% 기준)를 누른다.
+    fn click_at(scale: f32, x: i32, y: i32) {
+        let mut p = POINT { x: (x as f32 * scale) as i32, y: (y as f32 * scale) as i32 };
+        unsafe { ClientToScreen(editor_window(), &mut p) };
+        press((p.x, p.y));
+        release();
+        ms(200);
+    }
+
+    fn reg(args: &[&str]) -> bool {
+        let quiet = std::process::Stdio::null;
+        Command::new("reg").args(args).stdout(quiet()).stderr(quiet()).status().is_ok_and(|s| s.success())
+    }
+
+    /// 끌 때 누르는 키를 Ctrl이나 Alt로 바꿔도 되는지
+    fn drag_keys(t: &mut Report, home: Rect, (left, right): (Rect, Rect)) {
+        for (key_name, vk) in [("ctrl", VK_CONTROL), ("alt", VK_MENU)] {
+            let app = App::start_with(&format!(r#"{{"drag_key":"{key_name}"}}"#));
+            let w = Window::new(WS_OVERLAPPEDWINDOW, home);
+            for (name, want) in [("오른쪽", right), ("왼쪽", left)] {
+                key(vk, true);
+                press(w.grip());
+                glide(w.grip(), center(want));
+                release();
+                key(vk, false);
+                t.lands(&format!("{key_name} 누르고 끌기: {name} 영역"), &w, want);
+                let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+                unsafe { GetGUIThreadInfo(GetWindowThreadProcessId(w.0, null_mut()), &mut info) };
+                let menu = info.flags & (GUI_INMENUMODE | GUI_SYSTEMMENUMODE) != 0;
+                t.check(&format!("{key_name}를 떼도 앱 메뉴가 열리지 않음"), !menu, format!("{:x}", info.flags));
+                if menu {
+                    tap(VK_ESCAPE);
+                }
+            }
+            carry(&w, right);
+            ms(500);
+            t.check(&format!("{key_name}로 바꾸면 Shift에는 반응하지 않음"), !w.visible().near(&right, 2), format!("{:?}", w.visible()));
+            drop(w);
+            drop(app);
+        }
+    }
+
+    /// 깨진 설정과 비정상 종료를 기록하고 되살아나는지
+    fn troubles(t: &mut Report) {
+        {
+            let app = App::start_with(r#"{"gap":4,"theme":"보라","font_size":16}"#);
+            let c = app.config();
+            let saved = c.gap == 4 && c.font_size == 16 && app.data.join("설정.json.손상").exists();
+            t.check("깨진 설정은 읽을 수 있는 것만 살림", saved, format!("간격 {} 글자 {}", c.gap, c.font_size));
+            t.check("깨진 설정을 오류로 기록", app.log().contains("[오류] 설정 파일이 깨져"), String::new());
+            shoot("오류알림");
+        }
+        for (mode, want) in [("panic", "시험용 오류"), ("fault", "윈도우 예외 c0000005"), ("system", "윈도우 예외 c0000005")] {
+            std::env::set_var("WINDOW_ZONES_CRASH", mode);
+            let mut app = App::start(&["--hidden"]);
+            std::env::remove_var("WINDOW_ZONES_CRASH");
+            let first = app.child.id();
+            let ended = wait_for(6000, || matches!(app.child.try_wait(), Ok(Some(_))));
+            let process = || {
+                let mut pid = 0;
+                unsafe { GetWindowThreadProcessId(main_window(), &mut pid) };
+                pid
+            };
+            let again = wait_for(8000, || process() != 0 && process() != first);
+            let log = app.log();
+            let line = log.lines().find(|l| l.contains("[오류] 비정상 종료")).unwrap_or("기록 없음").to_string();
+            t.check(&format!("비정상 종료({mode})를 기록"), ended && line.contains(want), line);
+            t.check(&format!("비정상 종료({mode}) 뒤 스스로 다시 켜짐"), again, format!("{first} → {}", process()));
+            ms(1500);
+            shoot(&format!("다시켜짐_{mode}"));
+            t.check("다시 켜진 뒤에는 표시를 지움", !app.data.join("비정상 종료.txt").exists(), String::new());
+            let now = main_window();
+            unsafe { PostMessageW(now, WM_CLOSE, 0, 0) };
+            let closed = wait_for(4000, || main_window().is_null()) && !app.data.join("실행 중.txt").exists();
+            t.check("다시 켜진 프로그램이 정상적으로 끝남", closed, String::new());
+        }
+    }
+
+    /// 편집 창의 설정 화면. 열린 채로 시작해 영역 화면으로 돌려놓는다.
+    fn settings_page(t: &mut Report, app: &App, scale: f32) {
+        let click = |x: i32, y: i32| click_at(scale, x, y);
+        let config = || app.config();
+        let width = || unsafe {
+            let mut r = RECT::default();
+            GetClientRect(editor_window(), &mut r);
+            r.right
+        };
+        click(808, 38);
+        shoot("설정");
+
+        click(306, 132);
+        shoot("설정_글꼴목록");
+        tap(VK_DOWN);
+        tap(VK_RETURN);
+        let chosen = wait_for(2000, || !config().font.is_empty());
+        shoot("설정_글꼴바꾼뒤");
+        t.check("글꼴 고르기", chosen, config().font);
+        click(306, 132);
+        tap(VK_HOME);
+        tap(VK_RETURN);
+        t.check("기본 글꼴로 돌아가기", wait_for(2000, || config().font.is_empty()), config().font);
+        click(306, 132);
+        tap(VK_ESCAPE);
+        t.check("Esc는 글꼴 목록만 닫음", !editor_window().is_null() && config().font.is_empty(), String::new());
+
+        let before = width();
+        click(398, 172);
+        let bigger = wait_for(2000, || config().font_size == 15 && width() > before);
+        shoot("설정_글자크기");
+        t.check("글자 크기를 키우면 창도 함께 커짐", bigger, format!("{} {before} → {}", config().font_size, width()));
+        click_at(scale * width() as f32 / before as f32, 314, 172);
+        let same = wait_for(2000, || config().font_size == 14 && width() == before);
+        t.check("글자 크기를 되돌리면 창도 원래 크기", same, format!("{} {}", config().font_size, width()));
+
+        click(307, 316);
+        click(398, 356);
+        let c = config();
+        shoot("설정_색");
+        t.check("영역 표시 색과 진하기", c.mark_color == Some(0xea580c) && c.mark_strength == 60, format!("{:?} {}", c.mark_color, c.mark_strength));
+        click(738, 132);
+        t.check("끌 때 누르는 키 고르기", wait_for(2000, || config().drag_key == DragKey::Ctrl), format!("{:?}", config().drag_key));
+        click(818, 252);
+        t.check("조절 막대 끄기", wait_for(2000, || !config().handles), String::new());
+        click(818, 396);
+        t.check("오류 알림 끄기", wait_for(2000, || !config().alerts), String::new());
+
+        let run = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+        let approved = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+        let there = |k: &str| reg(&["query", k, "/v", "창맞춤"]);
+        let clean = !there(run);
+        click(818, 356);
+        t.check("자동 실행 켜기", clean && wait_for(3000, || there(run)), String::new());
+        // 작업 관리자에서 끈 상태를 흉내 낸다. 화면을 다시 열면 꺼진 것으로 보이고, 누르면 다시 켜져야 한다.
+        reg(&["add", approved, "/v", "창맞춤", "/t", "REG_BINARY", "/d", "030000000000000000000000", "/f"]);
+        click(100, 38);
+        click(808, 38);
+        shoot("설정_작업관리자에서끔");
+        click(818, 356);
+        t.check("작업 관리자에서 꺼 둔 자동 실행도 다시 켜짐", wait_for(3000, || there(run) && !there(approved)), String::new());
+        click(818, 356);
+        t.check("자동 실행 끄기", wait_for(3000, || !there(run)), String::new());
+
+        let changed = config();
+        click(792, 476);
+        let reset = wait_for(2000, || config() == changed.reset());
+        shoot("설정_처음값");
+        t.check("처음 값으로 되돌리기", reset && changed != changed.reset(), String::new());
+        click(792, 476);
+        t.check("되돌리기 취소", wait_for(2000, || config() == changed), String::new());
+        click(792, 476);
+        t.check("다시 처음 값으로", wait_for(2000, || config() == changed.reset()), String::new());
+
+        t.check("기록에 환경이 남음", app.log().contains("[안내] 시작 "), app.log().lines().next().unwrap_or_default().into());
+        click(806, 436);
+        t.check("오류 기록 지우기", wait_for(2000, || !app.log().contains("[안내] 시작 ")), String::new());
+        click(100, 38);
     }
 
     /// 맞춰 둔 두 창 사이의 조절 막대. 두 창 모두 이미 제자리에 있어야 한다.
@@ -858,6 +1041,16 @@ mod windows {
             swaps(&mut t, areas, scale, false, false);
             app.history(t.failed);
             drop(app);
+            std::process::exit((t.failed != 0) as i32);
+        }
+        if std::env::var("ZONES_SIMULATE").is_ok_and(|v| v == "settings") {
+            troubles(&mut t);
+            let app = App::start(&[]);
+            wait_for(3000, || !editor_window().is_null());
+            ms(500);
+            settings_page(&mut t, &app, scale);
+            drop(app);
+            println!("\n실패 {}건", t.failed);
             std::process::exit((t.failed != 0) as i32);
         }
         if std::env::var_os("ZONES_SIMULATE").is_some() {
@@ -1194,10 +1387,7 @@ mod windows {
 
         // 간격을 0으로 두면 틈이 없다. 그래도 경계를 잡아 끌 수 있어야 한다.
         {
-            let data = std::env::temp_dir().join(format!("zones-test-{}", std::process::id()));
-            std::fs::create_dir_all(&data).unwrap();
-            std::fs::write(data.join("설정.json"), r#"{"gap":0}"#).unwrap();
-            let app = App::start(&["--hidden"]);
+            let app = App::start_with(r#"{"gap":0}"#);
             let (left, right) = halves_with(work, 0);
             let a = Window::new(WS_OVERLAPPEDWINDOW, home);
             carry(&a, left);
@@ -1226,10 +1416,12 @@ mod windows {
             std::env::remove_var("WINDOW_ZONES_SPLIT");
         }
 
+        drag_keys(&mut t, home, (left, right));
+        troubles(&mut t);
+
         // 편집 창: 눌러 보고 결과가 저장되는지 확인한다.
         let app = App::start(&[]);
-        let class = wide("WindowZones.Editor");
-        let find = || unsafe { FindWindowW(class.as_ptr(), null()) };
+        let find = editor_window;
         t.check("그냥 실행하면 편집 창이 열림", wait_for(3000, || !find().is_null()), String::new());
         let editor = find();
         unsafe { SetForegroundWindow(editor) };
@@ -1244,13 +1436,7 @@ mod windows {
             pair
         };
         t.check("단추 모서리가 매끈함", corner.0 == corner.1, format!("{:06x} {:06x}", corner.0, corner.1));
-        let click = |x: i32, y: i32| {
-            let mut p = POINT { x: (x as f32 * scale) as i32, y: (y as f32 * scale) as i32 };
-            unsafe { ClientToScreen(editor, &mut p) };
-            press((p.x, p.y));
-            release();
-            ms(200);
-        };
+        let click = |x: i32, y: i32| click_at(scale, x, y);
         let saved = || std::fs::read_to_string(app.data.join("설정.json")).unwrap_or_default();
         let zones = |s: &str| s.matches("\"zone\"").count();
         click(182, 140); // 3등분
@@ -1274,12 +1460,15 @@ mod windows {
             color
         };
         let auto = back();
-        for (x, mode, color) in [(728, ThemeMode::Light, 0xf5f5f5), (816, ThemeMode::Dark, 0x1f1f1f), (640, ThemeMode::System, auto)] {
-            click(x, 38);
+        click(808, 38);
+        for (x, mode, color) in [(302, ThemeMode::Light, 0xf5f5f5), (380, ThemeMode::Dark, 0x1f1f1f), (224, ThemeMode::System, auto)] {
+            click(x, 212);
             let ok = wait_for(2000, || config().theme == mode && back() == color);
             shoot(&format!("편집창_{mode:?}"));
             t.check(&format!("화면 색 {mode:?}"), ok, format!("{:06x}", back()));
         }
+        click(100, 38);
+        settings_page(&mut t, &app, scale);
 
         // 최대화
         let client = || unsafe {
@@ -1302,10 +1491,15 @@ mod windows {
         let size = client();
         t.check("제목을 두 번 눌러 최대화", big && size.0 > normal.0, format!("{normal:?} → {size:?}"));
         shoot("편집창_최대화");
-        click(size.0 - 24 - 128, 38); // 넓어진 창에서도 라이트 단추를 제자리에서 누를 수 있는지
+        // 넓어진 창에서도 설정과 라이트 단추를 제자리에서 누를 수 있는지
+        click(size.0 - 24 - 48, 38);
+        let column = ((size.0 - 64) / 2).min(520);
+        let light = (size.0 - column * 2 - 16) / 2 + column - 16 - 78 - 36;
+        click(light, 212);
         t.check("최대화한 창에서 단추 누르기", wait_for(2000, || back() == 0xf5f5f5), format!("{:06x}", back()));
         shoot("편집창_최대화_라이트");
-        click(size.0 - 24 - 216, 38);
+        click(light - 78, 212);
+        click(100, 38);
         double_click();
         let again = wait_for(3000, || client() == normal);
         t.check("다시 두 번 눌러 원래 크기로", again, format!("{:?}", client()));
@@ -1344,10 +1538,11 @@ mod windows {
         t.check("지운 배치 되돌리기", wait_for(2000, || names().len() == 2), format!("{:?}", names()));
 
         // 단축키 정하기
+        click(808, 38);
         let hotkeys = || Swap::ALL.map(|s| config().hotkey(s).map_or("없음".into(), |h| h.label()));
         let logged = || std::fs::read_to_string(app.data.join("기록.txt")).unwrap_or_default().contains("단축키를 등록하지 못함");
         t.check("처음 단축키", hotkeys() == ["Ctrl+Alt+X", "Ctrl+Alt+Shift+X"] && !logged(), format!("{:?}", hotkeys()));
-        click(781, 548);
+        click(755, 212);
         key(VK_CONTROL, true);
         key(VK_SHIFT, true);
         shoot("편집창_단축키");
@@ -1356,25 +1551,25 @@ mod windows {
         key(VK_CONTROL, false);
         t.check("영역 단축키 바꾸기", wait_for(2000, || hotkeys()[1] == "Ctrl+Shift+F8"), format!("{:?}", hotkeys()));
         shoot("편집창_단축키_정한뒤");
-        click(473, 548);
+        click(755, 172);
         chord(&[VK_CONTROL, VK_C]);
         ms(200);
         t.check("늘 쓰는 키는 받지 않음", hotkeys()[0] == "Ctrl+Alt+X", format!("{:?}", hotkeys()));
         chord(&[VK_MENU, VK_SHIFT, VK_K]);
         t.check("이어서 모니터 단축키 바꾸기", wait_for(2000, || hotkeys()[0] == "Alt+Shift+K"), format!("{:?}", hotkeys()));
-        click(473, 548);
+        click(755, 172);
         tap(VK_ESCAPE);
         ms(200);
         t.check("Esc를 누르면 단축키도 창도 그대로", hotkeys()[0] == "Alt+Shift+K" && find() == editor, format!("{:?}", hotkeys()));
-        click(473, 548);
+        click(755, 172);
         tap(VK_BACK);
         t.check("Backspace로 단축키 없애기", wait_for(2000, || hotkeys()[0] == "없음"), format!("{:?}", hotkeys()));
-        click(473, 548);
+        click(755, 172);
         chord(&[VK_CONTROL, VK_SHIFT, VK_F8]);
         t.check("같은 키를 고르면 다른 쪽은 비움", wait_for(2000, || hotkeys() == ["Ctrl+Shift+F8", "없음"]), format!("{:?}", hotkeys()));
         t.check("여기까지 등록에 실패한 단축키는 없음", !logged(), String::new());
         unsafe { RegisterHotKey(null_mut(), 1, MOD_CONTROL | MOD_ALT, VK_J as u32) };
-        click(781, 548);
+        click(755, 212);
         // 다른 프로그램이 등록한 키는 편집 창에 오지 않으므로 고르지 못하고 그대로 남는다.
         chord(&[VK_CONTROL, VK_MENU, VK_J]);
         ms(200);
@@ -1385,15 +1580,16 @@ mod windows {
         t.check("그 프로그램이 놓아주면 정할 수 있음", wait_for(2000, || hotkeys()[1] == "Ctrl+Alt+J"), format!("{:?}", hotkeys()));
 
         // 내보내기와 불러오기
+        click(100, 38);
         let file = app.data.join("내보낸 설정.json");
         let before = config();
-        click(728, 596);
+        click(728, 552);
         let ok = answer_file_dialog(&app, &file) && wait_for(3000, || file.exists());
         t.check("설정 내보내기", ok, file.display().to_string());
         click(210, 496);
         click(218, 114);
         let changed = wait_for(2000, || config().gap == before.gap + 2 && names().len() == 1);
-        click(816, 596);
+        click(816, 552);
         let ok = answer_file_dialog(&app, &file) && wait_for(3000, || config() == before);
         t.check("설정 불러오기", changed && ok, format!("간격 {} {:?}", config().gap, names()));
         shoot("편집창_불러온뒤");

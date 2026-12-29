@@ -1,6 +1,6 @@
 [package]
 name = "window-zones"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "창맞춤 - 창을 정해 둔 영역에 맞추는 가벼운 Windows 11 프로그램"
 publish = false
@@ -19,13 +19,16 @@ serde_json = "1"
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.61"
 features = [
+  "Wdk_System_SystemServices",
   "Win32_Foundation",
   "Win32_Globalization",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
   "Win32_Graphics_GdiPlus",
   "Win32_Security",
+  "Win32_System_Diagnostics_Debug",
   "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Kernel",
   "Win32_System_LibraryLoader",
   "Win32_System_ProcessStatus",
   "Win32_System_Registry",

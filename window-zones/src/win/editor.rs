@@ -1,14 +1,19 @@
-//! 영역 편집 창. 고치면 바로 적용되고 저장된다.
+//! 영역 편집과 설정 창. 고치면 바로 적용되고 저장된다.
+mod settings;
+
 use super::app;
 use super::monitors::{keys, Monitor};
 use super::paint::{argb, font_name, Canvas};
+use super::report;
+use super::session::drag_key_name;
 use super::startup;
 use super::theme::{self, mix, Theme};
 use super::tray::icon;
-use super::util::{cursor, from_wide, key_down, module, to_native, to_rect, wide};
-use crate::core::config::{Config, ThemeMode, MAX_GAP, MAX_MINE, MAX_NAME};
+use super::util::{cursor, from_wide, key_down, module, to_native, to_rect, wide, window_rect};
+use crate::core::config::{Config, DragKey, ThemeMode, FONT_SIZE, MAX_GAP, MAX_MINE, MAX_NAME};
 use crate::core::geometry::{Point, Rect};
 use crate::core::hotkey::{Hotkey, Swap};
+use crate::core::journal::Summary;
 use crate::core::layout::{presets, Axis, Divider, Node, MAX_ZONES};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -25,15 +30,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// 처음 크기이자 가장 작은 크기(배율 100% 기준). 더 키우면 영역 그림과 배치 카드가 함께 커진다.
 const WIDTH: i32 = 880;
-const HEIGHT: i32 = 636;
+const HEIGHT: i32 = 592;
 const STYLE: u32 = WS_OVERLAPPEDWINDOW;
 const MARGIN: i32 = 24;
 /// 이름 칸의 자리
 const NAME_X: i32 = 72;
 const NAME_WIDTH: i32 = 280;
-/// 단축키 설명과 단추의 너비
-const HOTKEY_LABEL: i32 = 142;
-const HOTKEY_WIDTH: i32 = 150;
 const TOP: i32 = 100;
 const THEMES: [(ThemeMode, &str); 3] =
     [(ThemeMode::System, "자동"), (ThemeMode::Light, "라이트"), (ThemeMode::Dark, "다크")];
@@ -41,6 +43,8 @@ const THEMES: [(ThemeMode, &str); 3] =
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Monitor(usize),
+    /// 설정 화면을 열고 닫는다
+    Settings,
     Theme(ThemeMode),
     /// 왼쪽 열에 내 배치를 보일지
     Shelf(bool),
@@ -61,6 +65,21 @@ enum Action {
     Import,
     /// 새 단축키를 누르기를 기다린다
     Hotkey(Swap),
+    /// 글꼴 목록을 펼치거나 접는다
+    Fonts,
+    /// 펼친 목록에서 고른 글꼴
+    Font(usize),
+    FontSize(i32),
+    /// 영역 표시의 색. None이면 윈도우 강조색.
+    Mark(Option<u32>),
+    Strength(i32),
+    DragKey(DragKey),
+    Handles,
+    Autostart,
+    Alerts,
+    OpenLog,
+    ClearLog,
+    Reset,
 }
 
 /// 다른 창을 띄우는 일. 그동안에도 메시지가 돌기 때문에 상태를 잡지 않은 채로 한다.
@@ -70,10 +89,13 @@ enum Later {
     CloseName { save: bool },
     Export,
     Import,
+    OpenLog,
 }
 
 /// 이름 칸이 Enter나 Esc를 받았다는 알림. wparam이 1이면 저장.
 const MSG_NAMED: u32 = WM_APP + 20;
+/// 글자 크기가 바뀌어 창 크기를 다시 맞춰야 한다는 알림
+const MSG_FIT: u32 = WM_APP + 21;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hit {
@@ -98,7 +120,7 @@ struct Frame {
 impl Frame {
     fn new(width: i32, height: i32) -> Self {
         let (width, height) = (width.max(WIDTH), height.max(HEIGHT));
-        let bottom = height - 182;
+        let bottom = height - 138;
         // 카드 네 줄이 영역 그림과 같은 높이를 채운다. 원래 비율로 넓히되 왼쪽 열이 너무 넓어지지는 않게 한다.
         let card_height = (bottom + 6 - TOP) / 4 - 6;
         let card_width = (card_height * 100 / 84).min((width * 28 / 100 - 8) / 2).max(100);
@@ -122,7 +144,32 @@ struct Button {
 impl Button {
     /// 골랐을 때 강조색으로 채우는지. 배치 카드와 화면 색 단추는 테두리로만 나타낸다.
     fn filled(&self) -> bool {
-        !self.is_card() && !matches!(self.action, Action::Theme(_) | Action::Shelf(_) | Action::Hotkey(_))
+        let outlined = matches!(
+            self.action,
+            Action::Theme(_)
+                | Action::Shelf(_)
+                | Action::Hotkey(_)
+                | Action::Fonts
+                | Action::Mark(_)
+                | Action::DragKey(_)
+        );
+        !self.is_card() && !self.is_switch() && !outlined
+    }
+
+    fn is_switch(&self) -> bool {
+        matches!(self.action, Action::Handles | Action::Autostart | Action::Alerts)
+    }
+
+    /// 글꼴에 없을 수 있는 기호는 글자 대신 선으로 그린다. 가운데를 (0, 0)으로 한 점들.
+    fn icon(&self) -> &'static [&'static [(f32, f32)]] {
+        const MINUS: &[(f32, f32)] = &[(-5.0, 0.0), (5.0, 0.0)];
+        match self.action {
+            Action::GapLess | Action::FontSize(-1) | Action::Strength(-10) => &[MINUS],
+            Action::GapMore | Action::FontSize(_) | Action::Strength(_) => &[MINUS, &[(0.0, -5.0), (0.0, 5.0)]],
+            Action::Forget(_) => &[&[(-3.5, -3.5), (3.5, 3.5)], &[(-3.5, 3.5), (3.5, -3.5)]],
+            Action::Fonts => &[&[(-4.0, -2.0), (0.0, 2.0), (4.0, -2.0)]],
+            _ => &[],
+        }
     }
 
     fn is_card(&self) -> bool {
@@ -140,7 +187,10 @@ struct View {
 
 struct Editor {
     hwnd: HWND,
+    /// 모니터 배율에 글자 크기를 곱한 값. 단추와 창도 글자와 함께 커져서 글자가 잘리지 않는다.
     scale: f32,
+    /// 모니터 배율
+    dpi: f32,
     theme: Theme,
     config: Config,
     monitors: Vec<Monitor>,
@@ -164,6 +214,14 @@ struct Editor {
     note: Option<String>,
     failed: bool,
     conflict: bool,
+    /// 설정 화면을 보이는 중
+    settings: bool,
+    picker: Option<settings::Picker>,
+    autostart: bool,
+    /// 기록 파일이 없으면 None
+    journal: Option<Summary>,
+    /// 처음 값으로 돌리기 직전의 설정. 다른 것을 바꾸기 전까지 취소할 수 있다.
+    before_reset: Option<Config>,
 }
 
 thread_local! {
@@ -198,9 +256,17 @@ impl Editor {
         self.rect(NAME_X, self.frame().height - 56, NAME_WIDTH, 32)
     }
 
-    /// 단축키 설명 두 개가 시작하는 곳
-    fn hotkey_columns(&self, f: &Frame) -> [i32; 2] {
-        [f.x, f.x + HOTKEY_LABEL + HOTKEY_WIDTH + 16]
+    /// 글자 크기가 `size`일 때의 배율. 작은 화면에서도 창이 다 보이게 한다.
+    fn fit_scale(&self, size: i32) -> f32 {
+        let work = self.monitor_here().map_or(Rect::new(0, 0, 1920, 1080), |m| m.work);
+        fit_scale(self.dpi, size, work)
+    }
+
+    /// 이 창이 떠 있는 모니터
+    fn monitor_here(&self) -> Option<&Monitor> {
+        let r = window_rect(self.hwnd)?;
+        let middle = Point { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
+        self.monitors.iter().min_by_key(|m| m.bounds.distance(middle))
     }
 
     fn layout(&self) -> Node {
@@ -219,15 +285,22 @@ impl Editor {
             buttons.push(Button { action, rect, label: label.into(), enabled, selected });
         };
         let n = self.monitors.len().max(1) as i32;
-        let themes = f.width - MARGIN - (80 * 3 + 8 * 2);
-        let tab = 272.min((themes - 16 - MARGIN - 8 * (n - 1)) / n);
+        let settings = f.width - MARGIN - 96;
+        let tab = 272.min((settings - 16 - MARGIN - 8 * (n - 1)) / n);
         for (i, m) in self.monitors.iter().enumerate() {
             let rect = self.rect(MARGIN + i as i32 * (tab + 8), 20, tab, 36);
-            add(Action::Monitor(i), rect, &app::monitor_name(i, m), true, i == self.current);
+            add(Action::Monitor(i), rect, &app::monitor_name(i, m), true, i == self.current && !self.settings);
         }
-        for (i, (mode, name)) in THEMES.into_iter().enumerate() {
-            let rect = self.rect(themes + i as i32 * 88, 20, 80, 36);
-            add(Action::Theme(mode), rect, name, true, mode == self.config.theme);
+        add(Action::Settings, self.rect(settings, 20, 96, 36), "설정", true, self.settings);
+        let files = |add: &mut dyn FnMut(Action, Rect, &str, bool, bool)| {
+            let y = f.height - 56;
+            add(Action::Export, self.rect(f.width - MARGIN - 168, y, 80, 32), "내보내기", true, false);
+            add(Action::Import, self.rect(f.width - MARGIN - 80, y, 80, 32), "불러오기", true, false);
+        };
+        if self.settings {
+            files(&mut add);
+            buttons.extend(self.settings_buttons());
+            return View { buttons, canvas: Rect::default(), zones: Vec::new(), dividers: Vec::new() };
         }
         let (w, h) = f.card;
         add(Action::Shelf(false), self.rect(MARGIN, 66, w, 28), "준비된 배치", true, !self.mine);
@@ -237,7 +310,7 @@ impl Editor {
             for (i, m) in self.config.mine.iter().enumerate() {
                 let (x, y) = card(i);
                 add(Action::Mine(i), self.rect(x, y, w, h), &m.name, true, m.layout == layout);
-                add(Action::Forget(i), self.rect(x + w - 24, y + 4, 20, 20), "×", true, false);
+                add(Action::Forget(i), self.rect(x + w - 24, y + 4, 20, 20), "", true, false);
             }
         } else {
             for (i, (name, node)) in presets().iter().enumerate() {
@@ -246,32 +319,22 @@ impl Editor {
             }
         }
         let more = count < MAX_ZONES;
-        let (x, y) = (f.x, f.height - 160);
+        let (x, y) = (f.x, f.height - 116);
         let end = MARGIN + f.column();
         add(Action::SplitColumns, self.rect(x, y, 136, 40), "좌우로 나누기", more, false);
         add(Action::SplitRows, self.rect(x + 144, y, 148, 40), "위아래로 나누기", more, false);
         add(Action::Remove, self.rect(x + 300, y, 112, 40), "영역 지우기", count > 1, false);
         add(Action::Undo, self.rect(x + 420, y, 100, 40), "되돌리기", !self.undo.is_empty(), false);
         add(Action::Keep, self.rect(x + 528, y, 72, 40), "배치 저장", self.name.is_none(), false);
-        for (swap, x) in Swap::ALL.into_iter().zip(self.hotkey_columns(&f)) {
-            let label = if self.choosing == Some(swap) {
-                Some(held(0).label()).filter(|l| !l.is_empty()).unwrap_or("키를 누르세요".into())
-            } else {
-                self.config.hotkey(swap).map_or("없음".into(), |h| h.label())
-            };
-            let rect = self.rect(x + HOTKEY_LABEL, f.height - 104, HOTKEY_WIDTH, 32);
-            add(Action::Hotkey(swap), rect, &label, true, self.choosing == Some(swap));
-        }
-        let y2 = f.height - 56;
         if self.name.is_some() {
+            let y2 = f.height - 56;
             add(Action::Named(true), self.rect(NAME_X + NAME_WIDTH + 12, y2, 72, 32), "저장", true, false);
             add(Action::Named(false), self.rect(NAME_X + NAME_WIDTH + 92, y2, 72, 32), "취소", true, false);
         } else {
-            add(Action::Export, self.rect(f.width - MARGIN - 168, y2, 80, 32), "내보내기", true, false);
-            add(Action::Import, self.rect(f.width - MARGIN - 80, y2, 80, 32), "불러오기", true, false);
+            files(&mut add);
         }
-        add(Action::GapLess, self.rect(end - 96, y, 44, 40), "−", self.config.gap > 0, false);
-        add(Action::GapMore, self.rect(end - 44, y, 44, 40), "+", self.config.gap < MAX_GAP, false);
+        add(Action::GapLess, self.rect(end - 96, y, 44, 40), "", self.config.gap > 0, false);
+        add(Action::GapMore, self.rect(end - 44, y, 44, 40), "", self.config.gap < MAX_GAP, false);
 
         let space = self.rect(f.x, TOP, f.width - MARGIN - f.x, f.bottom - TOP);
         let (canvas, gap) = match self.monitors.get(self.current) {
@@ -291,6 +354,9 @@ impl Editor {
     }
 
     fn hit(&self, view: &View, p: Point) -> Hit {
+        if let Some(hit) = self.picker_hit(p) {
+            return hit;
+        }
         // 나중에 그린 것이 위에 있다.
         if let Some(b) = view.buttons.iter().rev().find(|b| b.enabled && b.rect.contains(p)) {
             return Hit::Button(b.action);
@@ -324,6 +390,10 @@ impl Editor {
     fn apply(&mut self) {
         self.selected = self.selected.min(self.layout().count() - 1);
         self.failed = !app::store(self.config.clone());
+        if (self.fit_scale(self.config.font_size) - self.scale).abs() > 0.001 {
+            // SAFETY: 자기 창에 보낸다. 창 크기를 바꾸면 메시지가 바로 들어오므로 상태를 놓은 뒤에 한다.
+            unsafe { PostMessageW(self.hwnd, MSG_FIT, 0, 0) };
+        }
         self.redraw();
     }
 
@@ -344,9 +414,16 @@ impl Editor {
             Action::Monitor(i) => {
                 self.current = i;
                 self.selected = 0;
-                self.redraw();
+                self.show_settings(false);
+            }
+            Action::Settings => {
+                if self.name.is_some() {
+                    self.later = Some(Later::CloseName { save: false });
+                }
+                self.show_settings(!self.settings);
             }
             Action::Theme(mode) => {
+                self.before_reset = None;
                 self.config.theme = mode;
                 self.apply();
                 self.update_theme();
@@ -373,7 +450,10 @@ impl Editor {
             Action::Named(save) => self.later = Some(Later::CloseName { save }),
             Action::Export => self.later = Some(Later::Export),
             Action::Import => self.later = Some(Later::Import),
-            Action::Hotkey(swap) => self.choose_hotkey(Some(swap)),
+            Action::Hotkey(swap) => {
+                self.before_reset = None;
+                self.choose_hotkey(Some(swap));
+            }
             Action::SplitColumns => self.edit(|l, i| {
                 l.split_zone(i, Axis::Columns);
             }),
@@ -398,6 +478,7 @@ impl Editor {
                 self.remember(before);
                 self.apply();
             }
+            _ => self.act_settings(action),
         }
     }
 
@@ -438,6 +519,9 @@ impl Editor {
 
     fn mouse_down(&mut self, p: Point) {
         self.choose_hotkey(None);
+        if self.picker_down(p) {
+            return;
+        }
         let view = self.view();
         self.focus = None;
         self.note = None;
@@ -472,6 +556,9 @@ impl Editor {
             self.redraw();
             return;
         }
+        if self.picker_drag(p) {
+            return;
+        }
         let hover = self.hit(&self.view(), p);
         if hover != self.hover {
             self.hover = hover;
@@ -480,6 +567,7 @@ impl Editor {
     }
 
     fn mouse_up(&mut self, p: Point) {
+        self.picker_release();
         if let Some((_, before)) = self.dragging.take() {
             self.remember(before);
             self.apply();
@@ -497,17 +585,20 @@ impl Editor {
             self.config = before;
         }
         self.pressed = None;
+        self.picker_release();
         self.redraw();
     }
 
     /// 창을 닫아야 하면 true.
     fn key(&mut self, key: u16) -> bool {
+        if self.picker_key(key) {
+            return false;
+        }
         let control = key_down(VK_CONTROL);
         match key {
+            VK_ESCAPE if self.settings => self.show_settings(false),
             VK_ESCAPE if self.dragging.is_some() => self.cancel_drag(),
             VK_ESCAPE => return true,
-            VK_DELETE => self.act(Action::Remove),
-            VK_Z if control => self.act(Action::Undo),
             VK_TAB => {
                 let ready: Vec<Action> = self.view().buttons.iter().filter(|b| b.enabled).map(|b| b.action).collect();
                 let n = ready.len();
@@ -527,6 +618,9 @@ impl Editor {
                     self.act(a);
                 }
             }
+            _ if self.settings => {}
+            VK_DELETE => self.act(Action::Remove),
+            VK_Z if control => self.act(Action::Undo),
             VK_LEFT | VK_UP | VK_RIGHT | VK_DOWN => {
                 let n = self.layout().count();
                 let step = if key == VK_LEFT || key == VK_UP { n - 1 } else { 1 };
@@ -541,7 +635,6 @@ impl Editor {
     fn paint(&self, dc: HDC, size: Rect) {
         let t = &self.theme;
         let view = self.view();
-        let f = self.frame();
         let normal = Font::new(self.px(14), 400);
         let bold = Font::new(self.px(14), 600);
         let small = Font::new(self.px(12), 400);
@@ -554,31 +647,69 @@ impl Editor {
         }
         {
             let canvas = Canvas::on_dc(dc);
+            if self.settings {
+                self.paint_settings(&canvas);
+            }
             for b in &view.buttons {
                 self.paint_button(&canvas, b);
             }
-            self.paint_zones(&canvas, &view);
+            if !self.settings {
+                self.paint_zones(&canvas, &view);
+            }
             if self.name.is_some() {
                 let line = Some((2.0 * self.scale, argb(255, t.accent)));
                 canvas.round(self.name_box(), 6.0 * self.scale, Some(argb(255, t.panel)), line);
             }
         }
         // 글자는 도형을 모두 그린 뒤에 올린다.
+        if self.settings {
+            self.paint_settings_text(dc, &normal, &bold, &small);
+        } else {
+            self.paint_layout_text(dc, &view, &bold, &small);
+        }
+        self.paint_labels(dc, &view, &normal, &small);
+        self.paint_footer(dc, &normal);
+        self.paint_picker(dc);
+    }
+
+    /// 영역 편집 화면의 제목과 영역 번호
+    fn paint_layout_text(&self, dc: HDC, view: &View, bold: &Font, small: &Font) {
+        let t = &self.theme;
+        let f = self.frame();
         if self.mine && self.config.mine.is_empty() {
             for (i, line) in ["아직 저장한 배치가 없어요.", "영역을 고친 다음", "'배치 저장'을 누르세요."].into_iter().enumerate() {
-                text(dc, &small, t.muted, self.rect(MARGIN, TOP + 24 + i as i32 * 22, f.column(), 22), line, DT_CENTER);
+                text(dc, small, t.muted, self.rect(MARGIN, TOP + 24 + i as i32 * 22, f.column(), 22), line, DT_CENTER);
             }
         }
-        text(dc, &bold, t.text, self.rect(f.x, 70, f.width - MARGIN - f.x, 24), "영역 (누르면 선택, 경계를 끌면 크기 조절)", DT_LEFT);
+        text(dc, bold, t.text, self.rect(f.x, 70, f.width - MARGIN - f.x, 24), "영역 (누르면 선택, 경계를 끌면 크기 조절)", DT_LEFT);
         let gap = format!("간격 {}", self.config.gap);
-        text(dc, &bold, t.text, self.rect(MARGIN, f.height - 160, f.column() - 104, 40), &gap, DT_LEFT);
-        text(dc, &bold, t.text, self.rect(MARGIN, f.height - 104, f.column(), 32), "단축키", DT_LEFT);
-        for (swap, x) in Swap::ALL.into_iter().zip(self.hotkey_columns(&f)) {
-            text(dc, &normal, t.text, self.rect(x, f.height - 104, HOTKEY_LABEL - 4, 32), swap.name(), DT_LEFT);
+        text(dc, bold, t.text, self.rect(MARGIN, f.height - 116, f.column() - 104, 40), &gap, DT_LEFT);
+        if let Some(m) = self.monitors.get(self.current) {
+            let real = self.layout().zones(m.work, m.px(self.config.gap));
+            for (i, (z, r)) in view.zones.iter().zip(&real).enumerate() {
+                let line = self.px(20);
+                let middle = (z.top + z.bottom) / 2;
+                let roomy = z.height() >= line * 2;
+                let first = if roomy { Rect::new(z.left, middle - line, z.right, middle) } else { *z };
+                text(dc, bold, t.text, first, &(i + 1).to_string(), DT_CENTER);
+                if roomy {
+                    let second = Rect::new(z.left, middle, z.right, middle + line);
+                    text(dc, small, t.muted, second, &format!("{} × {}", r.width(), r.height()), DT_CENTER);
+                }
+            }
         }
+    }
+
+    fn paint_labels(&self, dc: HDC, view: &View, normal: &Font, small: &Font) {
+        let t = &self.theme;
         for b in &view.buttons {
             let preset = b.is_card();
             let little = preset || matches!(b.action, Action::Shelf(_) | Action::Forget(_));
+            if b.is_switch() {
+                let r = Rect { right: b.rect.right - self.px(52), ..b.rect };
+                text(dc, normal, t.muted, r, if b.selected { "켬" } else { "끔" }, DT_RIGHT);
+                continue;
+            }
             let color = if !b.enabled {
                 mix(t.muted, t.background, 50)
             } else if b.selected && b.filled() {
@@ -587,33 +718,27 @@ impl Editor {
                 t.text
             };
             let rect = if preset { Rect::new(b.rect.left, b.rect.bottom - self.px(26), b.rect.right, b.rect.bottom - self.px(3)) } else { b.rect };
-            text(dc, if little { &small } else { &normal }, color, rect.inset(self.px(2)), &b.label, DT_CENTER);
+            text(dc, if little { small } else { normal }, color, rect.inset(self.px(2)), &b.label, DT_CENTER);
         }
-        if let Some(m) = self.monitors.get(self.current) {
-            let real = self.layout().zones(m.work, m.px(self.config.gap));
-            for (i, (z, r)) in view.zones.iter().zip(&real).enumerate() {
-                let line = self.px(20);
-                let middle = (z.top + z.bottom) / 2;
-                let roomy = z.height() >= line * 2;
-                let first = if roomy { Rect::new(z.left, middle - line, z.right, middle) } else { *z };
-                text(dc, &bold, t.text, first, &(i + 1).to_string(), DT_CENTER);
-                if roomy {
-                    let second = Rect::new(z.left, middle, z.right, middle + line);
-                    text(dc, &small, t.muted, second, &format!("{} × {}", r.width(), r.height()), DT_CENTER);
-                }
-            }
-        }
+    }
+
+    /// 맨 아래 안내문과 이름 칸
+    fn paint_footer(&self, dc: HDC, normal: &Font) {
+        let t = &self.theme;
+        let f = self.frame();
         if self.name.is_some() {
-            text(dc, &normal, t.text, self.rect(MARGIN, f.height - 56, 48, 32), "이름", DT_LEFT);
+            text(dc, normal, t.text, self.rect(MARGIN, f.height - 56, 48, 32), "이름", DT_LEFT);
             let x = NAME_X + NAME_WIDTH + 180;
             let hint = self.note.as_deref().unwrap_or("같은 이름으로 저장하면 그 배치를 덮어써요.");
-            text(dc, &normal, t.muted, self.rect(x, f.height - 56, f.width - MARGIN - x, 32), hint, DT_LEFT);
+            text(dc, normal, t.muted, self.rect(x, f.height - 56, f.width - MARGIN - x, 32), hint, DT_LEFT);
             return;
         }
         let blocked = app::blocked_hotkey().map(|s| {
             let label = self.config.hotkey(s).map(|h| h.label()).unwrap_or_default();
             format!("다른 프로그램이 {label} 키를 쓰고 있어요. '{}'를 다른 키로 바꿔 주세요.", s.name())
         });
+        let guide =
+            format!("{}를 누른 채 창을 끌면 이 영역이 나타나요. 경계에 놓으면 두 영역을 합쳐 채웁니다. 바꾼 내용은 바로 저장돼요.", drag_key_name());
         let (color, message) = if self.failed {
             (t.text, "설정 파일을 저장하지 못했어요. 지금은 적용되지만 다시 켜면 사라집니다.")
         } else if let Some(note) = &self.note {
@@ -622,16 +747,31 @@ impl Editor {
             (t.text, blocked.as_str())
         } else if self.conflict {
             (t.text, "FancyZones가 함께 켜져 있어요. PowerToys 설정에서 FancyZones를 꺼 주세요.")
+        } else if self.settings {
+            (t.muted, "바꾼 내용은 바로 적용되고 저장돼요. 글꼴과 글자 크기는 창맞춤 화면에만 적용됩니다.")
         } else {
-            (t.muted, "Shift를 누른 채 창을 끌면 이 영역이 나타나요. 경계에 놓으면 두 영역을 합쳐 채웁니다. 바꾼 내용은 바로 저장돼요.")
+            (t.muted, guide.as_str())
         };
-        text(dc, &normal, color, self.rect(MARGIN, f.height - 56, f.width - MARGIN * 2 - 184, 32), message, DT_LEFT);
+        text(dc, normal, color, self.rect(MARGIN, f.height - 56, f.width - MARGIN * 2 - 184, 32), message, DT_LEFT);
     }
 
     fn paint_button(&self, canvas: &Canvas, b: &Button) {
         let t = &self.theme;
         let radius = 6.0 * self.scale;
         let hovered = self.hover == Hit::Button(b.action);
+        match b.action {
+            Action::Mark(Some(color)) => self.paint_swatch(canvas, b, color, hovered),
+            _ if b.is_switch() => self.paint_switch(canvas, b, hovered),
+            _ => self.paint_plain(canvas, b, hovered),
+        }
+        if self.focus == Some(b.action) {
+            canvas.round(b.rect.inset(-self.px(3)), radius + 3.0 * self.scale, None, Some((2.0 * self.scale, argb(255, t.text))));
+        }
+    }
+
+    fn paint_plain(&self, canvas: &Canvas, b: &Button, hovered: bool) {
+        let t = &self.theme;
+        let radius = 6.0 * self.scale;
         let mut fill = if b.selected && b.filled() { t.accent } else { t.control };
         if !b.enabled {
             fill = t.background;
@@ -645,6 +785,17 @@ impl Editor {
             Action::Mine(i) => self.config.mine.get(i).map(|m| m.layout.clone()),
             _ => None,
         };
+        let color = argb(255, if b.enabled { t.text } else { mix(t.muted, t.background, 50) });
+        let middle = (b.rect.top + b.rect.bottom) as f32 / 2.0;
+        // 글꼴 단추만 이름이 있어 오른쪽 끝에 그린다.
+        let center = match b.action {
+            Action::Fonts => b.rect.right as f32 - 16.0 * self.scale,
+            _ => (b.rect.left + b.rect.right) as f32 / 2.0,
+        };
+        for line in b.icon() {
+            let points: Vec<_> = line.iter().map(|(x, y)| (center + x * self.scale, middle + y * self.scale)).collect();
+            canvas.stroke(&points, 1.5 * self.scale, color);
+        }
         if let Some(layout) = thumbnail {
             let area = Rect::new(
                 b.rect.left + self.px(12),
@@ -660,9 +811,6 @@ impl Editor {
             for z in &layout.zones(area.inset(-self.px(2)), self.px(2)) {
                 canvas.round(*z, 2.0 * self.scale, Some(argb(255, color)), None);
             }
-        }
-        if self.focus == Some(b.action) {
-            canvas.round(b.rect.inset(-self.px(3)), radius + 3.0 * self.scale, None, Some((2.0 * self.scale, argb(255, t.text))));
         }
     }
 
@@ -728,6 +876,10 @@ struct Font(HFONT);
 
 impl Font {
     fn new(size: i32, weight: i32) -> Self {
+        Self::named(&font_name(), size, weight)
+    }
+
+    fn named(name: &str, size: i32, weight: i32) -> Self {
         // SAFETY: 글꼴 이름은 호출이 끝날 때까지 살아 있다.
         Self(unsafe {
             CreateFontW(
@@ -744,7 +896,7 @@ impl Font {
                 CLIP_DEFAULT_PRECIS as u32,
                 CLEARTYPE_QUALITY as u32,
                 0,
-                wide(font_name()).as_ptr(),
+                wide(name).as_ptr(),
             )
         })
     }
@@ -758,6 +910,10 @@ impl Drop for Font {
 }
 
 fn text(dc: HDC, font: &Font, color: u32, rect: Rect, s: &str, align: u32) {
+    // 빈 글자의 포인터는 읽을 수 없는 주소라 넘기면 안 된다.
+    if s.is_empty() {
+        return;
+    }
     let s: Vec<u16> = s.encode_utf16().collect();
     let mut r = to_native(rect);
     // SAFETY: 길이를 함께 넘기며, 쓰고 나면 원래 글꼴로 돌린다.
@@ -807,6 +963,10 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             return GetStockObject(DC_BRUSH) as LRESULT;
         }
         MSG_NAMED => close_name(wparam == 1),
+        MSG_FIT => fit(hwnd),
+        WM_MOUSEWHEEL => {
+            with(|e| e.wheel((wparam >> 16) as i16 as i32 / WHEEL_DELTA as i32));
+        }
         WM_GETMINMAXINFO => {
             if let Some(scale) = with(|e| e.scale) {
                 let (w, h) = outer_size(scale, GetDpiForWindow(hwnd));
@@ -878,7 +1038,13 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
         }
         WM_DPICHANGED => {
             let r = to_rect(*(lparam as *const RECT));
-            with(|e| e.scale = (wparam & 0xffff) as f32 / 96.0);
+            with(|e| {
+                e.dpi = (wparam & 0xffff) as f32 / 96.0;
+                let middle = Point { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
+                if let Some(m) = e.monitors.iter().min_by_key(|m| m.bounds.distance(middle)) {
+                    e.scale = fit_scale(e.dpi, e.config.font_size, m.work);
+                }
+            });
             SetWindowPos(hwnd, null_mut(), r.left, r.top, r.width(), r.height(), SWP_NOZORDER | SWP_NOACTIVATE);
         }
         WM_DESTROY => {
@@ -900,6 +1066,13 @@ fn do_later(hwnd: HWND, later: Option<Later>) {
         Some(Later::CloseName { save }) => close_name(save),
         Some(Later::Export) => export(hwnd),
         Some(Later::Import) => import(hwnd),
+        Some(Later::OpenLog) => {
+            let opened = report::open();
+            with(|e| {
+                e.note = (!opened).then(|| format!("기록을 열지 못했어요. 파일 위치: {}", report::path().display()));
+                e.redraw();
+            });
+        }
         None => {}
     }
 }
@@ -1060,6 +1233,7 @@ fn import(hwnd: HWND) {
             Some(config) => {
                 let before = std::mem::replace(&mut e.config, config);
                 e.remember(before);
+                e.before_reset = None;
                 e.note = Some("설정을 불러왔어요. 되돌리기를 누르면 이전 배치로 돌아가요.".into());
                 e.apply();
                 e.update_theme();
@@ -1068,6 +1242,35 @@ fn import(hwnd: HWND) {
         }
         e.redraw();
     });
+}
+
+/// 모니터 배율과 글자 크기를 곱하되, 창이 화면보다 커지지 않게 한다.
+fn fit_scale(dpi: f32, font_size: i32, work: Rect) -> f32 {
+    let wanted = dpi * font_size as f32 / FONT_SIZE as f32;
+    wanted.min(work.width() as f32 / (WIDTH + 20) as f32).min(work.height() as f32 / (HEIGHT + 50) as f32)
+}
+
+/// 바뀐 글자 크기에 맞춰 창을 키우거나 줄인다. 가운데는 그대로 두고 화면 밖으로 나가지 않게 한다.
+fn fit(hwnd: HWND) {
+    let change = with(|e| {
+        let (old, new) = (e.scale, e.fit_scale(e.config.font_size));
+        e.scale = new;
+        e.redraw();
+        Some((new / old, new, e.monitor_here()?.work))
+    });
+    let (Some((ratio, scale, work)), Some(r)) = (change.flatten(), window_rect(hwnd)) else { return };
+    // SAFETY: 자기 창이다.
+    unsafe {
+        if IsZoomed(hwnd) != 0 {
+            return;
+        }
+        let least = outer_size(scale, GetDpiForWindow(hwnd));
+        let size = |now: i32, least: i32, most: i32| ((now as f32 * ratio).round() as i32).min(most).max(least);
+        let (w, h) = (size(r.width(), least.0, work.width()), size(r.height(), least.1, work.height()));
+        let x = (r.left + (r.width() - w) / 2).min(work.right - w).max(work.left);
+        let y = (r.top + (r.height() - h) / 2).min(work.bottom - h).max(work.top);
+        SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
 }
 
 /// 안쪽이 기본 크기일 때 테두리까지 포함한 창 크기
@@ -1092,8 +1295,7 @@ pub fn open() {
     let here = cursor().unwrap_or_default();
     let current = (0..monitors.len()).min_by_key(|&i| monitors[i].bounds.distance(here)).unwrap_or(0);
     let Some(m) = monitors.get(current).cloned() else { return };
-    // 배율이 큰 작은 화면에서도 창이 다 보이게 한다.
-    let scale = m.scale.min(m.work.width() as f32 / (WIDTH + 20) as f32).min(m.work.height() as f32 / (HEIGHT + 50) as f32);
+    let scale = fit_scale(m.scale, config.font_size, m.work);
     let class = wide("WindowZones.Editor");
     // SAFETY: 문자열과 구조체는 호출이 끝날 때까지 살아 있다.
     unsafe {
@@ -1111,7 +1313,7 @@ pub fn open() {
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
-            wide("창맞춤 · 영역 편집").as_ptr(),
+            wide("창맞춤").as_ptr(),
             STYLE,
             m.work.left + (m.work.width() - w) / 2,
             m.work.top + (m.work.height() - h) / 2,
@@ -1129,6 +1331,7 @@ pub fn open() {
             *e.borrow_mut() = Some(Editor {
                 hwnd,
                 scale,
+                dpi: m.scale,
                 theme: theme::current(),
                 config,
                 monitors,
@@ -1146,12 +1349,40 @@ pub fn open() {
                 note: None,
                 failed: false,
                 conflict: startup::fancyzones_running(),
+                settings: false,
+                picker: None,
+                autostart: false,
+                journal: None,
+                before_reset: None,
             })
         });
         with(|e| e.update_theme());
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
     }
+}
+
+/// 설정 화면을 연다.
+pub fn open_settings() {
+    open();
+    let naming = with(|e| {
+        if !e.settings {
+            e.show_settings(true);
+        }
+        e.name.is_some()
+    });
+    if naming == Some(true) {
+        close_name(false);
+    }
+}
+
+/// 오류 기록이나 자동 실행이 창 밖에서 바뀌었다.
+pub fn outside_changed() {
+    with(|e| {
+        if e.settings {
+            e.refresh_outside();
+        }
+    });
 }
 
 /// 트레이 메뉴에서 배치를 바꿨을 때 편집 창에도 반영한다.

@@ -1,12 +1,15 @@
 use crate::core::geometry::{Point, Rect};
-use std::io::Write;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+use windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect, GetWindowThreadProcessId};
 
 pub const APP_NAME: &str = "창맞춤";
 
@@ -88,22 +91,10 @@ pub fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(APP_NAME)
 }
 
-/// 문제를 찾을 때 볼 기록. 256KB가 넘으면 새로 시작한다.
-pub fn log(message: &str) {
-    let path = data_dir().join("기록.txt");
-    let _ = std::fs::create_dir_all(data_dir());
-    let big = std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024);
-    let file = std::fs::OpenOptions::new().create(true).write(true).append(!big).truncate(big).open(path);
-    if let Ok(mut f) = file {
-        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let _ = writeln!(f, "{secs} {message}");
-    }
-}
-
 /// 자동 시험에서만 남기는 자세한 기록.
 pub fn trace(message: impl FnOnce() -> String) {
     if std::env::var_os("WINDOW_ZONES_TRACE").is_some() {
-        log(&format!("[{}] {}", tick(), message()));
+        super::report::info(&format!("({}) {}", tick(), message()));
     }
 }
 
@@ -111,6 +102,36 @@ pub fn trace(message: impl FnOnce() -> String) {
 pub fn tick() -> u32 {
     // SAFETY: 인자가 없다.
     unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() }
+}
+
+/// 이 프로그램이 켜져 있던 시간
+pub fn running_ms() -> u32 {
+    let mut t = [FILETIME::default(); 5];
+    let [start, exit, kernel, user, now] = &mut t;
+    // SAFETY: 지역 변수에 값을 받는다.
+    unsafe {
+        GetProcessTimes(GetCurrentProcess(), start, exit, kernel, user);
+        GetSystemTimeAsFileTime(now);
+    }
+    // 100나노초 단위
+    let value = |f: &FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
+    (value(&t[4]).saturating_sub(value(&t[0])) / 10_000).min(u32::MAX as u64) as u32
+}
+
+/// 창을 만든 앱의 파일 이름. 창 제목은 개인 정보가 섞일 수 있어 기록에 쓰지 않는다.
+pub fn app_name(hwnd: HWND) -> String {
+    let (mut pid, mut path, mut size) = (0, [0u16; 512], 512);
+    // SAFETY: 버퍼 길이를 함께 넘기고, 연 핸들은 닫는다.
+    unsafe {
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if !process.is_null() {
+            QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut size);
+            CloseHandle(process);
+        }
+    }
+    let path = from_wide(&path);
+    path.rsplit('\\').next().filter(|n| !n.is_empty()).unwrap_or("알 수 없는 앱").to_string()
 }
 
 pub fn module() -> windows_sys::Win32::Foundation::HINSTANCE {

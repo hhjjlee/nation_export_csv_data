@@ -1,8 +1,13 @@
 //! 매끈한 도형을 그리기 위한 GDI+ 래퍼. 처음 그릴 때 한 번만 불러온다.
+use super::util::from_wide;
 use crate::core::geometry::Rect;
 use std::ptr::null_mut;
-use std::sync::Once;
-use windows_sys::Win32::Graphics::Gdi::HDC;
+use std::sync::{Mutex, Once, OnceLock};
+use windows_sys::Win32::Foundation::LPARAM;
+use windows_sys::Win32::Graphics::Gdi::{
+    EnumFontFamiliesExW, GetDC, ReleaseDC, DEFAULT_CHARSET, FONT_CHARSET, HANGUL_CHARSET, HDC, LOGFONTW, TEXTMETRICW,
+};
+use std::result::Result::Ok;
 use windows_sys::Win32::Graphics::GdiPlus::*;
 
 /// 미리 곱한 알파를 쓰는 32비트 형식. 반투명 창에 필요하다.
@@ -54,6 +59,19 @@ impl Canvas {
     pub fn clear(&self, color: u32) {
         // SAFETY: graphics는 이 구조체가 소유한다.
         unsafe { GdipGraphicsClear(self.graphics, color) };
+    }
+
+    /// 이어진 선. 끝은 둥글다.
+    pub fn stroke(&self, points: &[(f32, f32)], width: f32, color: u32) {
+        let points: Vec<PointF> = points.iter().map(|&(x, y)| PointF { X: x, Y: y }).collect();
+        // SAFETY: 점의 개수를 함께 넘기고, 만든 펜은 바로 해제한다.
+        unsafe {
+            let mut pen = null_mut();
+            GdipCreatePen1(color, width, UnitPixel, &mut pen);
+            GdipSetPenLineCap197819(pen, LineCapRound, LineCapRound, DashCapFlat);
+            GdipDrawLines(self.graphics, pen, points.as_ptr(), points.len() as i32);
+            GdipDeletePen(pen);
+        }
     }
 
     /// 둥근 사각형. `line`이 있으면 (두께, 색)으로 안쪽에 테두리를 그린다.
@@ -182,9 +200,30 @@ impl Drop for Surface {
     }
 }
 
+/// 고른 글꼴 이름과, 설치 여부를 확인해 실제로 쓸 이름
+static FONT: Mutex<(String, Option<String>)> = Mutex::new((String::new(), None));
+
+/// 창맞춤 화면의 글꼴을 정한다. 비어 있으면 기본 글꼴.
+pub fn set_font(name: &str) {
+    if let Ok(mut f) = FONT.lock() {
+        if f.0 != name {
+            *f = (name.into(), None);
+        }
+    }
+}
+
+/// 고른 글꼴. 지워졌거나 고르지 않았으면 기본 글꼴.
+pub fn font_name() -> String {
+    let Ok(mut f) = FONT.lock() else { return default_font().into() };
+    if f.1.is_none() {
+        let name = if !f.0.is_empty() && installed(&f.0) { f.0.clone() } else { default_font().into() };
+        f.1 = Some(name);
+    }
+    f.1.clone().unwrap_or_default()
+}
+
 /// 설치되어 있으면 Pretendard, 아니면 윈도우 기본 한글 글꼴.
-pub fn font_name() -> &'static str {
-    use std::sync::OnceLock;
+pub fn default_font() -> &'static str {
     static NAME: OnceLock<&'static str> = OnceLock::new();
     NAME.get_or_init(|| {
         ["Pretendard Variable", "Pretendard"].into_iter().find(|n| installed(n)).unwrap_or("Malgun Gothic")
@@ -192,22 +231,37 @@ pub fn font_name() -> &'static str {
 }
 
 fn installed(name: &str) -> bool {
-    use windows_sys::Win32::Foundation::LPARAM;
-    use windows_sys::Win32::Graphics::Gdi::*;
-    unsafe extern "system" fn found(_: *const LOGFONTW, _: *const TEXTMETRICW, _: u32, flag: LPARAM) -> i32 {
-        *(flag as *mut bool) = true;
-        0
+    !families(name, DEFAULT_CHARSET).is_empty()
+}
+
+/// 설치된 글꼴 가운데 한글을 지원하는 것
+pub fn korean_fonts() -> Vec<String> {
+    let mut names = families("", HANGUL_CHARSET);
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup();
+    names
+}
+
+fn families(name: &str, charset: FONT_CHARSET) -> Vec<String> {
+    unsafe extern "system" fn found(f: *const LOGFONTW, _: *const TEXTMETRICW, _: u32, out: LPARAM) -> i32 {
+        let name = from_wide(&(*f).lfFaceName);
+        // @로 시작하는 것은 세로쓰기용이다.
+        if !name.starts_with('@') {
+            (*(out as *mut Vec<String>)).push(name);
+        }
+        1
     }
-    let mut font = LOGFONTW { lfCharSet: DEFAULT_CHARSET, ..Default::default() };
-    for (to, from) in font.lfFaceName.iter_mut().zip(name.encode_utf16()) {
+    let mut font = LOGFONTW { lfCharSet: charset, ..Default::default() };
+    let last = font.lfFaceName.len() - 1;
+    for (to, from) in font.lfFaceName[..last].iter_mut().zip(name.encode_utf16()) {
         *to = from;
     }
-    let mut flag = false;
+    let mut out: Vec<String> = Vec::new();
     // SAFETY: 콜백은 이 호출이 끝나기 전에만 불린다.
     unsafe {
         let dc = GetDC(null_mut());
-        EnumFontFamiliesExW(dc, &font, Some(found), &mut flag as *mut bool as LPARAM, 0);
+        EnumFontFamiliesExW(dc, &font, Some(found), &mut out as *mut _ as LPARAM, 0);
         ReleaseDC(null_mut(), dc);
     }
-    flag
+    out
 }

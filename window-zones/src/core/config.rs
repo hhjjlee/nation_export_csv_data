@@ -54,6 +54,35 @@ pub enum ThemeMode {
     Dark,
 }
 
+/// 글자 크기의 범위와 처음 값(배율 100% 기준 픽셀)
+pub const FONT_SIZES: std::ops::RangeInclusive<i32> = 12..=20;
+pub const FONT_SIZE: i32 = 14;
+/// 영역 표시 진하기의 범위(퍼센트). 10씩 바뀐다.
+pub const STRENGTHS: std::ops::RangeInclusive<i32> = 10..=90;
+
+/// 창을 끌 때 영역이 나타나게 하는 키
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DragKey {
+    #[default]
+    Shift,
+    Ctrl,
+    Alt,
+}
+
+impl DragKey {
+    pub const ALL: [DragKey; 3] = [DragKey::Shift, DragKey::Ctrl, DragKey::Alt];
+
+    pub fn name(self) -> &'static str {
+        ["Shift", "Ctrl", "Alt"][self as usize]
+    }
+
+    /// 윈도우의 가상 키 번호
+    pub fn code(self) -> u16 {
+        [0x10, 0x11, 0x12][self as usize]
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -67,6 +96,28 @@ pub struct Config {
     /// 창을 맞바꾸는 단축키. 쓰지 않으면 None.
     pub swap_monitors: Option<Hotkey>,
     pub swap_zones: Option<Hotkey>,
+    /// 창맞춤 화면의 글꼴. 비어 있으면 Pretendard, 없으면 맑은 고딕.
+    pub font: String,
+    pub font_size: i32,
+    /// 영역 표시와 조절 막대의 색(0xRRGGBB). None이면 윈도우 강조색.
+    pub mark_color: Option<u32>,
+    /// 영역 표시가 얼마나 진한지(퍼센트)
+    pub mark_strength: i32,
+    pub drag_key: DragKey,
+    /// 오류가 나면 기록과 함께 알림도 띄울지
+    pub alerts: bool,
+}
+
+/// 설정 파일을 읽은 결과
+#[derive(Debug, PartialEq)]
+pub enum Loaded {
+    /// 처음 켰다
+    Missing,
+    Good(Config),
+    /// 파일이 깨져 있었다. 읽을 수 있는 항목만 살린 설정과 이유.
+    Damaged(Config, String),
+    /// 파일은 있는데 열지 못했다. 덮어쓰면 안 된다.
+    Unreadable(String),
 }
 
 impl Default for Config {
@@ -80,6 +131,12 @@ impl Default for Config {
             mine: Vec::new(),
             swap_monitors: Some(x),
             swap_zones: Some(Hotkey { shift: true, ..x }),
+            font: String::new(),
+            font_size: FONT_SIZE,
+            mark_color: None,
+            mark_strength: 50,
+            drag_key: DragKey::Shift,
+            alerts: true,
         }
     }
 }
@@ -119,9 +176,18 @@ impl Config {
             !m.name.is_empty() && m.layout.is_valid()
         });
         self.mine.truncate(MAX_MINE);
+        self.font = clean(&self.font, 31);
+        self.font_size = self.font_size.clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
+        self.mark_strength = self.mark_strength.clamp(*STRENGTHS.start(), *STRENGTHS.end());
+        self.mark_color = self.mark_color.map(|c| c & 0xff_ffff);
         self.swap_monitors = self.swap_monitors.filter(Hotkey::is_valid);
         self.swap_zones = self.swap_zones.filter(|h| h.is_valid() && self.swap_monitors != Some(*h));
         self
+    }
+
+    /// 처음 값으로 되돌린다. 모니터별 배치, 간격, 내 배치는 남긴다.
+    pub fn reset(&self) -> Self {
+        Self { gap: self.gap, monitors: self.monitors.clone(), mine: self.mine.clone(), ..Self::default() }
     }
 
     pub fn hotkey(&self, swap: Swap) -> Option<Hotkey> {
@@ -183,12 +249,12 @@ impl Config {
         if value.get("gap").is_none() || value.get("monitors").is_none() {
             return None;
         }
-        // 단축키가 없던 때에 내보낸 파일이면 지금 단축키를 그대로 둔다.
-        let hotkeys = value.get("swap_monitors").is_some() || value.get("swap_zones").is_some();
-        let mut new = serde_json::from_value::<Config>(value).ok()?.sanitize();
-        if !hotkeys {
-            (new.swap_monitors, new.swap_zones) = (current.swap_monitors, current.swap_zones);
+        // 예전 버전에서 내보내 항목이 모자란 파일이면, 없는 항목은 지금 설정을 그대로 둔다.
+        let mut merged = serde_json::to_value(current).ok()?;
+        for (name, v) in value.as_object()? {
+            merged[name] = v.clone();
         }
+        let mut new = serde_json::from_value::<Config>(merged).ok()?.sanitize();
         for key in connected {
             if new.position(key, connected).is_none() && current.position(key, connected).is_some() {
                 new.set_layout(key, current.layout(key, connected));
@@ -197,16 +263,36 @@ impl Config {
         Some(new)
     }
 
-    /// 설정을 읽는다. 파일이 없으면 None. 깨졌으면 원본을 `.손상`으로 남기고 기본값을 쓴다.
-    pub fn load(path: &Path) -> Option<Self> {
-        let text = fs::read_to_string(path).ok()?;
-        match serde_json::from_str::<Config>(text.trim_start_matches('\u{feff}')) {
-            Ok(c) => Some(c.sanitize()),
-            Err(_) => {
+    /// 설정을 읽는다. 깨졌으면 원본을 `.손상`으로 남기고 읽을 수 있는 항목만 쓴다.
+    pub fn load(path: &Path) -> Loaded {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Loaded::Missing,
+            Err(e) => return Loaded::Unreadable(e.to_string()),
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let text = text.trim_start_matches('\u{feff}');
+        match serde_json::from_str::<Config>(text) {
+            Ok(c) => Loaded::Good(c.sanitize()),
+            Err(e) => {
                 let _ = fs::rename(path, path.with_extension("json.손상"));
-                Some(Self::default())
+                Loaded::Damaged(Self::salvage(text).sanitize(), e.to_string())
             }
         }
+    }
+
+    /// 항목을 하나씩 넣어 보며 읽히는 것만 남긴다.
+    fn salvage(text: &str) -> Self {
+        let mut kept = Self::default();
+        let Ok(serde_json::Value::Object(items)) = serde_json::from_str(text) else { return kept };
+        for (name, v) in items {
+            let Ok(mut whole) = serde_json::to_value(&kept) else { continue };
+            whole[&name] = v;
+            if let Ok(c) = serde_json::from_value(whole) {
+                kept = c;
+            }
+        }
+        kept
     }
 
     /// 임시 파일에 쓴 뒤 바꿔치기해서, 저장 중 전원이 꺼져도 설정이 깨지지 않게 한다.
@@ -221,8 +307,12 @@ impl Config {
 }
 
 fn clean_name(name: &str) -> String {
-    let name: String = name.chars().filter(|c| !c.is_control()).collect();
-    name.trim().chars().take(MAX_NAME).collect::<String>().trim_end().to_string()
+    clean(name, MAX_NAME)
+}
+
+fn clean(text: &str, longest: usize) -> String {
+    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+    text.trim().chars().take(longest).collect::<String>().trim_end().to_string()
 }
 
 #[cfg(test)]
@@ -264,21 +354,21 @@ mod tests {
     fn 저장하고_다시_읽는다() {
         let dir = std::env::temp_dir().join(format!("wz-{}", std::process::id()));
         let path = dir.join("안쪽").join("설정.json");
-        assert_eq!(Config::load(&path), None);
+        assert_eq!(Config::load(&path), Loaded::Missing);
         let mut c = Config { gap: 12, theme: ThemeMode::Dark, ..Default::default() };
         c.set_layout(&key(A), presets()[7].1.clone());
         assert!(c.keep("업무용", presets()[2].1.clone()));
         c.save(&path).unwrap();
         c.save(&path).unwrap();
-        assert_eq!(Config::load(&path), Some(c));
+        assert_eq!(Config::load(&path), Loaded::Good(c));
 
         fs::write(&path, "{깨진 파일").unwrap();
-        assert_eq!(Config::load(&path), Some(Config::default()));
+        assert!(matches!(Config::load(&path), Loaded::Damaged(c, _) if c == Config::default()));
         assert!(path.with_extension("json.손상").exists());
 
         // 잘못된 값은 그 항목만 버린다.
         fs::write(&path, r#"{"gap":999,"monitors":[{"monitor":{"id":"x","width":1,"height":1},"layout":{"split":{"axis":"rows","parts":[]}}}]}"#).unwrap();
-        assert_eq!(Config::load(&path), Some(Config { gap: MAX_GAP, ..Default::default() }));
+        assert_eq!(Config::load(&path), Loaded::Good(Config { gap: MAX_GAP, ..Default::default() }));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -356,5 +446,38 @@ mod tests {
         fs::remove_file(&path).unwrap();
         let new = new.unwrap();
         assert_eq!((new.gap, new.swap_monitors, new.swap_zones), (4, None, current.swap_zones));
+    }
+
+    #[test]
+    fn 처음으로_되돌려도_배치는_남는다() {
+        let mut c = Config { gap: 0, font: "굴림".into(), font_size: 18, mark_color: Some(1), ..Default::default() };
+        c.drag_key = DragKey::Ctrl;
+        c.swap_zones = None;
+        c.set_layout(&key(A), presets()[1].1.clone());
+        c.keep("업무", presets()[2].1.clone());
+        let r = c.reset();
+        assert_eq!((r.gap, &r.monitors, &r.mine), (0, &c.monitors, &c.mine));
+        assert_eq!(Config { gap: 8, monitors: vec![], mine: vec![], ..r }, Config::default());
+    }
+
+    #[test]
+    fn 이상한_값은_쓸_수_있는_범위로_고친다() {
+        let c = Config { font_size: 99, mark_strength: 0, font: " 맑은\n 고딕 ".into(), ..Default::default() }.sanitize();
+        assert_eq!((c.font_size, c.mark_strength, c.font.as_str()), (20, 10, "맑은 고딕"));
+    }
+
+    #[test]
+    fn 한_항목이_깨져도_나머지는_살린다() {
+        let path = std::env::temp_dir().join(format!("zones-damaged-{}.json", std::process::id()));
+        let moved = path.with_extension("json.손상");
+        assert_eq!(Config::load(&path), Loaded::Missing);
+        fs::write(&path, r#"{"gap":4,"theme":"보라","font_size":16,"drag_key":"ctrl","mine":7}"#).unwrap();
+        let Loaded::Damaged(c, why) = Config::load(&path) else { panic!("깨진 파일") };
+        let want = Config { gap: 4, font_size: 16, drag_key: DragKey::Ctrl, ..Default::default() };
+        assert_eq!(c, want);
+        assert!(!why.is_empty() && moved.exists() && !path.exists());
+        fs::write(&path, "{\"gap\":").unwrap();
+        assert!(matches!(Config::load(&path), Loaded::Damaged(c, _) if c == Config::default()));
+        fs::remove_file(&moved).unwrap();
     }
 }

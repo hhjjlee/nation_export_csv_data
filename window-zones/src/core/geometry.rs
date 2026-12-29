@@ -12,6 +12,13 @@ pub struct Rect {
     pub bottom: i32,
 }
 
+/// 기록에 남길 모양. `1920×1032 (0, 0)`
+impl std::fmt::Display for Rect {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}×{} ({}, {})", self.width(), self.height(), self.left, self.top)
+    }
+}
+
 impl Rect {
     pub const fn new(left: i32, top: i32, right: i32, bottom: i32) -> Self {
         Self { left, top, right, bottom }

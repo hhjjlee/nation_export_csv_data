@@ -9,6 +9,7 @@ mod monitors;
 mod overlay;
 mod paint;
 mod place;
+mod report;
 mod session;
 mod startup;
 mod theme;

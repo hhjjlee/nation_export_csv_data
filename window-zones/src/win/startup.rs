@@ -8,10 +8,14 @@ use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+/// 작업 관리자의 "시작 앱"에서 끈 것이 적히는 곳
+const APPROVED_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 /// 편집 창을 열지 않고 시작
 pub const ARG_HIDDEN: &str = "--hidden";
 /// 먼저 떠 있던 것이 끝나기를 기다렸다가 시작
 pub const ARG_TAKEOVER: &str = "--takeover";
+/// 비정상 종료 뒤에 스스로 다시 켠 것
+pub const ARG_RESTARTED: &str = "--restarted";
 
 fn exe() -> String {
     std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
@@ -29,7 +33,27 @@ pub fn autostart() -> bool {
             null_mut(),
             null_mut(),
         ) == 0
+            && !turned_off()
     }
+}
+
+/// 등록은 되어 있지만 작업 관리자나 윈도우 설정에서 꺼 두었는지
+fn turned_off() -> bool {
+    let (mut value, mut size) = ([0u8; 32], 32u32);
+    // SAFETY: 버퍼와 그 크기를 넘긴다.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(APPROVED_KEY).as_ptr(),
+            wide(APP_NAME).as_ptr(),
+            RRF_RT_REG_BINARY,
+            null_mut(),
+            value.as_mut_ptr() as *mut _,
+            &mut size,
+        )
+    };
+    // 첫 바이트가 홀수면 꺼진 것이다.
+    status == 0 && size > 0 && value[0] & 1 == 1
 }
 
 pub fn set_autostart(on: bool) -> bool {
@@ -39,6 +63,8 @@ pub fn set_autostart(on: bool) -> bool {
         if on {
             let value = wide(&format!("\"{}\" {ARG_HIDDEN}", exe()));
             let bytes = (value.len() * 2) as u32;
+            // 작업 관리자에서 꺼 둔 표시가 남아 있으면 등록해도 켜지지 않는다.
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(APPROVED_KEY).as_ptr(), name.as_ptr());
             RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_SZ, value.as_ptr() as *const _, bytes) == 0
         } else {
             RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) == 0

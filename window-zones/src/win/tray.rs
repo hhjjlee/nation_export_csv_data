@@ -1,16 +1,19 @@
 //! 시계 옆 아이콘과 메뉴.
 use super::app::{MSG_TRAY, TRAY_ID};
+use super::session;
 use super::startup;
 use super::util::{module, wide, APP_NAME};
 use crate::core::hotkey::Swap;
 use crate::core::layout::{presets, Node};
 use std::ptr::null;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub enum Command {
     Edit,
+    Settings,
     Preset { monitor: usize, preset: usize },
     Swap(Swap),
     Handles,
@@ -26,6 +29,7 @@ const AUTOSTART: usize = 3;
 const ADMIN: usize = 4;
 const QUIT: usize = 5;
 const HANDLES: usize = 6;
+const SETTINGS: usize = 7;
 const SWAP: usize = 10;
 const PRESET: usize = 1000;
 
@@ -55,7 +59,7 @@ pub fn add(hwnd: HWND, paused: bool) -> bool {
     // SAFETY: 구조체는 호출 동안 살아 있다.
     unsafe {
         d.hIcon = icon(GetSystemMetrics(SM_CXSMICON));
-        copy(&mut d.szTip, &if paused { format!("{APP_NAME} (멈춤)") } else { format!("{APP_NAME} · Shift 누르고 창 끌기") });
+        copy(&mut d.szTip, &if paused { format!("{APP_NAME} (멈춤)") } else { format!("{APP_NAME} · {} 누르고 창 끌기", session::drag_key_name()) });
         Shell_NotifyIconW(NIM_MODIFY, &d) != 0 || Shell_NotifyIconW(NIM_ADD, &d) != 0
     }
 }
@@ -65,14 +69,32 @@ pub fn remove(hwnd: HWND) {
     unsafe { Shell_NotifyIconW(NIM_DELETE, &data(hwnd)) };
 }
 
+/// 마지막으로 띄운 알림이 오류인지. 오류 알림을 누르면 설정을 연다.
+static ERROR_SHOWN: AtomicBool = AtomicBool::new(false);
+
+pub fn error_shown() -> bool {
+    ERROR_SHOWN.load(Relaxed)
+}
+
 pub fn notify(hwnd: HWND, title: &str, text: &str) {
+    ERROR_SHOWN.store(false, Relaxed);
+    balloon(hwnd, NIIF_INFO, title, text);
+}
+
+/// 띄우지 못하면 false.
+pub fn notify_error(hwnd: HWND, title: &str, text: &str) -> bool {
+    ERROR_SHOWN.store(true, Relaxed);
+    balloon(hwnd, NIIF_WARNING, title, text)
+}
+
+fn balloon(hwnd: HWND, kind: u32, title: &str, text: &str) -> bool {
     let mut d = data(hwnd);
     d.uFlags = NIF_INFO;
-    d.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
+    d.dwInfoFlags = kind | NIIF_RESPECT_QUIET_TIME;
     copy(&mut d.szInfoTitle, title);
     copy(&mut d.szInfo, text);
     // SAFETY: 구조체는 호출 동안 살아 있다.
-    unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) != 0 }
 }
 
 /// 메뉴에 보일 것
@@ -97,6 +119,7 @@ pub fn menu(hwnd: HWND, items: &Items) -> Option<Command> {
         let menu = CreatePopupMenu();
         let add = |m: HMENU, flags: u32, id: usize, text: &str| AppendMenuW(m, MF_STRING | flags, id, wide(text).as_ptr());
         add(menu, 0, EDIT, "영역 편집");
+        add(menu, 0, SETTINGS, "설정");
         SetMenuDefaultItem(menu, EDIT as u32, 0);
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         for (m, (name, layout)) in monitors.iter().enumerate() {
@@ -119,7 +142,7 @@ pub fn menu(hwnd: HWND, items: &Items) -> Option<Command> {
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         add(menu, check(handles), HANDLES, "창 사이 조절 막대");
         add(menu, check(paused), PAUSE, "잠시 멈춤");
-        add(menu, check(startup::autostart()), AUTOSTART, "윈도우를 켤 때 자동 실행");
+        add(menu, check(startup::autostart()), AUTOSTART, "윈도우 시작 시 자동 실행");
         if startup::is_admin() {
             add(menu, MF_GRAYED, ADMIN, "관리자 권한으로 실행 중");
         } else {
@@ -139,6 +162,7 @@ pub fn menu(hwnd: HWND, items: &Items) -> Option<Command> {
     };
     Some(match id {
         EDIT => Command::Edit,
+        SETTINGS => Command::Settings,
         HANDLES => Command::Handles,
         SWAP | 11 => Command::Swap(Swap::ALL[id - SWAP]),
         PAUSE => Command::Pause,

@@ -1,7 +1,7 @@
 //! 끄는 동안 화면에 나타나는 반투명 영역 표시.
 use super::monitors::Monitor;
-use super::paint::{argb, Surface};
-use super::theme;
+use super::paint::{argb, Canvas, Surface};
+use super::theme::{self, Theme};
 use super::util::{module, wide};
 use crate::core::geometry::Rect;
 use crate::core::layout::Selection;
@@ -15,6 +15,16 @@ struct Shown {
     zones: Vec<Rect>,
     selected: Vec<usize>,
     surface: Surface,
+}
+
+/// 영역 하나. 놓을 곳이면 고른 색으로, 나머지는 옅은 바탕색으로 칠한다. 설정 화면의 미리 보기에도 쓴다.
+pub fn paint_zone(canvas: &Canvas, t: &Theme, r: Rect, scale: f32, target: bool) {
+    let (fill, line) = match (target, t.dark) {
+        (true, _) => (t.mark, (3.0 * scale, argb(255, t.mark))),
+        (false, true) => (0x202020, (scale, argb(130, 0xffffff))),
+        (false, false) => (0xffffff, (scale, argb(130, 0x404040))),
+    };
+    canvas.round(r, 8.0 * scale, Some(argb(theme::mark_alpha(), fill)), Some(line));
 }
 
 pub struct Overlay {
@@ -88,21 +98,14 @@ impl Overlay {
                 r.bottom - monitor.work.top,
             )
         };
-        let radius = 8.0 * monitor.scale;
         let canvas = surface.canvas();
         canvas.clear(0);
-        let (fill, line) = if t.dark { (0x202020, 0xffffff) } else { (0xffffff, 0x404040) };
         for (i, z) in zones.iter().enumerate() {
             if !selection.zones.contains(&i) {
-                canvas.round(shift(*z), radius, Some(argb(120, fill)), Some((monitor.scale, argb(130, line))));
+                paint_zone(&canvas, &t, shift(*z), monitor.scale, false);
             }
         }
-        canvas.round(
-            shift(selection.rect),
-            radius,
-            Some(argb(120, t.accent)),
-            Some((3.0 * monitor.scale, argb(255, t.accent))),
-        );
+        paint_zone(&canvas, &t, shift(selection.rect), monitor.scale, true);
     }
 
     fn present(&self, surface: &Surface, area: Rect) {

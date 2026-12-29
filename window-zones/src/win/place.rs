@@ -1,5 +1,6 @@
 //! 창을 영역에 맞추고, 정말 맞았는지 확인해 다시 맞춘다.
-use super::util::{log, to_native, to_rect, trace, visible_rect, window_rect};
+use super::report;
+use super::util::{app_name, to_native, to_rect, trace, visible_rect, window_rect};
 use crate::core::drag::{centered, with_hidden_border};
 use crate::core::geometry::{Point, Rect};
 use std::ptr::null_mut;
@@ -104,6 +105,7 @@ impl Placer {
                 }
                 Step::Done => false,
                 Step::Denied => {
+                    report::warn(&format!("관리자 권한으로 켠 앱이라 옮기지 못함 ({})", app_name(job.hwnd)));
                     denied = true;
                     false
                 }
@@ -119,7 +121,8 @@ impl Job {
         self.tries += 1;
         let Some(now) = window_rect(self.hwnd) else { return Step::Done };
         if self.tries > ZOOM_TRIES {
-            log(&format!("최대화한 창을 옮기지 못함: 목표 {:?}, 실제 {now:?}", self.target));
+            let title = format!("최대화한 창을 옮기지 못함 ({})", app_name(self.hwnd));
+            report::error(&title, &format!("목표 {}, 실제 {now}", self.target));
             return Step::Done;
         }
         // SAFETY: 기다리지 않는 호출이라 멈춘 앱에도 걸리지 않는다.
@@ -182,7 +185,12 @@ impl Job {
         self.matched = 0;
         if self.tries >= WAITS_MS.len() || (self.tries >= 3 && self.last == Some(visible)) {
             // 최소 크기가 영역보다 큰 앱 등. 앱이 정한 크기를 받아들인다.
-            log(&format!("맞추지 못함: 목표 {goal:?}, 실제 {visible:?}, 시도 {}", self.tries));
+            let detail = format!("목표 {goal}, 실제 {visible}, 시도 {}번", self.tries);
+            if !folded && settled(self.hwnd, goal) {
+                report::warn(&format!("앱이 정한 크기를 따름 ({}): {detail}", app_name(self.hwnd)));
+            } else {
+                report::error(&format!("창을 영역에 맞추지 못함 ({})", app_name(self.hwnd)), &detail);
+            }
             return Step::Done;
         }
         self.last = Some(visible);

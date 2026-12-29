@@ -4,5 +4,6 @@ pub mod drag;
 pub mod geometry;
 pub mod hotkey;
 pub mod joint;
+pub mod journal;
 pub mod layout;
 pub mod swap;

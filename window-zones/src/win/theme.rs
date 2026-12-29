@@ -1,12 +1,28 @@
 use super::util::registry_dword;
 use crate::core::config::ThemeMode;
-use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU8, Ordering::Relaxed};
 
 /// 사용자가 고른 화면 색. 편집 창, 영역 표시, 조절 막대가 함께 쓴다.
 static MODE: AtomicU8 = AtomicU8::new(ThemeMode::System as u8);
 
 pub fn set_mode(mode: ThemeMode) {
     MODE.store(mode as u8, Relaxed);
+}
+
+/// 색을 따로 고르지 않았다는 표시
+const ACCENT: u32 = u32::MAX;
+static MARK: AtomicU32 = AtomicU32::new(ACCENT);
+static STRENGTH: AtomicU32 = AtomicU32::new(50);
+
+/// 영역 표시의 색과 진하기(퍼센트)
+pub fn set_mark(color: Option<u32>, strength: i32) {
+    MARK.store(color.unwrap_or(ACCENT), Relaxed);
+    STRENGTH.store(strength.clamp(0, 100) as u32, Relaxed);
+}
+
+/// 영역 표시를 칠할 때의 불투명도(0~255)
+pub fn mark_alpha() -> u32 {
+    STRENGTH.load(Relaxed) * 255 / 100
 }
 
 fn is_dark() -> bool {
@@ -32,6 +48,8 @@ pub struct Theme {
     pub muted: u32,
     pub accent: u32,
     pub on_accent: u32,
+    /// 영역 표시와 조절 막대의 색
+    pub mark: u32,
 }
 
 fn luminance(rgb: u32) -> u32 {
@@ -62,6 +80,10 @@ pub fn current() -> Theme {
     } else if !dark && luminance(accent) > 170 {
         accent = mix(accent, 0x000000, 35);
     }
+    let mark = match MARK.load(Relaxed) {
+        ACCENT => accent,
+        color => color,
+    };
     let on_accent = if luminance(accent) > 140 { 0x111111 } else { 0xffffff };
     if dark {
         Theme {
@@ -75,6 +97,7 @@ pub fn current() -> Theme {
             muted: 0xb8b8b8,
             accent,
             on_accent,
+            mark,
         }
     } else {
         Theme {
@@ -88,6 +111,7 @@ pub fn current() -> Theme {
             muted: 0x595959,
             accent,
             on_accent,
+            mark,
         }
     }
 }

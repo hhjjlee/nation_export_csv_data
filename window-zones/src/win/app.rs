@@ -3,13 +3,13 @@ use super::handles::{away, in_place, Edge, Handles, Member};
 use super::monitors::{self, Monitor};
 use super::overlay::Overlay;
 use super::place::{fits, normal_rect, settled, Placer};
-use super::session::{Session, Start};
-use super::startup::{self, ARG_HIDDEN, ARG_TAKEOVER};
+use super::session::{self, Session, Start};
+use super::startup::{self, ARG_HIDDEN, ARG_RESTARTED, ARG_TAKEOVER};
 use super::tray::{self, Command};
-use super::util::{cursor, data_dir, log, module, trace, visible_rect, wide, APP_NAME};
+use super::util::{cursor, data_dir, module, trace, visible_rect, wide, APP_NAME};
 use super::windows::{usable_windows, Order};
-use super::{editor, monitors::keys, theme};
-use crate::core::config::{Config, MonitorKey, MAX_GAP};
+use super::{editor, monitors::keys, paint, report, theme};
+use crate::core::config::{Config, Loaded, MonitorKey, MAX_GAP};
 use crate::core::drag::with_hidden_border;
 use crate::core::geometry::Rect;
 use crate::core::hotkey::{Hotkey, Swap};
@@ -24,12 +24,14 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::OnceLock;
 use std::time::Instant;
 use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Graphics::Gdi::{DrawTextW, GetDC};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_ESCAPE,
 };
+use windows_sys::Win32::UI::Shell::NIN_BALLOONUSERCLICK;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub const TRAY_ID: u32 = 1;
@@ -37,6 +39,8 @@ pub const MSG_TRAY: u32 = WM_APP + 1;
 const MSG_MOVE_START: u32 = WM_APP + 2;
 const MSG_MOVE_END: u32 = WM_APP + 3;
 const MSG_STACK: u32 = WM_APP + 4;
+/// 띄울 오류 알림이 있다
+pub const MSG_ALERT: u32 = WM_APP + 5;
 
 const TIMER_DRAG: usize = 1;
 const TIMER_PLACE: usize = 2;
@@ -45,6 +49,8 @@ const TIMER_TRAY: usize = 4;
 const TIMER_HANDLES: usize = 5;
 const TIMER_RESIZE: usize = 6;
 const TIMER_ORDER: usize = 7;
+/// 비정상 종료를 시험할 때만 쓴다.
+const TIMER_CRASH: usize = 8;
 /// Shift를 누르고 있어도 Esc가 듣도록 두 가지를 등록한다.
 const HOTKEYS: [(i32, u32); 2] = [(1, 0), (2, MOD_SHIFT)];
 /// 창 맞바꾸기 단축키의 번호. `Swap::ALL` 순서로 하나씩 늘어난다.
@@ -76,6 +82,8 @@ struct App {
     hwnd: HWND,
     config: Config,
     path: PathBuf,
+    /// 설정 파일이 있는데 열지 못했다. 덮어써서 잃지 않도록 다시 켤 때까지 저장하지 않는다.
+    locked: bool,
     monitors: Vec<Monitor>,
     overlay: Overlay,
     session: Option<Session>,
@@ -100,7 +108,7 @@ fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| match a.try_borrow_mut() {
         Ok(mut a) => a.as_mut().map(f),
         Err(_) => {
-            log("상태가 사용 중이라 메시지를 건너뜀");
+            report::warn("상태가 사용 중이라 메시지를 건너뜀");
             None
         }
     })
@@ -281,8 +289,9 @@ impl App {
             // SAFETY: 자기 창에 등록한다.
             let register = |h: Hotkey| unsafe { RegisterHotKey(self.hwnd, id(i), modifiers(h), h.key as u32) != 0 };
             self.hotkeys[i] = wanted.is_none_or(register);
-            if !self.hotkeys[i] {
-                log(&format!("단축키를 등록하지 못함: {}", swap.name()));
+            if let Some(h) = wanted.filter(|_| !self.hotkeys[i]) {
+                let why = std::io::Error::last_os_error();
+                report::error(&format!("단축키를 등록하지 못함 ({})", h.label()), &format!("{}. {why}", swap.name()));
             }
         }
     }
@@ -518,18 +527,76 @@ impl App {
                 self.tracked.retain(|_, t| t.monitor != m.key.id);
             }
         }
+        let rename = self.config.drag_key != config.drag_key;
+        let rekey = Swap::ALL.iter().any(|&s| self.config.hotkey(s) != config.hotkey(s));
         self.config = config;
-        theme::set_mode(self.config.theme);
-        self.sync_hotkeys();
+        use_settings(&self.config);
+        if rename {
+            tray::add(self.hwnd, self.paused);
+        }
+        if rekey {
+            self.sync_hotkeys();
+        }
         self.refresh_handles_soon();
+        if self.locked {
+            return false;
+        }
         match self.config.save(&self.path) {
             Ok(()) => true,
             Err(e) => {
-                log(&format!("설정 저장 실패: {e}"));
+                report::error("설정을 저장하지 못함", &e.to_string());
                 false
             }
         }
     }
+}
+
+/// 여러 곳에서 함께 쓰는 설정을 퍼뜨린다.
+fn use_settings(c: &Config) {
+    theme::set_mode(c.theme);
+    theme::set_mark(c.mark_color, c.mark_strength);
+    paint::set_font(&c.font);
+    session::set_drag_key(c.drag_key);
+    report::set_alerts(c.alerts);
+}
+
+/// 설정을 읽는다. 처음 켰는지와, 파일을 열지 못해 저장하면 안 되는지도 알려 준다.
+fn load_settings(path: &std::path::Path) -> (Config, bool, bool) {
+    let mut loaded = Config::load(path);
+    for _ in 0..5 {
+        // 백신이나 동기화 프로그램이 잠깐 잡고 있을 수 있다.
+        if !matches!(loaded, Loaded::Unreadable(_)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        loaded = Config::load(path);
+    }
+    let (config, why) = match loaded {
+        Loaded::Missing => return (Config::default(), true, false),
+        Loaded::Good(c) => return (c, false, false),
+        Loaded::Damaged(c, why) => (c, Ok(why)),
+        Loaded::Unreadable(why) => (Config::default(), Err(why)),
+    };
+    report::set_alerts(config.alerts);
+    match why {
+        Ok(why) => {
+            report::error("설정 파일이 깨져 읽을 수 있는 것만 살림", &format!("{why}. 원본은 설정.json.손상으로 남김"));
+            (config, true, false)
+        }
+        Err(why) => {
+            report::error("설정 파일을 열지 못해 처음 설정으로 시작함", &why);
+            (config, false, true)
+        }
+    }
+}
+
+/// 문제를 찾을 때 볼 환경을 남긴다.
+fn note_environment(monitors: &[Monitor]) {
+    let screens: Vec<String> =
+        monitors.iter().map(|m| format!("{} 배율 {}%", m.bounds, (m.scale * 100.0).round())).collect();
+    let admin = if startup::is_admin() { ", 관리자 권한" } else { "" };
+    let version = env!("CARGO_PKG_VERSION");
+    report::info(&format!("시작 {version}, Windows {}{admin}, 모니터 {}", report::windows_version(), screens.join(" | ")));
 }
 
 /// 편집 창에서 쓸 지금 설정과 모니터 목록.
@@ -577,6 +644,7 @@ fn open_menu(hwnd: HWND) {
     // 메뉴가 떠 있는 동안에도 메시지가 돌기 때문에 상태를 잡지 않은 채로 부른다.
     match tray::menu(hwnd, &list) {
         Some(Command::Edit) => editor::open(),
+        Some(Command::Settings) => editor::open_settings(),
         Some(Command::Preset { monitor, preset }) => {
             if let (Some(m), Some((_, node))) = (monitors.get(monitor), config.choices().into_iter().nth(preset)) {
                 let mut config = config;
@@ -603,9 +671,10 @@ fn open_menu(hwnd: HWND) {
             tray::add(hwnd, paused.unwrap_or(false));
         }
         Some(Command::Autostart) => {
-            if !startup::set_autostart(!startup::autostart()) {
+            if !toggle_autostart() {
                 tray::alert(hwnd, "자동 실행 설정을 바꾸지 못했습니다. 회사 정책으로 막혀 있을 수 있습니다.");
             }
+            editor::outside_changed();
         }
         Some(Command::Admin) => {
             if startup::relaunch_as_admin() {
@@ -619,6 +688,15 @@ fn open_menu(hwnd: HWND) {
         },
         None => {}
     }
+}
+
+/// 윈도우 시작 시 자동 실행을 켜거나 끈다.
+pub fn toggle_autostart() -> bool {
+    let done = startup::set_autostart(!startup::autostart());
+    if !done {
+        report::error("자동 실행 설정을 바꾸지 못함", "윈도우가 등록을 거부함");
+    }
+    done
 }
 
 /// 막대에 마우스가 닿았다. 창이 이미 다른 데로 갔다면 막대를 바로 치워 아래 창을 쓸 수 있게 한다.
@@ -720,6 +798,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, message: u32, wparam: WPARAM, lp
         MSG_TRAY => match lparam as u32 {
             WM_LBUTTONUP => editor::open(),
             WM_RBUTTONUP => open_menu(hwnd),
+            NIN_BALLOONUSERCLICK if tray::error_shown() => editor::open_settings(),
             _ => {}
         },
         WM_TIMER => match wparam {
@@ -748,16 +827,25 @@ unsafe extern "system" fn main_proc(hwnd: HWND, message: u32, wparam: WPARAM, lp
             }
             TIMER_TRAY if tray::add(hwnd, false) => {
                 KillTimer(hwnd, TIMER_TRAY);
+                report::show_waiting(hwnd);
             }
+            TIMER_CRASH => crash_for_test(),
             _ => {}
         },
+        MSG_ALERT => {
+            report::show_waiting(hwnd);
+            editor::outside_changed();
+        }
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
             // 모니터가 켜질 때 알림이 여러 번 이어진다. 잠잠해진 뒤 한 번만 처리한다.
             SetTimer(hwnd, TIMER_DISPLAY, 1200, None);
             return DefWindowProcW(hwnd, message, wparam, lparam);
         }
+        // 윈도우를 끄거나 로그아웃한다. 이 뒤로는 아무 때나 끝날 수 있다.
+        WM_ENDSESSION if wparam != 0 => report::finished(),
         WM_DESTROY => {
             tray::remove(hwnd);
+            report::finished();
             PostQuitMessage(0);
         }
         m if m == msg_open() => editor::open(),
@@ -767,6 +855,21 @@ unsafe extern "system" fn main_proc(hwnd: HWND, message: u32, wparam: WPARAM, lp
         _ => return DefWindowProcW(hwnd, message, wparam, lparam),
     }
     0
+}
+
+/// 자동 시험에서 비정상 종료를 일으킨다. 다시 켜진 프로그램에서는 하지 않는다.
+fn crash_for_test() {
+    match std::env::var("WINDOW_ZONES_CRASH").as_deref() {
+        Ok("panic") => panic!("시험용 오류"),
+        // SAFETY: 일부러 잘못된 주소에 쓴다. 시험할 때만 온다.
+        Ok("fault") => unsafe { std::ptr::without_provenance_mut::<u32>(16).write_volatile(1) },
+        // SAFETY: 위와 같다. 윈도우 쪽 코드에서 나는 오류를 흉내 낸다.
+        Ok("system") => unsafe {
+            let mut r = RECT::default();
+            DrawTextW(GetDC(null_mut()), std::ptr::without_provenance(16), 5, &mut r, 0);
+        },
+        _ => {}
+    }
 }
 
 /// 하나만 실행되게 한다. 이미 실행 중이면 None.
@@ -783,8 +886,9 @@ fn single_instance(takeover: bool) -> Option<HANDLE> {
 }
 
 pub fn run() {
-    std::panic::set_hook(Box::new(|info| log(&format!("비정상 종료: {info}"))));
+    report::catch_crashes();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let restarted = args.iter().any(|a| a == ARG_RESTARTED);
     let hidden = args.iter().any(|a| a == ARG_HIDDEN);
     let Some(mutex) = single_instance(args.iter().any(|a| a == ARG_TAKEOVER)) else {
         if !hidden {
@@ -830,21 +934,25 @@ pub fn run() {
         hwnd
     };
     if hwnd.is_null() {
-        log("창을 만들지 못함");
+        report::error("창을 만들지 못해 시작할 수 없음", &std::io::Error::last_os_error().to_string());
+        tray::alert(null_mut(), "창을 만들지 못해 시작할 수 없습니다.");
         return;
     }
+    report::set_window(hwnd);
 
     let path = data_dir().join("설정.json");
-    let loaded = Config::load(&path);
-    let first_run = loaded.is_none();
-    let config = loaded.unwrap_or_default();
-    theme::set_mode(config.theme);
+    let (config, save_now, locked) = load_settings(&path);
+    use_settings(&config);
+    let monitors = monitors::all();
+    note_environment(&monitors);
+    report::check_last_run();
     APP.with(|a| {
         *a.borrow_mut() = Some(App {
             hwnd,
             config,
             path,
-            monitors: monitors::all(),
+            locked,
+            monitors,
             overlay: Overlay::new(),
             session: None,
             placer: Placer::default(),
@@ -858,11 +966,12 @@ pub fn run() {
             warned_admin: false,
         })
     });
-    if first_run {
-        with(|a| a.store(a.config.clone()));
-    } else {
-        with(|a| a.sync_hotkeys());
-    }
+    with(|a| {
+        a.sync_hotkeys();
+        if save_now {
+            a.store(a.config.clone());
+        }
+    });
     if startup::autostart() {
         // 실행 파일을 다른 폴더로 옮겼어도 자동 실행이 이어지게 한다.
         startup::set_autostart(true);
@@ -875,7 +984,7 @@ pub fn run() {
     ]
     .map(|(first, last)| listen(first, last, (0, 0)));
     if hooks[0].is_null() {
-        log("창 이동 알림을 등록하지 못함");
+        report::error("창 이동 알림을 등록하지 못함", &std::io::Error::last_os_error().to_string());
         tray::alert(null_mut(), "창 이동 알림을 등록하지 못해 시작할 수 없습니다.");
         return;
     }
@@ -893,6 +1002,10 @@ pub fn run() {
     }
 
     with(|a| a.overlay.warm_up());
+    if !restarted && std::env::var_os("WINDOW_ZONES_CRASH").is_some() {
+        // SAFETY: 자기 창의 타이머.
+        unsafe { SetTimer(hwnd, TIMER_CRASH, 1500, None) };
+    }
 
     // SAFETY: 표준 메시지 루프.
     unsafe {
