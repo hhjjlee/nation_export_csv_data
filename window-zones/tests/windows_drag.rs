@@ -316,6 +316,10 @@ mod windows {
         /// 빗나갔을 때 프로그램이 남긴 기록의 끝부분을 보여 준다.
         fn explain(&self, w: &Window, want: Rect) {
             println!("맞추지 못함: 목표 {want:?} 실제 {:?}", w.visible());
+            // 늦게라도 맞는지, 끝내 맞지 않는지 구분한다.
+            let start = Instant::now();
+            let late = wait_for(6000, || w.visible().near(&want, 2));
+            println!("    {} ({}ms 더 기다림)", if late { "늦게 맞춤" } else { "끝내 맞지 않음" }, start.elapsed().as_millis());
             let log = std::fs::read_to_string(self.data.join("기록.txt")).unwrap_or_default();
             let lines: Vec<&str> = log.lines().collect();
             for line in &lines[lines.len().saturating_sub(6)..] {

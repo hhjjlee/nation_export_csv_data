@@ -21,14 +21,15 @@ pub struct Slot {
     pub custom: bool,
 }
 
-/// 창이 가장 많이 걸쳐 있는 모니터. 화면 밖에 있으면 None.
-pub fn home(window: Rect, screens: &[Rect]) -> Option<usize> {
-    let shared = |s: &Rect| {
-        let w = window.right.min(s.right) - window.left.max(s.left);
-        let h = window.bottom.min(s.bottom) - window.top.max(s.top);
+/// 창이 가장 많이 걸쳐 있는 모니터. 똑같이 걸쳤으면 최대화를 풀었을 때의 자리(`normal`)를 본다. 화면 밖에 있으면 None.
+pub fn home(window: Rect, normal: Rect, screens: &[Rect]) -> Option<usize> {
+    let shared = |r: Rect, s: Rect| {
+        let w = r.right.min(s.right) - r.left.max(s.left);
+        let h = r.bottom.min(s.bottom) - r.top.max(s.top);
         w.max(0) as i64 * h.max(0) as i64
     };
-    (0..screens.len()).filter(|&i| shared(&screens[i]) > 0).max_by_key(|&i| shared(&screens[i]))
+    let score = |&i: &usize| (shared(window, screens[i]), shared(normal, screens[i]));
+    (0..screens.len()).filter(|i| score(i).0 > 0).max_by_key(score)
 }
 
 /// 다른 모니터로 옮긴 자리. 영역에 있던 창은 같은 번호의 영역으로 가고,
@@ -160,8 +161,12 @@ mod tests {
     #[test]
     fn 많이_걸친_모니터가_집이다() {
         let screens = [LEFT, MAIN];
-        assert_eq!(home(Rect::new(-100, 0, 700, 500), &screens), Some(1));
-        assert_eq!(home(Rect::new(-700, 0, 100, 500), &screens), Some(0));
-        assert_eq!(home(Rect::new(5000, 0, 5100, 500), &screens), None);
+        let at = |r: Rect| home(r, r, &screens);
+        assert_eq!(at(Rect::new(-100, 0, 700, 500)), Some(1));
+        assert_eq!(at(Rect::new(-700, 0, 100, 500)), Some(0));
+        assert_eq!(at(Rect::new(5000, 0, 5100, 500)), None);
+        let both = Rect::new(-1920, 0, 1920, 1080);
+        assert_eq!(home(both, Rect::new(-500, 0, -100, 300), &screens), Some(0));
+        assert_eq!(home(both, Rect::new(100, 0, 500, 300), &screens), Some(1));
     }
 }

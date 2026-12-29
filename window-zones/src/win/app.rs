@@ -270,14 +270,17 @@ impl App {
 
     /// 지금 설정에 맞춰 단축키를 다시 등록한다.
     fn sync_hotkeys(&mut self) {
+        let id = |i: usize| HOTKEY_SWAP + i as i32;
+        // 한쪽에서 쓰던 키를 다른 쪽으로 옮길 수 있도록 먼저 모두 푼다.
+        for i in 0..Swap::ALL.len() {
+            // SAFETY: 등록하지 않은 것을 풀면 실패만 돌려준다.
+            unsafe { UnregisterHotKey(self.hwnd, id(i)) };
+        }
         for (i, swap) in Swap::ALL.into_iter().enumerate() {
-            let id = HOTKEY_SWAP + i as i32;
             let wanted = self.config.hotkey(swap).filter(|_| !self.paused && !self.choosing);
-            // SAFETY: 자기 창에 등록한다. 등록하지 않은 것을 풀면 실패만 돌려준다.
-            self.hotkeys[i] = unsafe {
-                UnregisterHotKey(self.hwnd, id);
-                wanted.is_none_or(|h| RegisterHotKey(self.hwnd, id, modifiers(h), h.key as u32) != 0)
-            };
+            // SAFETY: 자기 창에 등록한다.
+            let register = |h: Hotkey| unsafe { RegisterHotKey(self.hwnd, id(i), modifiers(h), h.key as u32) != 0 };
+            self.hotkeys[i] = wanted.is_none_or(register);
             if !self.hotkeys[i] {
                 log(&format!("단축키를 등록하지 못함: {}", swap.name()));
             }
@@ -348,13 +351,13 @@ impl App {
         for &hwnd in &windows {
             let goal = self.placer.goal(hwnd);
             let Some(now) = goal.map(|g| g.0).or_else(|| visible_rect(hwnd)) else { continue };
-            let Some(i @ (0 | 1)) = swap::home(now, &screens) else { continue };
-            let (from, to, there) = (&areas[i], &areas[1 - i], &monitors[1 - i]);
             // SAFETY: 잘못된 창이면 0.
             let zoomed = goal.map_or_else(|| unsafe { IsZoomed(hwnd) } != 0, |g| g.1.is_some());
+            let normal = goal.and_then(|g| g.1).or_else(|| normal_rect(hwnd)).unwrap_or(now);
+            let Some(i @ (0 | 1)) = swap::home(now, normal, &screens) else { continue };
+            let (from, to, there) = (&areas[i], &areas[1 - i], &monitors[1 - i]);
             if zoomed {
                 zoomed_any = true;
-                let Some(normal) = goal.and_then(|g| g.1).or_else(|| normal_rect(hwnd)) else { continue };
                 // 영역에 맞춘 뒤 최대화한 창이면, 최대화를 풀었을 때 새 모니터의 영역으로 돌아가게 한다.
                 let known = self.tracked.get(&(hwnd as isize)).filter(|t| {
                     t.monitor == monitors[i].key.id && with_hidden_border(t.target, normal, t.target) == normal
