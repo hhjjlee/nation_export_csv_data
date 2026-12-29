@@ -89,10 +89,14 @@ pub fn limits(axis: Axis, before: &[(Rect, i32, i32)], after: &[(Rect, i32, i32)
     (-room(before), room(after))
 }
 
-/// 작업 영역 크기가 바뀌었을 때 같은 비율의 자리.
+/// 작업 영역 크기가 바뀌었을 때 같은 비율의 자리. 반올림해서 여러 번 오가도 밀리지 않는다.
 pub fn rescale(r: Rect, from: Rect, to: Rect) -> Rect {
-    let x = |v: i32| to.left + ((v - from.left) as i64 * to.width() as i64 / from.width().max(1) as i64) as i32;
-    let y = |v: i32| to.top + ((v - from.top) as i64 * to.height() as i64 / from.height().max(1) as i64) as i32;
+    let scale = |v: i32, now: i32, then: i32| {
+        let now = now.max(1) as i64;
+        (2 * v as i64 * then as i64 + now).div_euclid(2 * now) as i32
+    };
+    let x = |v: i32| to.left + scale(v - from.left, from.width(), to.width());
+    let y = |v: i32| to.top + scale(v - from.top, from.height(), to.height());
     Rect::new(x(r.left), y(r.top), x(r.right), y(r.bottom))
 }
 

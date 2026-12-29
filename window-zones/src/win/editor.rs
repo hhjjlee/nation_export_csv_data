@@ -8,6 +8,7 @@ use super::tray::icon;
 use super::util::{cursor, from_wide, key_down, module, to_native, to_rect, wide};
 use crate::core::config::{Config, ThemeMode, MAX_GAP, MAX_MINE, MAX_NAME};
 use crate::core::geometry::{Point, Rect};
+use crate::core::hotkey::{Hotkey, Swap};
 use crate::core::layout::{presets, Axis, Divider, Node, MAX_ZONES};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -24,12 +25,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// 처음 크기이자 가장 작은 크기(배율 100% 기준). 더 키우면 영역 그림과 배치 카드가 함께 커진다.
 const WIDTH: i32 = 880;
-const HEIGHT: i32 = 592;
+const HEIGHT: i32 = 636;
 const STYLE: u32 = WS_OVERLAPPEDWINDOW;
 const MARGIN: i32 = 24;
 /// 이름 칸의 자리
 const NAME_X: i32 = 72;
 const NAME_WIDTH: i32 = 280;
+/// 단축키 설명과 단추의 너비
+const HOTKEY_LABEL: i32 = 142;
+const HOTKEY_WIDTH: i32 = 150;
 const TOP: i32 = 100;
 const THEMES: [(ThemeMode, &str); 3] =
     [(ThemeMode::System, "자동"), (ThemeMode::Light, "라이트"), (ThemeMode::Dark, "다크")];
@@ -55,6 +59,8 @@ enum Action {
     Named(bool),
     Export,
     Import,
+    /// 새 단축키를 누르기를 기다린다
+    Hotkey(Swap),
 }
 
 /// 다른 창을 띄우는 일. 그동안에도 메시지가 돌기 때문에 상태를 잡지 않은 채로 한다.
@@ -92,7 +98,7 @@ struct Frame {
 impl Frame {
     fn new(width: i32, height: i32) -> Self {
         let (width, height) = (width.max(WIDTH), height.max(HEIGHT));
-        let bottom = height - 138;
+        let bottom = height - 182;
         // 카드 네 줄이 영역 그림과 같은 높이를 채운다. 원래 비율로 넓히되 왼쪽 열이 너무 넓어지지는 않게 한다.
         let card_height = (bottom + 6 - TOP) / 4 - 6;
         let card_width = (card_height * 100 / 84).min((width * 28 / 100 - 8) / 2).max(100);
@@ -116,7 +122,7 @@ struct Button {
 impl Button {
     /// 골랐을 때 강조색으로 채우는지. 배치 카드와 화면 색 단추는 테두리로만 나타낸다.
     fn filled(&self) -> bool {
-        !self.is_card() && !matches!(self.action, Action::Theme(_) | Action::Shelf(_))
+        !self.is_card() && !matches!(self.action, Action::Theme(_) | Action::Shelf(_) | Action::Hotkey(_))
     }
 
     fn is_card(&self) -> bool {
@@ -152,6 +158,8 @@ struct Editor {
     /// 배치 이름을 적는 칸
     name: Option<(HWND, Font)>,
     later: Option<Later>,
+    /// 새 단축키를 기다리는 중
+    choosing: Option<Swap>,
     /// 방금 한 일의 결과. 다음에 무언가를 누를 때까지 보인다.
     note: Option<String>,
     failed: bool,
@@ -188,6 +196,11 @@ impl Editor {
 
     fn name_box(&self) -> Rect {
         self.rect(NAME_X, self.frame().height - 56, NAME_WIDTH, 32)
+    }
+
+    /// 단축키 설명 두 개가 시작하는 곳
+    fn hotkey_columns(&self, f: &Frame) -> [i32; 2] {
+        [f.x, f.x + HOTKEY_LABEL + HOTKEY_WIDTH + 16]
     }
 
     fn layout(&self) -> Node {
@@ -233,13 +246,22 @@ impl Editor {
             }
         }
         let more = count < MAX_ZONES;
-        let (x, y) = (f.x, f.height - 116);
+        let (x, y) = (f.x, f.height - 160);
         let end = MARGIN + f.column();
         add(Action::SplitColumns, self.rect(x, y, 136, 40), "좌우로 나누기", more, false);
         add(Action::SplitRows, self.rect(x + 144, y, 148, 40), "위아래로 나누기", more, false);
         add(Action::Remove, self.rect(x + 300, y, 112, 40), "영역 지우기", count > 1, false);
         add(Action::Undo, self.rect(x + 420, y, 100, 40), "되돌리기", !self.undo.is_empty(), false);
         add(Action::Keep, self.rect(x + 528, y, 72, 40), "배치 저장", self.name.is_none(), false);
+        for (swap, x) in Swap::ALL.into_iter().zip(self.hotkey_columns(&f)) {
+            let label = if self.choosing == Some(swap) {
+                Some(held(0).label()).filter(|l| !l.is_empty()).unwrap_or("키를 누르세요".into())
+            } else {
+                self.config.hotkey(swap).map_or("없음".into(), |h| h.label())
+            };
+            let rect = self.rect(x + HOTKEY_LABEL, f.height - 104, HOTKEY_WIDTH, 32);
+            add(Action::Hotkey(swap), rect, &label, true, self.choosing == Some(swap));
+        }
         let y2 = f.height - 56;
         if self.name.is_some() {
             add(Action::Named(true), self.rect(NAME_X + NAME_WIDTH + 12, y2, 72, 32), "저장", true, false);
@@ -351,6 +373,7 @@ impl Editor {
             Action::Named(save) => self.later = Some(Later::CloseName { save }),
             Action::Export => self.later = Some(Later::Export),
             Action::Import => self.later = Some(Later::Import),
+            Action::Hotkey(swap) => self.choose_hotkey(Some(swap)),
             Action::SplitColumns => self.edit(|l, i| {
                 l.split_zone(i, Axis::Columns);
             }),
@@ -378,7 +401,43 @@ impl Editor {
         }
     }
 
+    /// 새 단축키를 기다리기 시작하거나(Some) 그만둔다(None).
+    fn choose_hotkey(&mut self, swap: Option<Swap>) {
+        if self.choosing != swap {
+            self.choosing = swap;
+            // 지금 쓰는 단축키도 이 창으로 들어오게 한다.
+            app::choosing_hotkey(swap.is_some());
+            self.note = swap.map(|_| "Ctrl, Alt, Shift 중 두 개 이상과 함께 누르세요. Esc는 취소, Backspace는 없애기예요.".into());
+            self.redraw();
+        }
+    }
+
+    /// 새 단축키를 기다리는 동안 눌린 키
+    fn hotkey_pressed(&mut self, swap: Swap, key: u16) {
+        let new = held(key);
+        let chosen = match key {
+            VK_CONTROL | VK_MENU | VK_SHIFT => return self.redraw(),
+            VK_ESCAPE => return self.choose_hotkey(None),
+            VK_BACK | VK_DELETE if new == (Hotkey { key, ..Default::default() }) => None,
+            _ if new.is_valid() => Some(new),
+            _ => {
+                self.note = Some("쓸 수 없는 키예요. Ctrl, Alt, Shift 중 두 개 이상과 글자나 숫자를 함께 누르세요.".into());
+                return self.redraw();
+            }
+        };
+        let taken = self.config.set_hotkey(swap, chosen);
+        self.choose_hotkey(None);
+        self.apply();
+        self.note = match chosen {
+            None => Some(format!("'{}' 단축키를 없앴어요.", swap.name())),
+            Some(_) if app::blocked_hotkey() == Some(swap) => None,
+            Some(h) if taken => Some(format!("새 단축키: {}. 같은 키를 쓰던 다른 단축키는 비웠어요.", h.label())),
+            Some(h) => Some(format!("새 단축키: {}. 어디서나 누르면 창이 바뀌어요.", h.label())),
+        };
+    }
+
     fn mouse_down(&mut self, p: Point) {
+        self.choose_hotkey(None);
         let view = self.view();
         self.focus = None;
         self.note = None;
@@ -512,7 +571,11 @@ impl Editor {
         }
         text(dc, &bold, t.text, self.rect(f.x, 70, f.width - MARGIN - f.x, 24), "영역 (누르면 선택, 경계를 끌면 크기 조절)", DT_LEFT);
         let gap = format!("간격 {}", self.config.gap);
-        text(dc, &bold, t.text, self.rect(MARGIN, f.height - 116, f.column() - 104, 40), &gap, DT_LEFT);
+        text(dc, &bold, t.text, self.rect(MARGIN, f.height - 160, f.column() - 104, 40), &gap, DT_LEFT);
+        text(dc, &bold, t.text, self.rect(MARGIN, f.height - 104, f.column(), 32), "단축키", DT_LEFT);
+        for (swap, x) in Swap::ALL.into_iter().zip(self.hotkey_columns(&f)) {
+            text(dc, &normal, t.text, self.rect(x, f.height - 104, HOTKEY_LABEL - 4, 32), swap.name(), DT_LEFT);
+        }
         for b in &view.buttons {
             let preset = b.is_card();
             let little = preset || matches!(b.action, Action::Shelf(_) | Action::Forget(_));
@@ -547,10 +610,16 @@ impl Editor {
             text(dc, &normal, t.muted, self.rect(x, f.height - 56, f.width - MARGIN - x, 32), hint, DT_LEFT);
             return;
         }
+        let blocked = app::blocked_hotkey().map(|s| {
+            let label = self.config.hotkey(s).map(|h| h.label()).unwrap_or_default();
+            format!("다른 프로그램이 {label} 키를 쓰고 있어요. '{}'를 다른 키로 바꿔 주세요.", s.name())
+        });
         let (color, message) = if self.failed {
             (t.text, "설정 파일을 저장하지 못했어요. 지금은 적용되지만 다시 켜면 사라집니다.")
         } else if let Some(note) = &self.note {
             (t.text, note.as_str())
+        } else if let Some(blocked) = &blocked {
+            (t.text, blocked.as_str())
         } else if self.conflict {
             (t.text, "FancyZones가 함께 켜져 있어요. PowerToys 설정에서 FancyZones를 꺼 주세요.")
         } else {
@@ -644,6 +713,11 @@ impl Editor {
         unsafe { DwmSetWindowAttribute(self.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, &dark as *const i32 as *const _, 4) };
         self.redraw();
     }
+}
+
+/// 지금 누르고 있는 Ctrl·Alt·Shift에 `key`를 더한 단축키
+fn held(key: u16) -> Hotkey {
+    Hotkey { ctrl: key_down(VK_CONTROL), alt: key_down(VK_MENU), shift: key_down(VK_SHIFT), key }
 }
 
 fn colorref(rgb: u32) -> u32 {
@@ -773,6 +847,23 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             SetCursor(LoadCursorW(null_mut(), with(|e| e.cursor_name()).unwrap_or(IDC_ARROW)));
             return 1;
         }
+        // 새 단축키를 기다리는 동안에는 Alt가 섞인 키도 창 메뉴로 보내지 않고 여기서 받는다.
+        WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP if with(|e| e.choosing.is_some()).unwrap_or(false) => {
+            let mut key = wparam as u16;
+            if key == VK_PROCESSKEY {
+                // 한글 입력 상태에서는 어떤 키인지 자판 위치로 알아낸다.
+                key = MapVirtualKeyW((lparam >> 16 & 0xff) as u32, MAPVK_VSC_TO_VK) as u16;
+            }
+            with(|e| match e.choosing {
+                Some(swap) if message == WM_KEYDOWN || message == WM_SYSKEYDOWN => e.hotkey_pressed(swap, key),
+                _ => e.redraw(),
+            });
+        }
+        // Alt가 섞인 단축키를 고른 뒤에 나는 경고음을 막는다. Alt+Space(창 메뉴)는 그대로 둔다.
+        WM_SYSCHAR if wparam != VK_SPACE as usize => {}
+        WM_KILLFOCUS => {
+            with(|e| e.choose_hotkey(None));
+        }
         WM_KEYDOWN => {
             match with(|e| (e.key(wparam as u16), e.later.take())) {
                 Some((true, _)) => {
@@ -791,6 +882,7 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             SetWindowPos(hwnd, null_mut(), r.left, r.top, r.width(), r.height(), SWP_NOZORDER | SWP_NOACTIVATE);
         }
         WM_DESTROY => {
+            with(|e| e.choose_hotkey(None));
             EDITOR.with(|e| {
                 if let Ok(mut e) = e.try_borrow_mut() {
                     *e = None;
@@ -1050,6 +1142,7 @@ pub fn open() {
                 mine: false,
                 name: None,
                 later: None,
+                choosing: None,
                 note: None,
                 failed: false,
                 conflict: startup::fancyzones_running(),

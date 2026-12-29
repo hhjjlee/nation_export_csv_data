@@ -1,3 +1,4 @@
+use super::hotkey::{Hotkey, Swap};
 use super::layout::{default_for, presets, Node};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -63,11 +64,23 @@ pub struct Config {
     pub theme: ThemeMode,
     pub monitors: Vec<Saved>,
     pub mine: Vec<Mine>,
+    /// 창을 맞바꾸는 단축키. 쓰지 않으면 None.
+    pub swap_monitors: Option<Hotkey>,
+    pub swap_zones: Option<Hotkey>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { gap: 8, handles: true, theme: ThemeMode::System, monitors: Vec::new(), mine: Vec::new() }
+        let x = Hotkey { ctrl: true, alt: true, shift: false, key: b'X' as u16 };
+        Self {
+            gap: 8,
+            handles: true,
+            theme: ThemeMode::System,
+            monitors: Vec::new(),
+            mine: Vec::new(),
+            swap_monitors: Some(x),
+            swap_zones: Some(Hotkey { shift: true, ..x }),
+        }
     }
 }
 
@@ -106,7 +119,30 @@ impl Config {
             !m.name.is_empty() && m.layout.is_valid()
         });
         self.mine.truncate(MAX_MINE);
+        self.swap_monitors = self.swap_monitors.filter(Hotkey::is_valid);
+        self.swap_zones = self.swap_zones.filter(|h| h.is_valid() && self.swap_monitors != Some(*h));
         self
+    }
+
+    pub fn hotkey(&self, swap: Swap) -> Option<Hotkey> {
+        match swap {
+            Swap::Monitors => self.swap_monitors,
+            Swap::Zones => self.swap_zones,
+        }
+    }
+
+    /// 단축키를 바꾼다. 다른 일에 쓰던 키면 그쪽은 비우고 true를 돌려준다.
+    pub fn set_hotkey(&mut self, swap: Swap, hotkey: Option<Hotkey>) -> bool {
+        let (mine, other) = match swap {
+            Swap::Monitors => (&mut self.swap_monitors, &mut self.swap_zones),
+            Swap::Zones => (&mut self.swap_zones, &mut self.swap_monitors),
+        };
+        *mine = hotkey;
+        let taken = hotkey.is_some() && *other == hotkey;
+        if taken {
+            *other = None;
+        }
+        taken
     }
 
     /// 새 배치에 미리 적어 둘 이름. 아직 쓰지 않은 가장 작은 번호를 붙인다.
@@ -147,7 +183,12 @@ impl Config {
         if value.get("gap").is_none() || value.get("monitors").is_none() {
             return None;
         }
+        // 단축키가 없던 때에 내보낸 파일이면 지금 단축키를 그대로 둔다.
+        let hotkeys = value.get("swap_monitors").is_some() || value.get("swap_zones").is_some();
         let mut new = serde_json::from_value::<Config>(value).ok()?.sanitize();
+        if !hotkeys {
+            (new.swap_monitors, new.swap_zones) = (current.swap_monitors, current.swap_zones);
+        }
         for key in connected {
             if new.position(key, connected).is_none() && current.position(key, connected).is_some() {
                 new.set_layout(key, current.layout(key, connected));
@@ -287,5 +328,33 @@ mod tests {
         }
         assert_eq!(Config::import(&dir.join("없음.json"), &now, &on), None);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn 단축키를_저장하고_겹치면_하나만_남긴다() {
+        let mut c = Config::default();
+        assert_eq!(c.hotkey(Swap::Monitors).unwrap().label(), "Ctrl+Alt+X");
+        assert_eq!(c.hotkey(Swap::Zones).unwrap().label(), "Ctrl+Alt+Shift+X");
+        let f9 = Hotkey { ctrl: true, key: 0x78, ..Default::default() };
+        assert!(!c.set_hotkey(Swap::Zones, Some(f9)));
+        assert!(c.set_hotkey(Swap::Monitors, Some(f9)));
+        assert_eq!((c.swap_monitors, c.swap_zones), (Some(f9), None));
+        // 비운 단축키는 다시 켜도 비어 있어야 한다.
+        let text = serde_json::to_string(&c).unwrap();
+        assert_eq!(serde_json::from_str::<Config>(&text).unwrap().sanitize(), c);
+        // 단축키가 없던 때의 설정은 기본값으로 시작한다.
+        let old: Config = serde_json::from_str(r#"{"gap":0}"#).unwrap();
+        assert_eq!(old.swap_monitors, Config::default().swap_monitors);
+    }
+
+    #[test]
+    fn 예전_파일을_불러와도_단축키는_그대로다() {
+        let path = std::env::temp_dir().join(format!("zones-hotkey-{}.json", std::process::id()));
+        fs::write(&path, r#"{"gap":4,"monitors":[]}"#).unwrap();
+        let current = Config { swap_monitors: None, ..Default::default() };
+        let new = Config::import(&path, &current, &[]);
+        fs::remove_file(&path).unwrap();
+        let new = new.unwrap();
+        assert_eq!((new.gap, new.swap_monitors, new.swap_zones), (4, None, current.swap_zones));
     }
 }

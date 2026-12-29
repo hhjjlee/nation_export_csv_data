@@ -8,6 +8,7 @@ use super::paint::{argb, Surface};
 use super::place::fits;
 use super::theme;
 use super::util::{cursor, module, visible_rect, wide, window_rect};
+use super::windows::cloaked;
 use crate::core::drag::with_hidden_border;
 use crate::core::geometry::{Point, Rect};
 use crate::core::joint::{limits, moved};
@@ -15,7 +16,6 @@ use crate::core::layout::Axis;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows_sys::Win32::Graphics::Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION};
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -74,12 +74,8 @@ pub struct Handles {
 
 /// 최대화·최소화되었거나 다른 가상 데스크톱에 있는 창
 pub fn away(hwnd: HWND) -> bool {
-    let mut cloaked = 0u32;
     // SAFETY: 잘못된 창이면 모두 0을 돌려준다.
-    unsafe {
-        DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as u32, &mut cloaked as *mut u32 as *mut _, 4);
-        cloaked != 0 || IsZoomed(hwnd) != 0 || IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0
-    }
+    cloaked(hwnd) || unsafe { IsZoomed(hwnd) != 0 || IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 }
 }
 
 pub fn in_place(hwnd: HWND, target: Rect) -> bool {

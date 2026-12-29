@@ -2,6 +2,7 @@
 use super::app::{MSG_TRAY, TRAY_ID};
 use super::startup;
 use super::util::{module, wide, APP_NAME};
+use crate::core::hotkey::Swap;
 use crate::core::layout::{presets, Node};
 use std::ptr::null;
 use windows_sys::Win32::Foundation::{HWND, POINT};
@@ -11,6 +12,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 pub enum Command {
     Edit,
     Preset { monitor: usize, preset: usize },
+    Swap(Swap),
     Handles,
     Pause,
     Autostart,
@@ -24,6 +26,7 @@ const AUTOSTART: usize = 3;
 const ADMIN: usize = 4;
 const QUIT: usize = 5;
 const HANDLES: usize = 6;
+const SWAP: usize = 10;
 const PRESET: usize = 1000;
 
 fn data(hwnd: HWND) -> NOTIFYICONDATAW {
@@ -72,8 +75,22 @@ pub fn notify(hwnd: HWND, title: &str, text: &str) {
     unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
 }
 
-/// 메뉴를 띄우고 고른 항목을 돌려준다. `monitors`는 (이름, 지금 배치), `choices`는 고를 수 있는 배치.
-pub fn menu(hwnd: HWND, monitors: &[(String, Node)], choices: &[(String, Node)], handles: bool, paused: bool) -> Option<Command> {
+/// 메뉴에 보일 것
+pub struct Items<'a> {
+    /// 모니터 이름과 지금 배치
+    pub monitors: &'a [(String, Node)],
+    /// 고를 수 있는 배치
+    pub choices: &'a [(String, Node)],
+    /// 창 맞바꾸기의 단축키. `Swap::ALL` 순서이며 없으면 빈 글자.
+    pub hotkeys: [String; 2],
+    pub handles: bool,
+    pub paused: bool,
+}
+
+/// 메뉴를 띄우고 고른 항목을 돌려준다.
+pub fn menu(hwnd: HWND, items: &Items) -> Option<Command> {
+    let Items { monitors, choices, hotkeys, handles, paused } = items;
+    let (handles, paused) = (*handles, *paused);
     let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
     // SAFETY: 메뉴는 끝에서 해제하고, 하위 메뉴는 함께 해제된다.
     let id = unsafe {
@@ -93,6 +110,11 @@ pub fn menu(hwnd: HWND, monitors: &[(String, Node)], choices: &[(String, Node)],
                 add(sub, check(node == layout), PRESET + m * 100 + p, label);
             }
             add(menu, MF_POPUP, sub as usize, name);
+        }
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        for (i, (swap, hotkey)) in Swap::ALL.iter().zip(hotkeys).enumerate() {
+            let off = paused || *swap == Swap::Monitors && monitors.len() < 2;
+            add(menu, if off { MF_GRAYED } else { 0 }, SWAP + i, &format!("{}\t{hotkey}", swap.name()));
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         add(menu, check(handles), HANDLES, "창 사이 조절 막대");
@@ -118,6 +140,7 @@ pub fn menu(hwnd: HWND, monitors: &[(String, Node)], choices: &[(String, Node)],
     Some(match id {
         EDIT => Command::Edit,
         HANDLES => Command::Handles,
+        SWAP | 11 => Command::Swap(Swap::ALL[id - SWAP]),
         PAUSE => Command::Pause,
         AUTOSTART => Command::Autostart,
         ADMIN => Command::Admin,

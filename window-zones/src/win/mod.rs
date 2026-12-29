@@ -14,3 +14,4 @@ mod startup;
 mod theme;
 mod tray;
 mod util;
+mod windows;

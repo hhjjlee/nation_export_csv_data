@@ -22,6 +22,7 @@ mod windows {
     use std::time::{Duration, Instant};
     use window_zones::core::config::{Config, ThemeMode};
     use window_zones::core::geometry::Rect;
+    use window_zones::core::hotkey::Swap;
     use window_zones::core::joint::{self, moved, rescale};
     use window_zones::core::layout::Axis;
     use windows_sys::Win32::Foundation::*;
@@ -132,6 +133,27 @@ mod windows {
             }
         }
 
+        /// 보이는 테두리가 `want`에 맞도록 바로 옮긴다.
+        fn put(&self, want: Rect) {
+            let (r, v) = (self.rect(), self.visible());
+            let (l, t) = (want.left - (v.left - r.left), want.top - (v.top - r.top));
+            let (w, h) = (want.width() + r.width() - v.width(), want.height() + r.height() - v.height());
+            unsafe { SetWindowPos(self.0, null_mut(), l, t, w, h, SWP_NOZORDER | SWP_NOACTIVATE) };
+            ms(100);
+        }
+
+        /// 최대화를 풀면 돌아갈 자리(보이지 않는 테두리 포함)
+        fn normal(&self) -> Rect {
+            let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            unsafe { GetWindowPlacement(self.0, &mut p) };
+            let r = p.rcNormalPosition;
+            Rect::new(r.left, r.top, r.right, r.bottom)
+        }
+
+        fn zoomed(&self) -> bool {
+            unsafe { IsZoomed(self.0) != 0 }
+        }
+
         /// 제목 표시줄에서 잡을 곳
         fn grip(&self) -> (i32, i32) {
             let v = self.visible();
@@ -177,6 +199,15 @@ mod windows {
         key(vk, true);
         key(vk, false);
     }
+
+    /// 단축키 하나를 누른다. 마지막이 글자 키다.
+    fn chord(keys: &[u16]) {
+        keys.iter().for_each(|&k| key(k, true));
+        keys.iter().rev().for_each(|&k| key(k, false));
+    }
+
+    const SWAP_MONITORS: [u16; 3] = [VK_CONTROL, VK_MENU, VK_X];
+    const SWAP_ZONES: [u16; 4] = [VK_CONTROL, VK_MENU, VK_SHIFT, VK_X];
 
     fn mouse(flags: u32, dx: i32, dy: i32) {
         send(INPUT {
@@ -290,6 +321,14 @@ mod windows {
             for line in &lines[lines.len().saturating_sub(6)..] {
                 println!("    {line}");
             }
+        }
+
+        /// 실패가 있었으면 프로그램이 남긴 기록을 모두 보여 준다.
+        /// 없었으면 최대화한 창을 옮긴 과정만 보여 준다.
+        fn history(&self, failed: u32) {
+            let log = std::fs::read_to_string(self.data.join("기록.txt")).unwrap_or_default();
+            let wanted = log.lines().filter(|line| failed > 0 || line.contains("최대화"));
+            wanted.for_each(|line| println!("    {line}"));
         }
 
         /// 지금까지 쓴 CPU 시간(밀리초). 작업 시간 기록은 15.6ms 단위라, 실제로 쓴 연산 횟수로 잰다.
@@ -592,6 +631,138 @@ mod windows {
         t.lands(&format!("{place}: 되돌려 끌기 뒤 창"), b, rb);
     }
 
+    /// 주어진 창들을 앞에 있는 것부터 차례로
+    fn stacking(windows: &[&Window]) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut h = unsafe { GetTopWindow(null_mut()) };
+        while !h.is_null() {
+            out.extend(windows.iter().position(|w| w.0 == h));
+            h = unsafe { GetWindow(h, GW_HWNDNEXT) };
+        }
+        out
+    }
+
+    /// 단축키로 창 맞바꾸기. `areas`는 모니터 1과 2의 작업 영역이다.
+    /// `real`이면 진짜 마우스로 맞춘 창과 조절 막대까지 시험한다. `split`이면 한 화면을 둘로 나눈 흉내라 최대화한 창의 크기는 보지 않는다.
+    fn swaps(t: &mut Report, areas: [Rect; 2], scale: f32, real: bool, split: bool) {
+        let [one, two] = areas;
+        println!("맞바꾸기 시험: 모니터 1 {one:?}, 모니터 2 {two:?}");
+        let ((a1, a2), (b1, b2)) = (halves(one, scale), halves(two, scale));
+        let make = || {
+            let w = Window::new(WS_OVERLAPPEDWINDOW, Rect::new(one.left + 20, one.top + 20, one.left + 420, one.top + 260));
+            unsafe { SetWindowPos(w.0, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE) };
+            w
+        };
+        let fit = |w: &Window, want: Rect| if real { carry(w, want) } else { w.put(want) };
+        let a = make();
+        fit(&a, a1);
+        let b = make();
+        fit(&b, b2);
+        let free = Rect::new(one.left + 37, one.top + 61, one.left + 437, one.top + 301);
+        let c = make();
+        c.put(free);
+        let folded = make();
+        let hidden = folded.normal();
+        unsafe { ShowWindow(folded.0, SW_MINIMIZE) };
+        ms(400);
+        let free = c.visible();
+        let away = rescale(free, one, two);
+        // 켜기 전이나 뒤나, 네 창 모두 준비한 자리에 있어야 한다.
+        t.lands("맞바꾸기 준비: 모니터 1의 영역 1", &a, a1);
+        t.lands("맞바꾸기 준비: 모니터 2의 영역 2", &b, b2);
+
+        shoot("맞바꾸기_전");
+        chord(&SWAP_MONITORS);
+        t.lands("모니터 맞바꾸기: 1의 영역 1 창은 2의 영역 1로", &a, b1);
+        t.lands("모니터 맞바꾸기: 2의 영역 2 창은 1의 영역 2로", &b, a2);
+        t.lands("모니터 맞바꾸기: 영역 밖의 창도 같은 위치로", &c, away);
+        shoot("맞바꾸기_뒤");
+        let still = unsafe { IsIconic(folded.0) } != 0 && folded.normal() == hidden;
+        t.check("최소화한 창은 그대로", still, format!("{:?}", folded.normal()));
+        chord(&SWAP_MONITORS);
+        t.lands("한 번 더 누르면 앞 창 제자리", &a, a1);
+        t.lands("한 번 더 누르면 뒤 창 제자리", &b, b2);
+        t.lands("한 번 더 누르면 영역 밖의 창도 제자리", &c, free);
+        for _ in 0..4 {
+            chord(&SWAP_MONITORS);
+        }
+        t.lands("빠르게 네 번 누르면 앞 창 제자리", &a, a1);
+        t.lands("빠르게 네 번 누르면 뒤 창 제자리", &b, b2);
+        t.lands("빠르게 네 번 누르면 영역 밖의 창도 제자리", &c, free);
+
+        // 최대화한 창: 최대화한 채로 옮기고, 앞뒤 순서와 쓰던 창을 바꾸지 않는다.
+        let border = |w: &Window, want: Rect| {
+            let (r, v) = (w.rect(), w.visible());
+            Rect::new(want.left + r.left - v.left, want.top + r.top - v.top, want.right + r.right - v.right, want.bottom + r.bottom - v.bottom)
+        };
+        let (there, back) = (border(&a, b1), border(&a, a1));
+        unsafe {
+            ShowWindow(a.0, SW_MAXIMIZE);
+            ms(500);
+            SetWindowPos(b.0, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+            SetForegroundWindow(c.0);
+        }
+        ms(400);
+        let all = [&a, &b, &c];
+        let order = stacking(&all);
+        let front = unsafe { GetForegroundWindow() };
+        for (name, area, normal) in [("다른 모니터로", two, there), ("다시 원래 모니터로", one, back)] {
+            chord(&SWAP_MONITORS);
+            // Wine은 다른 프로그램 창의 최대화 전 자리를 알려 주지 않아 진짜 윈도우에서만 본다.
+            let arrived = || a.zoomed() && (!real || a.normal().near(&normal, 2)) && (split || a.visible().near(&area, 12));
+            let ok = wait_for(4000, arrived);
+            t.check(&format!("최대화한 창을 최대화한 채 {name}"), ok, format!("최대화 {} {:?}, 풀면 {:?} (목표 {normal:?})", a.zoomed(), a.visible(), a.normal()));
+            let ok = wait_for(2000, || stacking(&all) == order && unsafe { GetForegroundWindow() } == front);
+            ms(300);
+            let same = stacking(&all) == order && unsafe { GetForegroundWindow() } == front;
+            t.check("최대화한 창을 옮겨도 앞뒤 순서와 쓰던 창은 그대로", ok && same, format!("{order:?} → {:?}, 맨 앞 {}", stacking(&all), describe(unsafe { GetForegroundWindow() })));
+        }
+        unsafe { ShowWindow(a.0, SW_RESTORE) };
+        if !real {
+            ms(300);
+            a.put(a1);
+        }
+        t.lands("최대화를 풀면 영역으로 돌아옴", &a, a1);
+
+        // 한 모니터 안에서 영역끼리
+        c.put(Rect::new(two.left + 50, two.top + 50, two.left + 450, two.top + 290));
+        unsafe { SetForegroundWindow(b.0) };
+        ms(200);
+        fit(&b, a2);
+        t.lands("영역 맞바꾸기 준비", &b, a2);
+        let elsewhere = c.visible();
+        move_to(center(a1).0, center(a1).1);
+        ms(300);
+        chord(&SWAP_ZONES);
+        t.lands("영역 맞바꾸기: 1의 창은 2로", &a, a2);
+        t.lands("영역 맞바꾸기: 2의 창은 1로", &b, a1);
+        t.check("다른 모니터의 창은 그대로", c.visible() == elsewhere, format!("{:?}", c.visible()));
+        chord(&SWAP_ZONES);
+        t.lands("영역 맞바꾸기: 한 번 더 누르면 제자리 (앞)", &a, a1);
+        t.lands("영역 맞바꾸기: 한 번 더 누르면 제자리 (뒤)", &b, a2);
+
+        if real {
+            // 조절 막대로 바꾼 크기는 자리에 남고 창만 바뀐다.
+            let j = joint::find(&[a1, a2], 64).pop().expect("맞닿은 두 창");
+            let spot = center(j.strip);
+            let to = if j.axis == Axis::Columns { (spot.0 + 50, spot.1) } else { (spot.0, spot.1 + 50) };
+            let there = wait_for(3000, || on_handle(spot));
+            press(spot);
+            glide(spot, to);
+            release();
+            let (n1, n2) = (moved(j.axis, true, a1, 50), moved(j.axis, false, a2, 50));
+            t.check("맞바꾸기 전에 막대가 있음", there, String::new());
+            t.lands("크기를 조절한 두 창 (앞)", &a, n1);
+            chord(&SWAP_ZONES);
+            t.lands("조절한 크기는 자리에 남음 (앞)", &a, n2);
+            t.lands("조절한 크기는 자리에 남음 (뒤)", &b, n1);
+            t.check("바꾼 뒤에도 막대가 있음", wait_for(3000, || on_handle(to)), String::new());
+            chord(&SWAP_MONITORS);
+            t.lands("조절한 크기 그대로 다른 모니터로 (앞)", &a, rescale(n2, one, two));
+            t.lands("조절한 크기 그대로 다른 모니터로 (뒤)", &b, rescale(n1, one, two));
+        }
+    }
+
     /// 이동 알림과 창 움직임을 흉내 내어 Shift로 끌어 놓은 것처럼 한다.
     fn pretend(w: &Window, want: Rect, shot: &str) {
         use windows_sys::Win32::UI::Accessibility::NotifyWinEvent;
@@ -655,6 +826,15 @@ mod windows {
         let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
         println!("작업 영역 {work:?}, 배율 {scale}, 모니터 {}대", unsafe { GetSystemMetrics(SM_CMONITORS) });
 
+        if std::env::var("ZONES_SIMULATE").is_ok_and(|v| v == "swap") {
+            let other = other_monitors().first().expect("모니터 두 대").0;
+            let areas = if other.left < work.left { [other, work] } else { [work, other] };
+            let app = App::start(&["--hidden"]);
+            swaps(&mut t, areas, scale, false, false);
+            app.history(t.failed);
+            drop(app);
+            std::process::exit((t.failed != 0) as i32);
+        }
         if std::env::var_os("ZONES_SIMULATE").is_some() {
             std::process::exit((simulated(work, scale) != 0) as i32);
         }
@@ -1001,6 +1181,26 @@ mod windows {
             resize_pair(&mut t, &app, "간격 0", (&a, left), (&b, right));
         }
 
+        // 단축키로 맞바꾸기. 모니터가 한 대면 화면을 둘로 나눠 두 대인 것처럼 한다.
+        {
+            let other = other_monitors().first().map(|o| o.0);
+            let areas = match other {
+                Some(o) if o.left < work.left => [o, work],
+                Some(o) => [work, o],
+                None => {
+                    let middle = unsafe { GetSystemMetrics(SM_CXSCREEN) } / 2;
+                    std::env::set_var("WINDOW_ZONES_SPLIT", "1");
+                    [Rect { right: middle, ..work }, Rect { left: middle, ..work }]
+                }
+            };
+            let app = App::start(&["--hidden"]);
+            let before = t.failed;
+            swaps(&mut t, areas, scale, true, other.is_none());
+            app.history(t.failed - before);
+            drop(app);
+            std::env::remove_var("WINDOW_ZONES_SPLIT");
+        }
+
         // 편집 창: 눌러 보고 결과가 저장되는지 확인한다.
         let app = App::start(&[]);
         let class = wide("WindowZones.Editor");
@@ -1118,16 +1318,57 @@ mod windows {
         click(720, 496);
         t.check("지운 배치 되돌리기", wait_for(2000, || names().len() == 2), format!("{:?}", names()));
 
+        // 단축키 정하기
+        let hotkeys = || Swap::ALL.map(|s| config().hotkey(s).map_or("없음".into(), |h| h.label()));
+        let logged = || std::fs::read_to_string(app.data.join("기록.txt")).unwrap_or_default().contains("단축키를 등록하지 못함");
+        t.check("처음 단축키", hotkeys() == ["Ctrl+Alt+X", "Ctrl+Alt+Shift+X"] && !logged(), format!("{:?}", hotkeys()));
+        click(781, 548);
+        key(VK_CONTROL, true);
+        key(VK_SHIFT, true);
+        shoot("편집창_단축키");
+        tap(VK_F8);
+        key(VK_SHIFT, false);
+        key(VK_CONTROL, false);
+        t.check("영역 단축키 바꾸기", wait_for(2000, || hotkeys()[1] == "Ctrl+Shift+F8"), format!("{:?}", hotkeys()));
+        shoot("편집창_단축키_정한뒤");
+        click(473, 548);
+        chord(&[VK_CONTROL, VK_C]);
+        ms(200);
+        t.check("늘 쓰는 키는 받지 않음", hotkeys()[0] == "Ctrl+Alt+X", format!("{:?}", hotkeys()));
+        chord(&[VK_MENU, VK_SHIFT, VK_K]);
+        t.check("이어서 모니터 단축키 바꾸기", wait_for(2000, || hotkeys()[0] == "Alt+Shift+K"), format!("{:?}", hotkeys()));
+        click(473, 548);
+        tap(VK_ESCAPE);
+        ms(200);
+        t.check("Esc를 누르면 단축키도 창도 그대로", hotkeys()[0] == "Alt+Shift+K" && find() == editor, format!("{:?}", hotkeys()));
+        click(473, 548);
+        tap(VK_BACK);
+        t.check("Backspace로 단축키 없애기", wait_for(2000, || hotkeys()[0] == "없음"), format!("{:?}", hotkeys()));
+        click(473, 548);
+        chord(&[VK_CONTROL, VK_SHIFT, VK_F8]);
+        t.check("같은 키를 고르면 다른 쪽은 비움", wait_for(2000, || hotkeys() == ["Ctrl+Shift+F8", "없음"]), format!("{:?}", hotkeys()));
+        t.check("여기까지 등록에 실패한 단축키는 없음", !logged(), String::new());
+        unsafe { RegisterHotKey(null_mut(), 1, MOD_CONTROL | MOD_ALT, VK_J as u32) };
+        click(781, 548);
+        // 다른 프로그램이 등록한 키는 편집 창에 오지 않으므로 고르지 못하고 그대로 남는다.
+        chord(&[VK_CONTROL, VK_MENU, VK_J]);
+        ms(200);
+        t.check("다른 프로그램이 쓰는 키는 정해지지 않음", hotkeys()[1] == "없음", format!("{:?}", hotkeys()));
+        shoot("편집창_단축키_겹침");
+        unsafe { UnregisterHotKey(null_mut(), 1) };
+        chord(&[VK_CONTROL, VK_MENU, VK_J]);
+        t.check("그 프로그램이 놓아주면 정할 수 있음", wait_for(2000, || hotkeys()[1] == "Ctrl+Alt+J"), format!("{:?}", hotkeys()));
+
         // 내보내기와 불러오기
         let file = app.data.join("내보낸 설정.json");
         let before = config();
-        click(728, 552);
+        click(728, 596);
         let ok = answer_file_dialog(&app, &file) && wait_for(3000, || file.exists());
         t.check("설정 내보내기", ok, file.display().to_string());
         click(210, 496);
         click(218, 114);
         let changed = wait_for(2000, || config().gap == before.gap + 2 && names().len() == 1);
-        click(816, 552);
+        click(816, 596);
         let ok = answer_file_dialog(&app, &file) && wait_for(3000, || config() == before);
         t.check("설정 불러오기", changed && ok, format!("간격 {} {:?}", config().gap, names()));
         shoot("편집창_불러온뒤");
@@ -1178,6 +1419,16 @@ mod windows {
             axes.push(j.axis);
         }
         t.check("좌우·위아래 경계를 모두 시험함", axes.contains(&Axis::Columns) && axes.contains(&Axis::Rows), format!("{axes:?}"));
+        // 편집 창에서 정한 단축키로 네 칸을 한 바퀴 돌린다.
+        let start: Vec<Rect> = all.iter().map(|w| w.visible()).collect();
+        move_to(center(work).0, center(work).1);
+        for step in 1..=all.len() {
+            chord(&[VK_CONTROL, VK_MENU, VK_J]);
+            let want = |i: usize| start[(i + step) % start.len()];
+            let ok = wait_for(2500, || all.iter().enumerate().all(|(i, w)| w.visible().near(&want(i), 2)));
+            let real: Vec<Rect> = all.iter().map(|w| w.visible()).collect();
+            t.check(&format!("새 단축키로 네 칸 돌리기 {step}번"), ok, format!("{real:?}"));
+        }
         drop(all);
         drop(app);
 

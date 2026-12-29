@@ -2,16 +2,20 @@
 use super::handles::{away, in_place, Edge, Handles, Member};
 use super::monitors::{self, Monitor};
 use super::overlay::Overlay;
-use super::place::{fits, Placer};
+use super::place::{fits, normal_rect, settled, Placer};
 use super::session::{Session, Start};
 use super::startup::{self, ARG_HIDDEN, ARG_TAKEOVER};
 use super::tray::{self, Command};
-use super::util::{data_dir, log, module, trace, wide, APP_NAME};
+use super::util::{cursor, data_dir, log, module, trace, visible_rect, wide, APP_NAME};
+use super::windows::{usable_windows, Order};
 use super::{editor, monitors::keys, theme};
-use crate::core::config::{Config, MAX_GAP};
+use crate::core::config::{Config, MonitorKey, MAX_GAP};
+use crate::core::drag::with_hidden_border;
 use crate::core::geometry::Rect;
+use crate::core::hotkey::{Hotkey, Swap};
 use crate::core::joint::{self, rescale};
 use crate::core::layout::rect_of;
+use crate::core::swap::{self, Area, Slot};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -23,7 +27,9 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_SHIFT, VK_ESCAPE};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_ESCAPE,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub const TRAY_ID: u32 = 1;
@@ -38,8 +44,13 @@ const TIMER_DISPLAY: usize = 3;
 const TIMER_TRAY: usize = 4;
 const TIMER_HANDLES: usize = 5;
 const TIMER_RESIZE: usize = 6;
+const TIMER_ORDER: usize = 7;
 /// Shift를 누르고 있어도 Esc가 듣도록 두 가지를 등록한다.
 const HOTKEYS: [(i32, u32); 2] = [(1, 0), (2, MOD_SHIFT)];
+/// 창 맞바꾸기 단축키의 번호. `Swap::ALL` 순서로 하나씩 늘어난다.
+const HOTKEY_SWAP: i32 = 10;
+/// 단축키 없이 옮긴 창이 영역에 딱 맞는다고 볼 오차(배율 100% 기준)
+const SNAPPED: i32 = 8;
 
 /// 맞춰 둔 창이 둘 이상일 때만 창 전환 알림에 반응한다.
 static PAIRED: AtomicBool = AtomicBool::new(false);
@@ -72,6 +83,11 @@ struct App {
     handles: Handles,
     watch: Watch,
     tracked: HashMap<isize, Tracked>,
+    order: Order,
+    /// 단축키를 등록했는지. 다른 프로그램이 이미 쓰는 키면 false. 비워 둔 것은 true.
+    hotkeys: [bool; 2],
+    /// 편집 창에서 새 단축키를 누르는 동안은 단축키를 쉰다.
+    choosing: bool,
     paused: bool,
     warned_admin: bool,
 }
@@ -240,7 +256,161 @@ impl App {
         if self.placer.is_idle() {
             self.stop_timer(TIMER_PLACE);
             self.refresh_handles_soon();
+            self.restore_order();
         }
+    }
+
+    fn restore_order(&mut self) {
+        if self.order.restore() {
+            self.timer(TIMER_ORDER, 60);
+        } else {
+            self.stop_timer(TIMER_ORDER);
+        }
+    }
+
+    /// 지금 설정에 맞춰 단축키를 다시 등록한다.
+    fn sync_hotkeys(&mut self) {
+        for (i, swap) in Swap::ALL.into_iter().enumerate() {
+            let id = HOTKEY_SWAP + i as i32;
+            let wanted = self.config.hotkey(swap).filter(|_| !self.paused && !self.choosing);
+            // SAFETY: 자기 창에 등록한다. 등록하지 않은 것을 풀면 실패만 돌려준다.
+            self.hotkeys[i] = unsafe {
+                UnregisterHotKey(self.hwnd, id);
+                wanted.is_none_or(|h| RegisterHotKey(self.hwnd, id, modifiers(h), h.key as u32) != 0)
+            };
+            if !self.hotkeys[i] {
+                log(&format!("단축키를 등록하지 못함: {}", swap.name()));
+            }
+        }
+    }
+
+    fn area(&self, m: &Monitor, connected: &[MonitorKey]) -> Area {
+        let zones = self.config.layout(&m.key, connected).zones(m.work, m.px(self.config.gap));
+        Area { bounds: m.bounds, work: m.work, zones }
+    }
+
+    /// 창이 영역에 맞춰져 있으면 그 자리. 옮기는 중이면 갈 자리로 본다.
+    fn slot(&self, hwnd: HWND, now: Rect, m: &Monitor, area: &Area) -> Option<Slot> {
+        let known = self.tracked.get(&(hwnd as isize));
+        if let Some(t) = known.filter(|t| t.process == process_of(hwnd) && t.monitor == m.key.id) {
+            if now == t.target || settled(hwnd, t.target) {
+                return Some(Slot { rect: t.target, zones: t.zones.clone(), custom: t.custom.is_some() });
+            }
+        }
+        // 윈도우 기능(Win+방향키)으로 붙였거나, 창맞춤을 다시 켜기 전에 맞춰 둔 창
+        let i = area.zones.iter().position(|z| z.near(&now, m.px(SNAPPED)))?;
+        Some(Slot { rect: area.zones[i], zones: vec![i], custom: false })
+    }
+
+    /// 창을 새 자리로 보내고 어디에 두었는지 기억한다.
+    fn put(&mut self, hwnd: HWND, m: &Monitor, slot: Slot) {
+        self.placer.add(hwnd, slot.rect);
+        self.track(hwnd, m, slot);
+    }
+
+    fn track(&mut self, hwnd: HWND, m: &Monitor, slot: Slot) {
+        let custom = slot.custom.then_some((slot.rect, m.work));
+        let t = Tracked { process: process_of(hwnd), monitor: m.key.id.clone(), zones: slot.zones, target: slot.rect, custom };
+        self.tracked.insert(hwnd as isize, t);
+    }
+
+    fn swap(&mut self, swap: Swap) {
+        trace(|| format!("맞바꾸기 {swap:?}: 끄는 중 {} 조절 중 {}", self.session.is_some(), self.handles.dragging()));
+        if self.paused || self.session.is_some() || self.handles.dragging() {
+            return;
+        }
+        let monitors = monitors::all();
+        let refused = match swap {
+            Swap::Monitors => self.swap_monitors(&monitors),
+            Swap::Zones => self.swap_zones(&monitors),
+        };
+        if let Err((title, text)) = refused {
+            tray::notify(self.hwnd, title, text);
+            return;
+        }
+        // 창이 떠난 자리에 막대가 남지 않게 한다. 다 옮기면 다시 만든다.
+        self.handles.clear();
+        self.run_placer();
+        self.timer(TIMER_PLACE, 20);
+    }
+
+    /// 모니터 1과 2에 보이는 창을 모두 맞바꾼다.
+    fn swap_monitors(&mut self, monitors: &[Monitor]) -> Result<(), (&'static str, &'static str)> {
+        let [one, two, ..] = monitors else {
+            return Err(("모니터가 한 대뿐이에요", "모니터를 두 대 이상 연결하면 창을 서로 바꿀 수 있어요."));
+        };
+        let connected = keys(monitors);
+        let areas = [self.area(one, &connected), self.area(two, &connected)];
+        let screens: Vec<Rect> = monitors.iter().map(|m| m.bounds).collect();
+        let windows = usable_windows();
+        let mut zoomed_any = false;
+        let order = Order::remember(&windows);
+        for &hwnd in &windows {
+            let goal = self.placer.goal(hwnd);
+            let Some(now) = goal.map(|g| g.0).or_else(|| visible_rect(hwnd)) else { continue };
+            let Some(i @ (0 | 1)) = swap::home(now, &screens) else { continue };
+            let (from, to, there) = (&areas[i], &areas[1 - i], &monitors[1 - i]);
+            // SAFETY: 잘못된 창이면 0.
+            let zoomed = goal.map_or_else(|| unsafe { IsZoomed(hwnd) } != 0, |g| g.1.is_some());
+            if zoomed {
+                zoomed_any = true;
+                let Some(normal) = goal.and_then(|g| g.1).or_else(|| normal_rect(hwnd)) else { continue };
+                // 영역에 맞춘 뒤 최대화한 창이면, 최대화를 풀었을 때 새 모니터의 영역으로 돌아가게 한다.
+                let known = self.tracked.get(&(hwnd as isize)).filter(|t| {
+                    t.monitor == monitors[i].key.id && with_hidden_border(t.target, normal, t.target) == normal
+                });
+                let known = known.map(|t| Slot { rect: t.target, zones: t.zones.clone(), custom: t.custom.is_some() });
+                let normal = match known {
+                    Some(slot) => {
+                        let new = swap::cross(&slot, from, to);
+                        let normal = with_hidden_border(new.rect, normal, slot.rect);
+                        self.track(hwnd, there, new);
+                        normal
+                    }
+                    None => {
+                        self.tracked.remove(&(hwnd as isize));
+                        swap::cross_free(normal, from, to)
+                    }
+                };
+                self.placer.add_zoomed(hwnd, to.work, normal);
+            } else if let Some(slot) = self.slot(hwnd, now, &monitors[i], from) {
+                self.put(hwnd, there, swap::cross(&slot, from, to));
+            } else {
+                self.tracked.remove(&(hwnd as isize));
+                self.placer.add(hwnd, swap::cross_free(now, from, to));
+            }
+        }
+        if zoomed_any && !self.order.pending() {
+            self.order = order;
+        }
+        Ok(())
+    }
+
+    /// 마우스가 있는 모니터에서, 영역에 맞춰 둔 창끼리 자리를 바꾼다.
+    fn swap_zones(&mut self, monitors: &[Monitor]) -> Result<(), (&'static str, &'static str)> {
+        let here = cursor().unwrap_or_default();
+        let Some(m) = monitors.iter().min_by_key(|m| m.bounds.distance(here)) else { return Ok(()) };
+        let area = self.area(m, &keys(monitors));
+        let mut found = Vec::new();
+        for hwnd in usable_windows() {
+            let goal = self.placer.goal(hwnd);
+            // SAFETY: 잘못된 창이면 0.
+            if goal.map_or_else(|| unsafe { IsZoomed(hwnd) } != 0, |g| g.1.is_some()) {
+                continue;
+            }
+            let Some(now) = goal.map(|g| g.0).or_else(|| visible_rect(hwnd)) else { continue };
+            if let Some(slot) = self.slot(hwnd, now, m, &area) {
+                found.push((hwnd, slot));
+            }
+        }
+        let slots: Vec<Slot> = found.iter().map(|f| f.1.clone()).collect();
+        let Some(moved) = swap::turn(&slots, &area.zones) else {
+            return Err(("바꿀 창이 없어요", "마우스가 있는 모니터에서 영역에 맞춰 둔 창끼리 자리를 바꿉니다."));
+        };
+        for ((hwnd, _), slot) in found.into_iter().zip(moved) {
+            self.put(hwnd, m, slot);
+        }
+        Ok(())
     }
 
     fn refresh_handles_soon(&self) {
@@ -347,6 +517,7 @@ impl App {
         }
         self.config = config;
         theme::set_mode(self.config.theme);
+        self.sync_hotkeys();
         self.refresh_handles_soon();
         match self.config.save(&self.path) {
             Ok(()) => true,
@@ -372,6 +543,19 @@ pub fn store(config: Config) -> bool {
     with(|a| a.store(config)).unwrap_or(false)
 }
 
+/// 편집 창에서 새 단축키를 누르는 동안 단축키를 쉬게 한다.
+pub fn choosing_hotkey(on: bool) {
+    with(|a| {
+        a.choosing = on;
+        a.sync_hotkeys();
+    });
+}
+
+/// 다른 프로그램이 이미 쓰고 있어 등록하지 못한 단축키
+pub fn blocked_hotkey() -> Option<Swap> {
+    with(|a| a.hotkeys.iter().position(|ok| !ok).map(|i| Swap::ALL[i])).flatten()
+}
+
 pub fn monitor_name(index: usize, m: &Monitor) -> String {
     let primary = if m.primary { " (주)" } else { "" };
     format!("모니터 {} · {}×{}{primary}", index + 1, m.key.width, m.key.height)
@@ -384,8 +568,11 @@ fn open_menu(hwnd: HWND) {
         monitors.iter().enumerate().map(|(i, m)| (monitor_name(i, m), config.layout(&m.key, &connected))).collect();
     let paused = with(|a| a.paused).unwrap_or(false);
     let handles = config.handles;
+    let hotkeys = Swap::ALL.map(|s| config.hotkey(s).map(|h| h.label()).unwrap_or_default());
+    let choices = config.choices();
+    let list = tray::Items { monitors: &items, choices: &choices, hotkeys, handles, paused };
     // 메뉴가 떠 있는 동안에도 메시지가 돌기 때문에 상태를 잡지 않은 채로 부른다.
-    match tray::menu(hwnd, &items, &config.choices(), handles, paused) {
+    match tray::menu(hwnd, &list) {
         Some(Command::Edit) => editor::open(),
         Some(Command::Preset { monitor, preset }) => {
             if let (Some(m), Some((_, node))) = (monitors.get(monitor), config.choices().into_iter().nth(preset)) {
@@ -395,6 +582,9 @@ fn open_menu(hwnd: HWND) {
                 editor::reload();
             }
         }
+        Some(Command::Swap(swap)) => {
+            with(|a| a.swap(swap));
+        }
         Some(Command::Handles) => {
             store(Config { handles: !handles, ..config });
             editor::reload();
@@ -403,6 +593,7 @@ fn open_menu(hwnd: HWND) {
             let paused = with(|a| {
                 a.paused = !a.paused;
                 a.end_session();
+                a.sync_hotkeys();
                 a.refresh_handles();
                 a.paused
             });
@@ -463,6 +654,11 @@ pub fn handle_release() {
     });
 }
 
+fn modifiers(h: Hotkey) -> u32 {
+    let part = |on: bool, flag: u32| if on { flag } else { 0 };
+    MOD_NOREPEAT | part(h.ctrl, MOD_CONTROL) | part(h.alt, MOD_ALT) | part(h.shift, MOD_SHIFT)
+}
+
 fn message_id(name: &str) -> u32 {
     // SAFETY: 같은 이름이면 같은 번호를 돌려준다.
     unsafe { RegisterWindowMessageW(wide(name).as_ptr()) }
@@ -513,7 +709,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, message: u32, wparam: WPARAM, lp
             SetTimer(hwnd, TIMER_HANDLES, 30, None);
         }
         WM_HOTKEY => {
-            with(|a| a.finish_resize(false));
+            with(|a| match Swap::ALL.get((wparam as i32 - HOTKEY_SWAP) as usize) {
+                Some(&swap) => a.swap(swap),
+                None => a.finish_resize(false),
+            });
         }
         MSG_TRAY => match lparam as u32 {
             WM_LBUTTONUP => editor::open(),
@@ -529,6 +728,9 @@ unsafe extern "system" fn main_proc(hwnd: HWND, message: u32, wparam: WPARAM, lp
             }
             TIMER_HANDLES => {
                 with(|a| a.refresh_handles());
+            }
+            TIMER_ORDER => {
+                with(|a| a.restore_order());
             }
             TIMER_RESIZE => {
                 with(|a| {
@@ -646,12 +848,17 @@ pub fn run() {
             handles: Handles::default(),
             watch: Watch::default(),
             tracked: HashMap::new(),
+            order: Order::default(),
+            hotkeys: [true; 2],
+            choosing: false,
             paused: false,
             warned_admin: false,
         })
     });
     if first_run {
         with(|a| a.store(a.config.clone()));
+    } else {
+        with(|a| a.sync_hotkeys());
     }
     if startup::autostart() {
         // 실행 파일을 다른 폴더로 옮겼어도 자동 실행이 이어지게 한다.

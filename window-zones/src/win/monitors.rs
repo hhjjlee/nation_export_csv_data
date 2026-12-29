@@ -37,7 +37,21 @@ pub fn all() -> Vec<Monitor> {
     // SAFETY: 콜백은 이 호출이 끝나기 전에만 불린다.
     unsafe { EnumDisplayMonitors(null_mut(), null(), Some(each), &mut out as *mut _ as LPARAM) };
     out.sort_by_key(|m| (m.bounds.left, m.bounds.top));
+    // 자동 시험용. 모니터가 한 대뿐인 장비에서 화면을 반으로 나눠 두 대인 것처럼 한다.
+    if out.len() == 1 && std::env::var_os("WINDOW_ZONES_SPLIT").is_some() {
+        out = split(&out[0]);
+    }
     out
+}
+
+fn split(m: &Monitor) -> Vec<Monitor> {
+    let middle = (m.bounds.left + m.bounds.right) / 2;
+    let half = |name: &str, cut: fn(Rect, i32) -> Rect, primary| {
+        let bounds = cut(m.bounds, middle);
+        let key = MonitorKey { id: format!("{}{name}", m.key.id), width: bounds.width(), height: bounds.height() };
+        Monitor { key, bounds, work: cut(m.work, middle), scale: m.scale, primary }
+    };
+    vec![half("#1", |r, x| Rect { right: x, ..r }, true), half("#2", |r, x| Rect { left: x, ..r }, false)]
 }
 
 fn describe(handle: HMONITOR) -> Option<Monitor> {

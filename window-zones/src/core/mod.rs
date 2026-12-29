@@ -2,5 +2,7 @@
 pub mod config;
 pub mod drag;
 pub mod geometry;
+pub mod hotkey;
 pub mod joint;
 pub mod layout;
+pub mod swap;
