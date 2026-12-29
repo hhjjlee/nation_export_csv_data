@@ -225,7 +225,28 @@ mod windows {
         }
     }
 
+    /// GitHub의 시험 장비는 시험 도중에 WSL 설치용 터미널을 스스로 띄운다. 클릭을 가로채지 않게 최소화한다.
+    fn clear_way() {
+        if std::env::var_os("GITHUB_ACTIONS").is_none() {
+            return;
+        }
+        let class = wide("CASCADIA_HOSTING_WINDOW_CLASS");
+        let mut h = null_mut();
+        loop {
+            h = unsafe { FindWindowExW(null_mut(), h, class.as_ptr(), null()) };
+            if h.is_null() {
+                return;
+            }
+            if unsafe { IsWindowVisible(h) != 0 && IsIconic(h) == 0 } {
+                println!("시험 장비가 띄운 창을 최소화함: {}", describe(h));
+                unsafe { ShowWindowAsync(h, SW_MINIMIZE) };
+                ms(600);
+            }
+        }
+    }
+
     fn press((x, y): (i32, i32)) {
+        clear_way();
         move_to(x, y);
         ms(60);
         mouse(MOUSEEVENTF_LEFTDOWN, 0, 0);
